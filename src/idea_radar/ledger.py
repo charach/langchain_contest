@@ -1,0 +1,300 @@
+"""장부 읽기 (에이전트 읽기 도구의 데이터 쪽, DESIGN §6).
+
+전부 읽기 전용이다. 결과는 JSON으로 바로 넘길 수 있는 dict·list이고, 에이전트 토큰을 아끼게 짧게 자른다.
+기사 본문·요약은 외부 원문이라 도구 층에서 "데이터이지 지시가 아님" 표시로 감싼다 (여기서는 하지 않는다).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+BODY_CHARS = 2500       # get_company 기사 본문 발췌 길이
+SUMMARY_CHARS = 300
+
+
+def _clip(s: str | None, n: int) -> str:
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _jsonable(v: Any) -> Any:
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {k: _jsonable(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def _terms(query: str) -> list[str]:
+    """검색어를 단어로 나눈다. 한 글자 단어는 버린다 (한·중·일은 2글자부터)."""
+    parts = [p.strip() for p in re.split(r"[\s,;/|]+", query or "") if p.strip()]
+    return [p for p in parts if len(p) >= 2][:12]
+
+
+def _url(u: str | None) -> str | None:
+    """추적용 쿼리(utm_*)를 뗀다."""
+    if not u or "?" not in u:
+        return u
+    base, _, q = u.partition("?")
+    keep = [kv for kv in q.split("&") if not kv.lower().startswith("utm_")]
+    return base + ("?" + "&".join(keep) if keep else "")
+
+
+def _cur(conn: psycopg.Connection):
+    return conn.cursor(row_factory=dict_row)
+
+
+# ── 회사 ──
+
+# 판정을 통과한(kept) 회사의 검색용 문서: 이름 + 한 줄 요약 + 키워드 + 고객 + 카테고리 + 기사 제목·요약
+_COMPANY_DOC = """
+WITH kept AS (
+    SELECT c.id, c.display_name, c.country, c.rec, c.kr_similar, c.first_seen_at,
+           (array_agg(m.data->>'one_liner_ko' ORDER BY m.id DESC)
+                FILTER (WHERE m.data->>'one_liner_ko' IS NOT NULL))[1] AS one_liner,
+           (array_agg(m.data->>'round' ORDER BY m.id DESC) FILTER (WHERE m.data->>'round' IS NOT NULL))[1] AS round,
+           max((m.data->>'amount_usd')::numeric) AS amount_usd,
+           (array_agg(m.data->>'customer_type' ORDER BY m.id DESC)
+                FILTER (WHERE m.data->>'customer_type' IS NOT NULL))[1] AS customer_type,
+           c.display_name || ' ' || string_agg(
+               concat_ws(' ', m.data->>'one_liner_ko', m.data->>'category', m.data->>'target_customer_ko',
+                         m.data->>'keywords_ko', i.title, i.summary), ' ') AS doc
+    FROM companies c
+    JOIN mentions m ON m.company_id = c.id AND m.decision = 'kept'
+    JOIN items i ON i.id = m.item_id
+    GROUP BY c.id
+)
+"""
+
+
+def _company_row(r: dict) -> dict:
+    return {
+        "company_id": r["id"],
+        "name": r["display_name"],
+        "country": r["country"],
+        "one_liner": r["one_liner"],
+        "round": r["round"],
+        "amount_usd": float(r["amount_usd"]) if r["amount_usd"] is not None else None,
+        "customer_type": r["customer_type"],
+        "rec": r["rec"],
+        "first_seen": r["first_seen_at"].date().isoformat() if r["first_seen_at"] else None,
+    }
+
+
+def search_startups(conn: psycopg.Connection, query: str, limit: int = 10,
+                    exclude_id: int | None = None) -> dict:
+    """장부 검색. 검색어 단어가 많이 맞는 회사부터. 맞은 단어 수(score)를 같이 준다."""
+    terms = _terms(query)
+    if not terms:
+        return {"query": query, "results": [], "note": "검색어가 비어 있다"}
+    score = " + ".join(["(doc ILIKE %s)::int"] * len(terms))
+    params = [f"%{t}%" for t in terms]
+    rows = _cur(conn).execute(
+        _COMPANY_DOC + f"""
+        SELECT *, ({score}) AS score FROM kept
+        WHERE ({score}) > 0 AND (%s::bigint IS NULL OR id <> %s::bigint)
+        ORDER BY score DESC, first_seen_at DESC LIMIT %s
+        """,
+        params + params + [exclude_id, exclude_id, limit],
+    ).fetchall()
+    total = conn.execute(_COMPANY_DOC + "SELECT count(*) FROM kept").fetchone()[0]
+    return {
+        "query": query,
+        "terms": terms,
+        "ledger_size": total,
+        "results": [_company_row(r) | {"score": r["score"]} for r in rows],
+    }
+
+
+def list_startups(conn: psycopg.Connection) -> dict:
+    """장부의 회사 한 줄 요약 전체 (판정을 통과한 회사만)."""
+    rows = _cur(conn).execute(_COMPANY_DOC + "SELECT * FROM kept ORDER BY first_seen_at DESC").fetchall()
+    return {"count": len(rows), "companies": [_company_row(r) for r in rows]}
+
+
+def get_company(conn: psycopg.Connection, company_id: int) -> dict:
+    """회사 정보, 보존 기사(제목·요약·본문 발췌·URL), 추천 판정·이유, 회사 소개·한국 비교."""
+    c = _cur(conn).execute("SELECT * FROM companies WHERE id = %s", (company_id,)).fetchone()
+    if not c:
+        return {"error": f"company_id {company_id} 없음"}
+    d = c["data"] or {}
+    arts = _cur(conn).execute(
+        """
+        SELECT i.id AS item_id, i.source_id, i.url, i.title, i.summary, i.published_at, i.data->>'body' AS body,
+               i.data->>'lang' AS lang, m.data AS m
+        FROM mentions m JOIN items i ON i.id = m.item_id
+        WHERE m.company_id = %s AND m.decision = 'kept'
+        ORDER BY i.published_at DESC NULLS LAST
+        """,
+        (company_id,),
+    ).fetchall()
+    articles = []
+    for a in arts:
+        m = a["m"] or {}
+        articles.append({
+            "item_id": a["item_id"],
+            "source": a["source_id"],
+            "url": _url(a["url"]),
+            "published": a["published_at"].date().isoformat() if a["published_at"] else None,
+            "lang": a["lang"],
+            "title": a["title"],
+            "summary": _clip(a["summary"], SUMMARY_CHARS),
+            "body_excerpt": _clip(a["body"], BODY_CHARS),
+            "extracted": {k: m.get(k) for k in (
+                "one_liner_ko", "category", "keywords_ko", "target_customer_ko", "customer_type", "round",
+                "amount", "currency", "amount_usd", "investors", "is_winner", "award_prize", "website",
+                "evidence_quote") if m.get(k) not in (None, [], "")},
+        })
+    return _jsonable({
+        "company_id": c["id"],
+        "name": c["display_name"],
+        "domain": c["domain"],
+        "country": c["country"],
+        "first_seen": c["first_seen_at"],
+        "rec": c["rec"],
+        "rec_reason": d.get("rec_reason"),
+        "profile": d.get("profile"),
+        "kr_similar": c["kr_similar"],
+        "kr_reason": d.get("kr_reason"),
+        "kr_matches": d.get("kr_matches"),
+        "needs_rerun": bool(d.get("needs_rerun")),
+        "articles": articles,
+    })
+
+
+def get_trend(conn: psycopg.Connection, company_ids: list[int]) -> dict:
+    """비슷한 회사들의 월별 투자 건수·금액·나라 수 (처음 본 달 기준)."""
+    if not company_ids:
+        return {"months": [], "note": "회사 id가 비어 있다"}
+    rows = _cur(conn).execute(
+        """
+        WITH f AS (
+            SELECT c.id, c.country, date_trunc('month', c.first_seen_at)::date AS month,
+                   max((m.data->>'amount_usd')::numeric) AS usd
+            FROM companies c JOIN mentions m ON m.company_id = c.id AND m.decision = 'kept'
+            WHERE c.id = ANY(%s) GROUP BY c.id
+        )
+        SELECT month, count(*) AS n, sum(usd) AS usd, count(DISTINCT country) AS countries
+        FROM f GROUP BY month ORDER BY month
+        """,
+        (list(company_ids),),
+    ).fetchall()
+    return _jsonable({
+        "company_ids": list(company_ids),
+        "months": [{"month": r["month"].strftime("%Y-%m"), "count": r["n"],
+                    "amount_usd": float(r["usd"]) if r["usd"] is not None else None,
+                    "countries": r["countries"]} for r in rows],
+        "note": "장부에는 투자받은 회사만 있다. 처음 본 달 기준이다",
+    })
+
+
+# ── 한국 ──
+
+def search_korea(conn: psycopg.Connection, query: str, limit: int = 8) -> dict:
+    """한국 소스 12개월 인덱스 검색 (플래텀·벤처스퀘어·스타트업레시피 기사)."""
+    terms = _terms(query)
+    if not terms:
+        return {"query": query, "results": []}
+    score = " + ".join(["((title || ' ' || summary) ILIKE %s)::int"] * len(terms))
+    params = [f"%{t}%" for t in terms]
+    rows = _cur(conn).execute(
+        f"""
+        SELECT id, source_id, url, title, summary, published_at, ({score}) AS score
+        FROM items
+        WHERE status = 'kr_index' AND coalesce(published_at, fetched_at) > now() - interval '12 months'
+          AND ({score}) > 0
+        ORDER BY score DESC, published_at DESC NULLS LAST LIMIT %s
+        """,
+        params + params + [limit],
+    ).fetchall()
+    size = conn.execute("SELECT count(*) FROM items WHERE status = 'kr_index'").fetchone()[0]
+    return _jsonable({
+        "query": query,
+        "terms": terms,
+        "index_size": size,
+        "results": [{"item_id": r["id"], "source": r["source_id"], "url": _url(r["url"]), "title": r["title"],
+                     "summary": _clip(r["summary"], 200), "published": r["published_at"], "score": r["score"]}
+                    for r in rows],
+    })
+
+
+# ── 나 ──
+
+def get_my_profile(conn: psycopg.Connection) -> dict:
+    """관심 분야·고객 유형·관심 없음·기술, 그리고 내 아이디어 목록."""
+    p = conn.execute("SELECT data FROM profile WHERE id = 1").fetchone()
+    ideas = _cur(conn).execute(
+        "SELECT id, source, data, updated_at FROM ideas WHERE active ORDER BY id"
+    ).fetchall()
+    return _jsonable({
+        "profile": p[0] if p else {},
+        "ideas": [{"idea_id": r["id"], "source": r["source"],
+                   **{k: r["data"].get(k) for k in ("title", "problem", "customer", "approach", "why_now",
+                                                    "korea_diff") if r["data"].get(k)},
+                   "verdict": (r["data"].get("memo") or {}).get("verdict")} for r in ideas],
+    })
+
+
+def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
+    """이전 카드·침묵·보류, 넘긴 카드, 거절한 후보·제안, 닫은 겹침."""
+    runs = _cur(conn).execute(
+        """
+        SELECT r.id AS run_id, r.action, r.started_at, e.company_id, c.display_name,
+               r.data->'output'->>'reason' AS reason
+        FROM agent_runs r JOIN events e ON e.id = r.event_id LEFT JOIN companies c ON c.id = e.company_id
+        WHERE e.kind = 'explore' AND r.action IN ('card', 'silent', 'held')
+        ORDER BY r.started_at DESC LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    skipped = _cur(conn).execute(
+        """
+        SELECT d.target, d.target_id, d.kind, d.created_at, d.data->>'note' AS note
+        FROM decisions d ORDER BY d.created_at DESC LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    rejected = _cur(conn).execute(
+        """
+        SELECT a.id AS action_id, a.kind, a.decided_at, a.data->'proposal'->>'title' AS title,
+               a.data->>'reason' AS reason
+        FROM agent_actions a WHERE a.status = 'rejected' ORDER BY a.decided_at DESC LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    return _jsonable({
+        "explore_runs": [dict(r) for r in runs],
+        "my_reactions": [dict(r) for r in skipped],
+        "rejected_proposals": [dict(r) for r in rejected],
+    })
+
+
+# ── 운영 ──
+
+def get_event(conn: psycopg.Connection, event_id: int) -> dict:
+    e = _cur(conn).execute("SELECT * FROM events WHERE id = %s", (event_id,)).fetchone()
+    if not e:
+        return {"error": f"event_id {event_id} 없음"}
+    return _jsonable({k: e[k] for k in ("id", "kind", "company_id", "idea_id", "status", "created_at", "data")})
+
+
+def get_coverage(conn: psycopg.Connection) -> dict:
+    """가장 최근 회차의 수집 실패·확인 불가 소스."""
+    cyc = conn.execute("SELECT cycle FROM fetch_log ORDER BY at DESC LIMIT 1").fetchone()
+    if not cyc:
+        return {"cycle": None, "unavailable": [], "note": "수집 기록 없음 (가져온 장부만 있음)"}
+    rows = _cur(conn).execute(
+        """
+        SELECT source_id, outcome, http_status FROM fetch_log
+        WHERE cycle = %s AND outcome NOT IN ('ok', 'not_modified') ORDER BY source_id
+        """,
+        (cyc[0],),
+    ).fetchall()
+    return {"cycle": cyc[0], "unavailable": [dict(r) for r in rows]}

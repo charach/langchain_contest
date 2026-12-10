@@ -1,0 +1,132 @@
+"""에이전트 구조화 출력 (DESIGN §6 "구조화 출력").
+
+판정 칸을 이유 칸보다 앞에 둔다 (Go 레이더 배치에서 이유가 비는 문제가 있었다).
+id 칸은 반드시 도구 결과에 나온 id를 쓴다. 서버(judge)가 실제로 있는지, 인용이 원문에 있는지 검사한다.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+KrExists = Literal["있음", "비슷함", "없음", "모름"]
+
+
+# ── 탐색 ──
+
+class Insight(BaseModel):
+    kind: Literal["옮기기", "좁히기", "빌려오기", "관점"]
+    text: str = Field(description="가져올 인사이트 한두 문장 (한국어)")
+    item_id: int = Field(description="근거 기사의 item_id (get_company 결과에 있는 것)")
+    evidence_quote: str = Field(description="그 기사 원문에 그대로 있는 짧은 인용 (번역하지 않는다)")
+
+
+class Novelty(BaseModel):
+    similar_in_ledger: list[int] = Field(description="장부에서 찾은 비슷한 회사의 company_id. 열어서 고객·문제가 정말 같은지 비교한 것만")
+    kr_exists: KrExists
+    note: str = Field(description="비슷한 회사와 무엇이 같고 다른지, 한국 유사 서비스 근거")
+
+
+class IdeaDraft(BaseModel):
+    title: str
+    problem: str
+    customer: str
+    approach: str
+    why_now: str
+    korea_diff: str = Field(description="한국에서의 차별점")
+
+
+class ExploreOutput(BaseModel):
+    action: Literal["카드", "침묵", "보류"]
+    reason: str = Field(description="이 판단의 이유. 침묵이면 어떤 침묵 사유인지 (흔함·관심 밖·넘긴 것과 비슷함·중복)")
+    novelty: Novelty
+    insights: list[Insight] = Field(default_factory=list, description="카드일 때만. 1~3개")
+    related_ideas: list[int] = Field(default_factory=list, description="이어지는 내 아이디어의 idea_id")
+    idea_draft: IdeaDraft | None = Field(default=None, description="카드일 때만")
+
+
+# ── 검증 ──
+
+class Evidence(BaseModel):
+    kind: Literal["ledger", "patent", "paper", "web"]
+    ref_id: str = Field(description="ledger: item_id, patent: 출원번호, paper: 논문 id, web: URL")
+    quote: str = Field(description="그 출처 원문에 그대로 있는 짧은 인용")
+    note: str = ""
+
+
+class Hypothesis(BaseModel):
+    id: str = Field(description="H1, H2, ...")
+    status: Literal["지지", "반박", "모름"]
+    claim: str
+    evidence: list[Evidence] = Field(default_factory=list)
+
+
+class Existing(BaseModel):
+    company_id: int
+    level: Literal["같음", "비슷함", "인접"]
+    same: str
+    diff: str
+    item_id: int
+    evidence_quote: str
+
+
+class RedTeam(BaseModel):
+    response: Literal["수용", "재반박"]
+    objection: str
+    evidence: str
+    note: str = ""
+
+
+class PriorArt(BaseModel):
+    tech_startup: bool
+    skipped_reason: str = ""
+    patents: list[str] = Field(default_factory=list, description="참고한 특허 출원번호")
+    papers: list[str] = Field(default_factory=list, description="참고한 논문 id")
+
+
+class Experiment(BaseModel):
+    target_hypothesis: str
+    method: str
+    detail: str
+
+
+class SelfCheck(BaseModel):
+    passed: bool
+    rounds: int
+    notes: str = ""
+
+
+class ValidateOutput(BaseModel):
+    verdict: Literal["해볼 만함", "조건부", "접기 권장"]
+    condition: str = Field(default="", description="조건부일 때: 어떤 가설이 확인되면")
+    hypotheses: list[Hypothesis]
+    existing: list[Existing] = Field(default_factory=list)
+    red_team: list[RedTeam] = Field(default_factory=list)
+    prior_art: PriorArt
+    unknowns: list[str] = Field(default_factory=list)
+    next_experiments: list[Experiment] = Field(description="가장 약한 가설을 가장 싸게 확인하는 방법 3개")
+    coverage_note: str = Field(description="장부의 범위와 한계 (나라 수·기간, 투자받은 회사만 있음 등)")
+    self_check: SelfCheck
+
+
+# ── 감시 ──
+
+class Affected(BaseModel):
+    hypothesis_id: str
+    change: str
+
+
+class Match(BaseModel):
+    company_id: int
+    idea_id: int
+    item_id: int
+    evidence_quote: str
+
+
+class WatchOutput(BaseModel):
+    action: Literal["제안", "침묵"]
+    reason: str
+    match: Match | None = None
+    affected: list[Affected] = Field(default_factory=list)
+    memo_patch: str | None = Field(default=None, description="메모에 반영할 변경점 (제안일 때)")
