@@ -20,7 +20,7 @@
 - 신박한 아이템을 봐도 "그래서 나는 무엇을 하면 되나"로 이어지지 않는다.
 
 **구글과 다른 점** (Go 레이더 실데이터, 2026-12-09):
-- 판정을 통과한 회사 624곳 중 약 30%(일본어 108·독일어 48·프랑스어 37곳)가 비영어 현지 매체에서 왔다. (이 숫자는 수집 허가 기준을 정하기 전 Go 레이더 소스 기준이다. 지금 쓰는 17곳 기준으로 다시 센다.)
+- 판정을 통과한 회사 624곳 중 약 30%(일본어 108·독일어 48·프랑스어 37곳)가 비영어 현지 매체에서 왔다. (이 숫자는 수집 허가 기준을 정하기 전 Go 레이더 소스 기준이다. 지금 쓰는 23곳 기준으로 다시 센다.)
 - 라운드가 확인된 회사는 대부분 프리시드·시드·시리즈 A다 (프리시드 53·시드 96·A 71, B 28).
 - 해커톤·피칭 수상작 47곳은 아직 회사가 아니라서 검색에 거의 나오지 않는다.
 
@@ -159,7 +159,10 @@ Go 레이더에서 검증된 규칙을 그대로 옮긴다. 세부 근거는 `..
 
 ### 소스
 - 소스 목록과 옵션은 설정 파일(`config/sources.csv`, `config/adapters.yaml`)에 둔다. 소스를 추가하거나 빼는 데 코드 수정이 필요하면 안 된다.
-- Go 레이더가 요청하던 34곳 중 **수집 허가 기준(아래)을 통과한 17곳**만 쓴다 (2026-12-10 확인): 해외 투자 뉴스 9곳(Maddyness, Silicon Canals, Wamda, e27, Vulcan Post, TechNode, Pandaily, BRIDGE, Coral Capital Blog), 피칭 대회 4곳(Startup World Cup, Hult Prize, Sushi Tech Tokyo, IVS LAUNCHPAD), 해커톤 1곳(lablab), 한국 비교 인덱스 3곳(플래텀, 벤처스퀘어, 스타트업레시피). 나머지가 빠진 이유는 `config/sources.csv`의 `permission_note`에 있다.
+- **수집 허가 기준(아래)을 통과한 23곳**만 쓴다 (2026-12-10 확인). Go 레이더가 요청하던 34곳 중 17곳이 남았고, 빈 곳(미국·독일·일본)을 채우려고 후보 22곳을 확인해 6곳을 더했다.
+  - 해외 투자 뉴스 15곳: 일본 BRIDGE·Coral Capital·PR TIMES(공식 RSS), 중국 TechNode·Pandaily, 싱가포르 e27·Vulcan Post, 미국 AlleyWatch·SiliconANGLE, 독일·오스트리아 Trending Topics·Munich Startup, 프랑스 Maddyness, 네덜란드 Silicon Canals, 중동 Wamda, 중남미 LatamList
+  - 피칭 대회 4곳(Startup World Cup, Hult Prize, Sushi Tech Tokyo, IVS LAUNCHPAD), 해커톤 1곳(lablab), 한국 비교 인덱스 3곳(플래텀, 벤처스퀘어, 스타트업레시피)
+  - 빠진 곳과 이유는 `config/sources.csv`의 `permission_note`에 있다. 인도·영국·이스라엘은 허가한 소스를 찾지 못했다.
 - **유료 소스, SNS, Reddit, 검색어 트렌드는 넣지 않는다.**
 - 구현 순서: rss·뉴스 사이트맵·한국 인덱스부터 하고, 전용 어댑터(lablab, 연간 결과 페이지)는 그다음에 한다 ([PLAN.md](PLAN.md)).
 
