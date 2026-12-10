@@ -35,6 +35,14 @@ uv run idea-radar export-runs            # 실행 기록 JSON (DB + LangSmith tr
 uv run pytest
 ```
 
+## 정기 실행
+
+새벽에 한 회차를 돌린다 (예: crontab, 매일 04:30 KST). 각 단계가 주간 예산을 확인하므로 넘으면 다음 회차로 미룬다.
+
+```
+30 4 * * * cd ~/code/langchain_contest && uv run idea-radar cycle >> data/logs/cycle.log 2>&1
+```
+
 ## 재현 (심사용)
 
 ```sh
