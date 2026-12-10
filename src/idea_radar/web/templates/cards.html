@@ -5,65 +5,73 @@
 {% macro reactions(run, next) %}
   <div class="react">
     {% for k, label in REACTIONS.items() %}
+      {% set on = k in run.reactions %}
       <form method="post" action="/cards/{{ run.run_id }}/react" class="inline" data-react="{{ k }}">
         <input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="next" value="{{ next }}">
-        <button class="btn sm toggle{{ ' on' if k in run.reactions }}" aria-pressed="{{ 'true' if k in run.reactions else 'false' }}"
-                title="{{ label }} ({{ {'skip': 's', 'bookmark': 'b'}.get(k, '') }}){{ ' · 다시 누르면 지운다' if k in run.reactions }}">{% if k == 'bookmark' %}{{ '★' if k in run.reactions else '☆' }} {% endif %}{{ label }}</button>
+        <button class="btn ghost" aria-pressed="{{ 'true' if on else 'false' }}"
+                title="{{ label }}{{ ' · 다시 누르면 지운다' if on }}">{% if k == 'bookmark' and on %}북마크됨{% else %}{{ label }}{% endif %}{% if k == 'skip' %} <kbd>s</kbd>{% elif k == 'bookmark' %} <kbd>b</kbd>{% endif %}</button>
       </form>
     {% endfor %}
   </div>
 {% endmacro %}
 
 {# 목록 한 줄 #}
-{% macro row(r, quiet=False) %}
+{% macro row(r) %}
   {% set co = companies.get(r.company_id) %}
   {% set c = r.card or r.output or {} %}
   {% set st = card_status(r) %}
-  <a class="row{{ ' quiet' if quiet }}" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
+  <a class="row" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
      data-text="{{ co.display_name if co }} {{ co.one_liner if co }} {{ co.country if co }} {{ co.category if co }} {{ (c.idea_draft or {}).title }}"
      {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
-    <span class="dot dot-{{ st if not quiet else 'quiet' }}" aria-hidden="true"></span>
-    <span class="rb">
-      <span class="rt">
-        <span class="nm">{{ co.display_name if co else '회사 ' ~ r.company_id }}{% if 'bookmark' in r.reactions %} <span class="star" title="북마크">★</span>{% endif %}</span>
-        <span class="meta mono">{% if co and co.country %}{{ co.country }} · {% endif %}{{ r.started_at | kst('%m/%d') }}</span>
-      </span>
-      {% if co and co.one_liner %}<span class="ol">{{ co.one_liner }}</span>{% endif %}
-      <span class="chips">
-        {% if quiet %}{{ ui.action_badge(r.action) }}{% else %}{{ ui.card_state(st) }}{% endif %}
-        {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
-        {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
-        {{ ui.pre_badge(r.pre) }}
-        {% if r.update_of %}<span class="badge upd">갱신</span>{% endif %}
-      </span>
+    <span class="row-top">
+      <span class="row-name">{{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} <small>{{ co.country }}</small>{% endif %}{% if 'bookmark' in r.reactions %} <small title="북마크">★</small>{% endif %}</span>
+      <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span>
     </span>
+    {% if co and co.one_liner %}<span class="row-line">{{ co.one_liner }}</span>{% endif %}
+    <span class="chips">
+      {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
+      {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
+      {{ ui.pre_badge(r.pre) }}
+      {% if r.update_of %}<span class="b b-line ink">갱신됨</span>{% endif %}
+      {{ ui.card_state(st) }}
+    </span>
+  </a>
+{% endmacro %}
+
+{# 침묵·보류·검증 실패·오류 실행 한 줄 #}
+{% macro qrow(r) %}
+  {% set co = companies.get(r.company_id) %}
+  <a class="qrow" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
+     data-text="{{ co.display_name if co }} {{ co.country if co }} {{ ACTION_LABEL.get(r.action, r.action) }}"
+     {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
+    <span><strong>{{ ACTION_LABEL.get(r.action, r.action) }}</strong> · {{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} ({{ co.country }}){% endif %} <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span></span>
+    <span class="muted">{{ r.output.reason or r.error or '사유 없음' }}</span>
   </a>
 {% endmacro %}
 
 {# 침묵·보류·검증 실패·오류 실행의 상세 #}
 {% macro quiet_view(r) %}
   {% set co = companies.get(r.company_id) %}
-  <article class="detail panel" data-scope>
-    <div class="dbody">
-      <header class="dhead">
-        <div>
-          <div class="meta mono">{% if co and co.country %}{{ co.country }} · {% endif %}{% if co and co.category %}{{ co.category }} · {% endif %}{{ r.started_at | kst }}</div>
-          <h2>{{ co.display_name if co else '회사 ' ~ r.company_id }}</h2>
-          {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
-        </div>
-        {{ ui.action_badge(r.action) }}
-      </header>
-      <section class="sec">
-        <h3>왜 카드가 안 됐나</h3>
-        {% if r.output.reason %}<p>{{ r.output.reason }}</p>{% else %}<p class="dim">사유 없음</p>{% endif %}
-        {% if r.output.novelty %}<p class="small">비슷한 회사 {{ (r.output.novelty.similar_in_ledger or []) | length }}곳 · {{ ui.kr(r.output.novelty.kr_exists) }} {{ r.output.novelty.note }}</p>{% endif %}
-        {% if r.error %}<p class="err-line small">{{ r.error }}</p>{% endif %}
-        {% if r.action == 'judge_failed' %}{{ ui.judge_note(r.judge) }}{% endif %}
-      </section>
-      <footer class="dmeta small dim">
-        <a href="/runs/{{ r.run_id }}">실행 {{ r.run_id }}</a> · 비용 <span class="mono">{{ r.cost | usd(4) }}</span> {{ ui.trace(r.trace_id) }}
-      </footer>
+  <article class="detail" data-scope>
+    <div class="dhead">
+      <div class="dtop">{{ ui.action_badge(r.action) }}<span>카드로 내지 않은 실행</span></div>
+      <div class="dtitle"><h2>{{ co.display_name if co else '회사 ' ~ r.company_id }}</h2>
+        <span class="muted">{{ [co.country if co else None, co.category if co else None] | select | join(' · ') }}</span></div>
+      {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
     </div>
+    <section class="sec tight">
+      <h3 class="sec-h">왜 카드가 안 됐나</h3>
+      {% if r.output.reason %}<p class="prose">{{ r.output.reason }}</p>{% else %}<p class="muted">사유 없음</p>{% endif %}
+      {% if r.output.novelty %}
+        <div class="chips">{{ ui.kr(r.output.novelty.kr_exists) }}<span class="small">장부 안 비슷한 회사 <strong>{{ (r.output.novelty.similar_in_ledger or []) | length }}</strong>곳</span></div>
+        {% if r.output.novelty.note %}<p class="prose ink2 small">{{ r.output.novelty.note }}</p>{% endif %}
+      {% endif %}
+      {% if r.error %}<div class="alert" role="alert"><strong>오류</strong><span>{{ r.error }}</span></div>{% endif %}
+      {% if r.action == 'judge_failed' %}{{ ui.judge_note(r.judge) }}{% endif %}
+    </section>
+    <footer class="dfoot">
+      <a href="/runs/{{ r.run_id }}">실행 #{{ r.run_id }}</a><span>{{ r.started_at | kst('%m.%d %H:%M') }}</span><span>비용 {{ r.cost | usd(4) }}</span>{{ ui.trace(r.trace_id) }}
+    </footer>
   </article>
 {% endmacro %}
 
@@ -72,185 +80,191 @@
   {% set c = run.card %}
   {% set co = companies.get(run.company_id) %}
   {% set here = '/' ~ qs(filters, run=run.run_id) %}
-  <article class="detail panel{{ ' is-pending' if run.pending }}" id="run-{{ run.run_id }}" data-scope>
-    <div class="dbody">
-      {% if run.update_of or run.updated_by %}
-        <div class="ribbons">
-          {% if run.update_of %}<span class="ribbon">갱신됨 · <a href="/{{ qs(filters, run=run.update_of) }}">이전 카드 {{ run.update_of }}</a>를 새 기사로 고친 것</span>{% endif %}
-          {% if run.updated_by %}<span class="ribbon muted">이 카드는 <a href="/{{ qs(filters, run=run.updated_by) }}">카드 {{ run.updated_by }}</a>로 갱신됐다</span>{% endif %}
-        </div>
+  <article class="detail" id="run-{{ run.run_id }}" data-scope>
+    <div class="dhead">
+      {% if run.update_of or run.updated_by or run.pending or run.decision %}
+      <div class="dtop">
+        {% if run.update_of %}<span class="b b-line ink">갱신됨</span><span><a href="/{{ qs(filters, run=run.update_of) }}">이전 카드 #{{ run.update_of }}</a>를 새 기사로 고친 카드다.</span>{% endif %}
+        {% if run.updated_by %}<span class="b b-line">지난 카드</span><span><a href="/{{ qs(filters, run=run.updated_by) }}">카드 #{{ run.updated_by }}</a>가 이 카드를 대신한다.</span>{% endif %}
+        <span class="push">{% if run.pending %}{{ ui.status_badge('proposed') }}{% elif run.decision %}{{ ui.status_badge(run.decision.status) }}{% endif %}</span>
+      </div>
       {% endif %}
-
-      <header class="dhead">
-        <div class="dhead-main">
-          <div class="meta mono">{{ [co.country if co else None, co.category if co else None, run.started_at | kst] | select | join(' · ') }}</div>
-          <h2>{{ co.display_name if co else '회사 ' ~ run.company_id }}</h2>
-        </div>
-        {{ reactions(run, here) }}
-      </header>
-
-      {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
-
-      <dl class="kv">
-        {% if co and co.business %}<dt>사업</dt><dd>{{ co.business }}</dd>{% endif %}
+      <div class="dtitle">
+        <h2>{{ co.display_name if co else '회사 ' ~ run.company_id }}</h2>
+        <span class="muted">{{ [co.country if co else None, co.category if co else None] | select | join(' · ') }}</span>
+      </div>
+      <dl class="kv-inline">
         {% if co and (co.round or co.amount_usd or co.investors) %}
-          <dt>투자</dt><dd>{% if co.round %}<span class="chip">{{ co.round }}</span>{% endif %}{% if co.amount_usd %}<span class="chip">{{ co.amount_usd | amount }}</span>{% endif %}{% for inv in co.investors[:6] %}<span class="chip">{{ inv }}</span>{% endfor %}</dd>
+          <div><dt>투자</dt><dd>{{ [co.round, co.amount_usd | amount if co.amount_usd else None] | select | join(' · ') }}{% if co.investors %}{{ ' · ' if co.round or co.amount_usd }}{{ co.investors[:4] | join(', ') }}{% if co.investors | length > 4 %} 외 {{ co.investors | length - 4 }}{% endif %}{% endif %}</dd></div>
         {% endif %}
-        {% if co and (co.award or co.signals) %}
-          <dt>신호</dt><dd>{% if co.award %}<span class="chip award">수상 · {{ co.award }}</span>{% endif %}{% for sg in co.signals[:4] %}<span class="chip">{{ sg }}</span>{% endfor %}</dd>
-        {% endif %}
-        {% if co and co.customer %}<dt>고객</dt><dd>{{ co.customer }}</dd>{% endif %}
+        {% if co and co.award %}<div><dt>피칭</dt><dd>{{ co.award }}</dd></div>{% endif %}
+        {% if co and co.signals %}<div><dt>신호</dt><dd>{{ co.signals[:3] | join(' · ') }}</dd></div>{% endif %}
+        {% if co and co.customer %}<div><dt>고객</dt><dd>{{ co.customer }}</dd></div>{% endif %}
         {% set hp = (co.homepage if co else None) | safe_url %}
-        {% if hp %}<dt>홈페이지</dt><dd><a href="{{ hp }}" target="_blank" rel="noopener noreferrer">{{ hp | host }} ↗</a></dd>{% endif %}
+        {% if hp %}<div><dt>홈페이지</dt><dd><a href="{{ hp }}" target="_blank" rel="noopener noreferrer">{{ hp | host }}</a></dd></div>{% endif %}
+        <div><dt>찾은 날</dt><dd class="mono">{{ run.started_at | kst('%Y.%m.%d') }}</dd></div>
       </dl>
-
-      <section class="sec why">
-        <h3>왜 신박한가</h3>
-        <p>{{ c.reason }}</p>
-      </section>
-
-      <section class="sec">
-        <h3>가져올 인사이트 <span class="n">{{ (c.insights or []) | length }}</span></h3>
-        <ol class="insights">
-          {% for ins in c.insights or [] %}
-            <li class="insight">
-              <div class="ins-text">{{ ui.kind(ins.kind) }} {{ ins.text }}</div>
-              {{ ui.source_quote(ins.evidence_quote, items.get(ins.item_id), '근거') }}
-            </li>
-          {% endfor %}
-        </ol>
-      </section>
-
-      {% set nv = c.novelty or {} %}
-      <section class="krp krp-{{ {'있음': 'yes', '비슷함': 'sim', '없음': 'no'}.get(nv.kr_exists, 'unk') }}">
-        <div class="krh">{{ ui.kr(nv.kr_exists, lg=True) }}<h3>신박함 근거</h3></div>
-        {% if nv.note %}<p>{{ nv.note }}</p>{% endif %}
-        <div class="nv-sim">
-          <span class="lbl">장부 안 비슷한 회사 <b>{{ (nv.similar_in_ledger or []) | length }}</b>곳</span>
-          {% for sid in nv.similar_in_ledger or [] %}{% set s = companies.get(sid) %}<span class="chip co-chip" title="{{ s.one_liner if s and s.one_liner }}">{{ s.display_name if s else sid }}{% if s and s.country %} <span class="dim">{{ s.country }}</span>{% endif %}</span>{% endfor %}
-        </div>
-      </section>
-
-      {% if c.related_ideas %}
-        <section class="sec">
-          <h3>이어지는 내 아이디어</h3>
-          <div>{% for iid in c.related_ideas %}{% set i = ideas.get(iid) %}<a class="chip link" href="/ideas/{{ iid }}">{{ i.title if i else '아이디어 ' ~ iid }}</a>{% endfor %}</div>
-        </section>
-      {% endif %}
-
-      {% if c.idea_draft %}
-        {% set d = c.idea_draft %}
-        <section class="draft">
-          <div class="draft-head"><h3>내 아이디어 후보 <span class="dim">초안</span></h3>{% if run.idea_id %}<a class="small" href="/ideas/{{ run.idea_id }}">아이디어 {{ run.idea_id }} →</a>{% endif %}</div>
-          <h4 class="draft-title">{{ d.title }}</h4>
-          <dl class="kv">
-            {% for key, label in IDEA_FIELDS if key != 'title' %}
-              {% if d[key] %}<dt>{{ label }}</dt><dd>{{ d[key] }}</dd>{% endif %}
-            {% endfor %}
-          </dl>
-        </section>
-      {% endif %}
-
-      {% set pv = run.pre %}
-      {% if pv %}
-        <section class="pre-box">
-          <span class="lbl">{{ '검증 결과' if pv.active else '미리 검증 결과' }}</span>
-          {% if pv.memo %}
-            {{ ui.verdict(pv.memo.verdict, lg=True) }}
-            {% if pv.memo.condition %}<span class="pre-cond">{{ pv.memo.condition }}</span>{% endif %}
-            {% if pv.memo_pending %}<span class="badge st st-proposed">메모 승인 대기</span>{% endif %}
-          {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner"></span>검증 중</span>
-          {% elif pv.state == 'pending' %}<span class="badge muted">검증 대기</span> <span class="small dim">다음 회차, 주간 예산 안에서</span>
-          {% elif pv.state == 'failed' %}<span class="badge act-error">검증 실패</span>
-          {% else %}<span class="dim">아직 없음</span>{% endif %}
-          <a class="btn sm" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a>
-        </section>
-      {% endif %}
-
-      {% if run.auto_rejected %}
-        <details class="more">
-          <summary>서버 검증에 걸려 고쳐 다시 낸 제안 {{ run.auto_rejected | length }}건</summary>
-          <div class="more-body">{% for a in run.auto_rejected %}<div class="err-line small">{{ a.data.auto_decision.message }}</div>{% endfor %}</div>
-        </details>
-      {% endif %}
-      {{ ui.judge_note({'warnings': run.judge.warnings}) }}
-
-      <footer class="dmeta small dim">
-        <a href="/runs/{{ run.run_id }}">실행 {{ run.run_id }}</a> · 비용 <span class="mono">{{ run.cost | usd(4) }}</span> {{ ui.trace(run.trace_id) }}
-      </footer>
     </div>
 
-    <div class="dfoot">
+    <div class="actbar">
       {% if run.pending %}
         {{ ui.decide_forms(run.pending, here, busy.get(run.run_id), draft=(run.pending.data.args.card.idea_draft if run.pending.data.args and run.pending.data.args.card else None)) }}
       {% elif run.decision %}
         <div class="decided">
-          {{ ui.status_badge(run.decision.status) }}
-          {% if run.decision.status == 'rejected' %}<span class="small">{{ run.decision.data.decision.message }}</span>{% endif %}
-          {% if run.idea_id %}<a class="btn sm" href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a>{% endif %}
-          {% if busy.get(run.run_id) %}<span class="busy-note"><span class="spinner"></span>에이전트 재개 중</span>{% endif %}
+          {% if run.decision.status == 'rejected' %}<span class="small"><span class="muted">거절 사유</span> {{ run.decision.data.decision.message }}</span>
+          {% elif not run.idea_id %}<span class="muted small">결정 끝</span>{% endif %}
+          {% if run.idea_id %}<a href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a>{% endif %}
+          {% if busy.get(run.run_id) %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>에이전트 재개 중</span>{% endif %}
         </div>
-      {% else %}<span class="dim small">결정할 제안 없음</span>{% endif %}
+      {% else %}<span class="muted small">결정할 제안 없음</span>{% endif %}
+      {{ reactions(run, here) }}
     </div>
+
+    <section class="sec tight">
+      {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
+      {% if co and co.business %}<p class="prose ink2">{{ co.business }}</p>{% endif %}
+      <h3 class="sec-hl mt-8">왜 신박한가</h3>
+      <p class="prose">{{ c.reason }}</p>
+    </section>
+
+    <section class="sec loose">
+      <h3 class="sec-h">가져올 인사이트 {{ (c.insights or []) | length }}</h3>
+      {% for ins in c.insights or [] %}
+        <div class="ins">
+          <div class="ins-head">{{ ui.kind(ins.kind, strong=True) }}<span>{{ ins.text }}</span></div>
+          {{ ui.source_quote(ins.evidence_quote, items.get(ins.item_id)) }}
+        </div>
+      {% endfor %}
+    </section>
+
+    {% set nv = c.novelty or {} %}
+    <section class="cols">
+      <div class="sec tight">
+        <h3 class="sec-h">신박함 근거</h3>
+        <p>장부 안 비슷한 회사 <strong>{{ (nv.similar_in_ledger or []) | length }}곳</strong></p>
+        {% if nv.similar_in_ledger %}
+          <div class="chips">{% for sid in nv.similar_in_ledger %}{% set s = companies.get(sid) %}<span class="chip" title="{{ s.one_liner if s and s.one_liner }}">{{ s.display_name if s else sid }}{% if s and s.country %} · {{ s.country }}{% endif %}</span>{% endfor %}</div>
+        {% endif %}
+        {% if c.related_ideas %}
+          <h4 class="sec-hl mt-8">이어지는 내 아이디어</h4>
+          <div class="chips">{% for iid in c.related_ideas %}{% set i = ideas.get(iid) %}<a class="chip idea" href="/ideas/{{ iid }}">{{ i.title if i else '아이디어 ' ~ iid }}</a>{% endfor %}</div>
+        {% endif %}
+      </div>
+      <div class="sec tight">
+        <h3 class="sec-h">한국 유사 서비스</h3>
+        <div class="kr-big">{{ ui.kr(nv.kr_exists, big=True) }}</div>
+        {% if nv.note %}<p class="prose">{{ nv.note }}</p>{% endif %}
+      </div>
+    </section>
+
+    {% if c.idea_draft %}
+      {% set d = c.idea_draft %}
+      <section class="sec">
+        <div class="sec-head"><h3 class="sec-h">내 아이디어 후보 초안</h3>{% if run.idea_id %}<a class="small" href="/ideas/{{ run.idea_id }}">아이디어 {{ run.idea_id }} →</a>{% endif %}</div>
+        <dl class="kv-rows">
+          {% for key, label in IDEA_FIELDS %}
+            {% if d[key] %}<div class="{{ 'title' if key == 'title' }}"><dt>{{ label }}</dt><dd>{{ d[key] }}</dd></div>{% endif %}
+          {% endfor %}
+        </dl>
+      </section>
+    {% endif %}
+
+    {% set pv = run.pre %}
+    {% if pv %}
+      {% set vk = {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(pv.memo.verdict) if pv.memo else None %}
+      <section class="prebox{{ ' v-' ~ vk if vk }}">
+        <div class="pb-main">
+          <div class="pb-head"><span class="pb-label">{{ '검증 결과' if pv.active else '미리 검증 결과' }}</span>
+            {% if pv.memo %}<span class="pb-verdict v-{{ vk }}"><span class="vdot" aria-hidden="true"></span>{{ pv.memo.verdict }}</span>
+              {% if pv.memo_pending %}<span class="b b-accent">메모 승인 대기</span>{% endif %}
+            {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>검증 중…</span>
+            {% elif pv.state == 'pending' %}<span class="b b-solid-bg">검증 대기</span>
+            {% elif pv.state == 'failed' %}<span class="b b-drop-dash">검증 실패</span>
+            {% else %}<span class="muted">아직 없음</span>{% endif %}
+          </div>
+          {% if pv.memo and pv.memo.condition %}<span class="pb-text">{{ pv.memo.condition }}</span>
+          {% elif pv.state == 'pending' and not pv.memo %}<span class="pb-text small">다음 회차에 주간 예산 안에서 돈다.</span>{% endif %}
+        </div>
+        <a class="btn" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a>
+      </section>
+    {% endif %}
+
+    {% if run.auto_rejected %}
+      <details class="more">
+        <summary>서버 검증에 걸려 고쳐 다시 낸 기록 {{ run.auto_rejected | length }}건</summary>
+        <div class="more-body">{% for a in run.auto_rejected %}<p><span class="b bold b-drop-dash">자동 거절</span> {{ a.data.auto_decision.message }}</p>{% endfor %}</div>
+      </details>
+    {% endif %}
+    {{ ui.judge_note({'warnings': run.judge.warnings}) }}
+
+    <footer class="dfoot">
+      <a href="/runs/{{ run.run_id }}">실행 #{{ run.run_id }}</a><span>비용 {{ run.cost | usd(4) }}</span>{{ ui.trace(run.trace_id) }}
+    </footer>
   </article>
 {% endmacro %}
 
 {% block content %}
 <header class="ph">
-  <div>
-    <h1>인사이트 카드</h1>
-    <p class="sub">카드 <b>{{ cards | length }}</b> · 침묵·보류 <b>{{ quiet | length }}</b> · 승인 대기 <b>{{ tab_counts.pending }}</b>{% if skipped %} · 넘김 {{ skipped | length }}{% endif %}{% if running %} · <span class="warn-line">진행 중 {{ running }}</span>{% endif %}
-      · 근거 인용은 서버가 기사 원문과 대조했다</p>
+  <div class="ph-text">
+    <h1>카드함</h1>
+    <p class="sub">카드 <strong>{{ cards | length }}</strong> · 침묵·보류 <strong>{{ quiet | length }}</strong> · 승인 대기 <strong>{{ tab_counts.pending }}</strong>{% if skipped %} · 넘김 <strong>{{ skipped | length }}</strong>{% endif %}{% if running %} · 진행 중 <strong>{{ running }}</strong>{% endif %}</p>
   </div>
   <label class="search">
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-    <span class="sr">목록 거르기</span>
-    <input id="q" type="search" placeholder="회사·나라·키워드로 거르기 ( / )" autocomplete="off">
+    <span>검색</span>
+    <input id="q" type="search" placeholder="회사, 아이템, 나라" autocomplete="off">
+    <kbd>/</kbd>
   </label>
 </header>
 
-<div class="toolbar">
-  <nav class="tabs" aria-label="상태">
+<div class="toolbar ruled">
+  <nav class="seg" aria-label="상태">
     {% for k, label in CARD_STATUS.items() %}
-      <a href="/{{ qs(filters, status=('' if k == 'all' else k), run=None) }}"{% if status == k %} aria-selected="true"{% endif %}>{{ label }} <span class="n">{{ tab_counts[k] }}</span></a>
+      <a href="/{{ qs(filters, status=('' if k == 'all' else k), run=None) }}"{% if status == k %} aria-selected="true"{% endif %}>{{ label }} {{ tab_counts[k] }}</a>
     {% endfor %}
-    <a href="/{{ qs(filters, status='skipped', run=None) }}"{% if status == 'skipped' %} aria-selected="true"{% endif %} title="넘기기·이미 앎으로 치운 카드. 비슷한 것은 다음부터 침묵한다">넘긴 카드·이미 앎 <span class="n">{{ tab_counts.skipped }}</span></a>
+    <a href="/{{ qs(filters, status='skipped', run=None) }}"{% if status == 'skipped' %} aria-selected="true"{% endif %} title="넘기기·이미 앎으로 치운 카드. 비슷한 것은 다음부터 침묵한다">넘긴 카드·이미 앎 {{ tab_counts.skipped }}</a>
   </nav>
   <div class="filters">
-    <span class="f-group" aria-label="인사이트 종류">
-      {% for k in INSIGHT_KINDS %}<a class="fchip{{ ' on' if kind == k }}" href="/{{ qs(filters, kind=('' if kind == k else k), run=None) }}">{{ k }}</a>{% endfor %}
-    </span>
-    <span class="f-group" aria-label="한국 유사 서비스">
-      {% for v in KR_VALUES %}<a class="fchip{{ ' on' if kr == v }}" href="/{{ qs(filters, kr=('' if kr == v else v), run=None) }}">한국 {{ v }}</a>{% endfor %}
-    </span>
-    <a class="fchip{{ ' on' if bookmark }}" href="/{{ qs(filters, bm=('' if bookmark else '1'), run=None) }}">★ 북마크</a>
-    {% if kind or kr or bookmark %}<a class="fchip clear" href="/{{ qs(filters, kind='', kr='', bm='', run=None) }}">필터 지우기</a>{% endif %}
+    <details class="dd">
+      <summary class="btn sm{{ ' on' if kind }}">인사이트 종류: {{ ('좁히기·바꾸기' if kind == '좁히기' else kind) or '전체' }} ▾</summary>
+      <div class="dd-menu">
+        <a href="/{{ qs(filters, kind='', run=None) }}"{% if not kind %} aria-current="true"{% endif %}>전체</a>
+        {% for k in INSIGHT_KINDS %}<a href="/{{ qs(filters, kind=k, run=None) }}"{% if kind == k %} aria-current="true"{% endif %}>{{ ui.kind(k) }}</a>{% endfor %}
+      </div>
+    </details>
+    <details class="dd">
+      <summary class="btn sm{{ ' on' if kr }}">한국 유무: {{ kr or '전체' }} ▾</summary>
+      <div class="dd-menu">
+        <a href="/{{ qs(filters, kr='', run=None) }}"{% if not kr %} aria-current="true"{% endif %}>전체</a>
+        {% for v in KR_VALUES %}<a href="/{{ qs(filters, kr=v, run=None) }}"{% if kr == v %} aria-current="true"{% endif %}>{{ ui.kr(v) }}</a>{% endfor %}
+      </div>
+    </details>
+    <a class="btn sm filter" href="/{{ qs(filters, bm=('' if bookmark else '1'), run=None) }}" aria-pressed="{{ 'true' if bookmark else 'false' }}">북마크만</a>
+    {% if kind or kr or bookmark %}<a class="btn sm ghost" href="/{{ qs(filters, kind='', kr='', bm='', run=None) }}">필터 지우기</a>{% endif %}
   </div>
 </div>
 
 <div class="split">
-  <section class="list panel" aria-label="카드 목록">
-    <div class="list-head"><span>{{ CARD_STATUS.get(status) or '넘긴 카드·이미 앎' }} · {{ shown | length }}건</span></div>
+  <section class="list-col" aria-label="카드 목록">
     {% if shown %}
-      <div class="rows">{% for r in shown %}{{ row(r) }}{% endfor %}</div>
+      <div class="list">{% for r in shown %}{{ row(r) }}{% endfor %}</div>
     {% else %}
       {{ ui.empty('이 조건의 카드가 없다', '새 회차가 돌면 여기에 뜬다. 필터를 지워 본다.' if (kind or kr or bookmark) else '새 회차가 돌면 여기에 뜬다.') }}
     {% endif %}
     <div class="empty" id="no-match" hidden><b>검색과 맞는 카드가 없다</b></div>
     {% if quiet %}
-      <details class="quiet-fold"{% if quiet_sel %} open{% endif %} id="quiet">
-        <summary>침묵·보류 <span class="n">{{ quiet | length }}</span> <span class="dim small">카드로 내지 않은 회사와 이유</span></summary>
-        <div class="rows">{% for r in quiet %}{{ row(r, quiet=True) }}{% endfor %}</div>
+      {% set qc = namespace(d={}) %}
+      {% for r in quiet %}{% set _ = qc.d.update({r.action: qc.d.get(r.action, 0) + 1}) %}{% endfor %}
+      <details class="fold"{% if quiet_sel %} open{% endif %} id="quiet">
+        <summary>카드가 안 된 실행 {{ quiet | length }}건 <span class="muted">· {% for a in ('silent', 'held', 'judge_failed', 'error') if qc.d.get(a) %}{{ ACTION_LABEL[a] }} {{ qc.d[a] }}{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
+        <div class="list">{% for r in quiet %}{{ qrow(r) }}{% endfor %}</div>
       </details>
     {% endif %}
   </section>
 
-  <div class="details">
-    {% if sel %}
-      {% if quiet_sel %}{{ quiet_view(sel) }}{% else %}{{ card_view(sel) }}{% endif %}
-    {% else %}
-      <div class="detail panel">{{ ui.empty('고른 카드가 없다', '왼쪽 목록에서 고른다 (j/k).') }}</div>
-    {% endif %}
-  </div>
+  {% if sel %}
+    {% if quiet_sel %}{{ quiet_view(sel) }}{% else %}{{ card_view(sel) }}{% endif %}
+  {% else %}
+    <div class="detail">{{ ui.empty('고른 카드가 없다', '왼쪽 목록에서 고른다 (j/k).') }}</div>
+  {% endif %}
 </div>
 {% endblock %}

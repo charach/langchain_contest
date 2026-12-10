@@ -1,215 +1,241 @@
-{# 공통 조각. DB에서 온 글은 전부 자동 이스케이프된다. |safe를 쓰지 않는다. #}
+{# 공통 조각. DB에서 온 글은 전부 자동 이스케이프된다. |safe를 쓰지 않는다.
+   배지 모양 규칙: 검정 채움 = 서버가 원문과 대조함 · 점선 = 서버가 확인하지 못했거나 자동 처리 · 코발트 = 내가 결정할 것. #}
 
-{# ── 배지 (상태 어휘별, 색은 style.css 토큰) ── #}
+{# ── 배지 (상태 어휘) ── #}
 
-{% macro verdict(v, lg=False) -%}
-  {% if v %}<span class="badge verdict v-{{ {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(v, 'none') }}{{ ' lg' if lg }}">{{ v }}</span>{% endif %}
+{% macro verdict(v, prefix='', lg=False) -%}
+  {% if v %}{% set k = {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(v) %}
+  <span class="b b-{{ {'go': 'go', 'cond': 'cond', 'stop': 'drop'}.get(k, 'x') }} v-{{ k or 'none' }}{{ ' lg' if lg }}"><span class="vdot" aria-hidden="true"></span>{{ prefix }}{{ v }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro kind(k) -%}
-  <span class="badge ins ins-{{ {'옮기기': 'move', '좁히기': 'narrow', '빌려오기': 'borrow', '관점': 'view'}.get(k, 'x') }}">{{ k }}</span>
+{% macro verdict_big(v) -%}
+  {% if v %}<span class="verdict-big v-{{ {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(v, 'none') }}"><span class="vdot" aria-hidden="true"></span>{{ v }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro kind(k, strong=False) -%}
+  <span class="kind k-{{ {'옮기기': 'move', '좁히기': 'narrow', '빌려오기': 'borrow', '관점': 'view'}.get(k, 'x') }}{{ ' strong' if strong }}"><span class="kshape" aria-hidden="true"></span>{{ '좁히기·바꾸기' if k == '좁히기' else k }}</span>
 {%- endmacro %}
 
 {% macro hstatus(s) -%}
-  <span class="badge hs hs-{{ {'지지': 'yes', '반박': 'no', '모름': 'unk'}.get(s, 'unk') }}">{{ s }}</span>
+  {% set m = {'지지': ('b-support', '+'), '반박': ('b-counter', '−'), '모름': ('', '?')}.get(s, ('', '?')) %}
+  <span class="b hs {{ m[0] }}"><span class="g" aria-hidden="true">{{ m[1] }}</span>{{ s or '모름' }}</span>
 {%- endmacro %}
 
-{% macro kr(v, lg=False) -%}
-  <span class="badge kr kr-{{ {'있음': 'yes', '비슷함': 'sim', '없음': 'no', '모름': 'unk'}.get(v, 'unk') }}{{ ' lg' if lg }}">한국 {{ v or '모름' }}</span>
+{# 한국 유사 서비스: '없음'만 코발트 채움 #}
+{% macro kr(v, big=False) -%}
+  {% set v = v or '모름' %}
+  {% set cls = {'없음': 'b-accent', '비슷함': 'b-accent-o', '있음': '', '모름': 'b-dash'}.get(v, 'b-dash') %}
+  {% if big %}<span class="b lg {{ cls }}">{{ '없음 · 기회' if v == '없음' else v }}</span>
+  {% else %}<span class="b {{ cls }}">한국 {{ v }}</span>{% endif %}
 {%- endmacro %}
 
-{% macro level(l) -%}
-  <span class="badge lvl lvl-{{ {'같음': 'same', '비슷함': 'sim', '인접': 'adj'}.get(l, 'adj') }}">{{ l }}</span>
+{% macro level(l, prefix='') -%}
+  <span class="b bold {{ {'같음': 'b-ink', '비슷함': 'b-sim', '인접': 'b-line'}.get(l, 'b-line') }}">{{ prefix }}{{ l }}</span>
 {%- endmacro %}
 
-{% macro action_badge(a) -%}
-  <span class="badge act act-{{ a or 'running' }}">{{ ACTION_LABEL.get(a, a) }}</span>
+{# 실행 결과: 결과물이 남은 것은 잉크, 남지 않은 것은 회색 #}
+{% macro action_badge(a, fixed=False) -%}
+  {% if not a %}<span class="run-going"><span class="spinner sm" aria-hidden="true"></span>진행 중</span>
+  {% else %}<span class="b bold {{ {'card': 'b-ink', 'memo': 'b-ink-o', 'proposal': 'b-support', 'memo_patch': 'b-support', 'silent': '', 'held': 'b-dash', 'judge_failed': 'b-drop-dash', 'error': 'b-drop'}.get(a, '') }}{{ ' fixed' if fixed }}">{{ ACTION_LABEL.get(a, a) }}</span>{% endif %}
 {%- endmacro %}
 
+{# 제안 상태: 내 결정은 채움, 서버가 자동으로 한 것은 점선 #}
 {% macro status_badge(s, auto=False) -%}
-  {% if auto %}<span class="badge st st-auto">자동 거절</span>
-  {% else %}<span class="badge st st-{{ s }}">{{ STATUS_LABEL.get(s, s) }}</span>{% endif %}
+  {% if auto %}<span class="b bold b-drop-dash">자동 거절</span>
+  {% else %}{% set m = {'proposed': ('b-support', '승인 대기'), 'approved': ('b-go', '승인'), 'edited': ('b-go-o', '고쳐서 승인'), 'rejected': ('b-drop', '거절'), 'done': ('b-go', '반영됨')}.get(s, ('', s)) %}<span class="b bold {{ m[0] }}">{{ m[1] }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro card_state(st) -%}
-  {% if st == 'pending' %}<span class="badge st st-proposed">승인 대기</span>
-  {% elif st == 'approved' %}<span class="badge st st-approved">승인</span>
-  {% elif st == 'rejected' %}<span class="badge st st-rejected">거절</span>{% endif %}
+  {% if st == 'pending' %}<span class="b b-accent">승인 대기</span>
+  {% elif st == 'approved' %}<span class="b b-go">승인</span>
+  {% elif st == 'rejected' %}<span class="b b-drop">거절</span>{% endif %}
 {%- endmacro %}
 
+{# 근거 종류: 채움 → 실선 → 점선 순으로 믿을 수 있는 정도가 내려간다 #}
 {% macro ev_kind(k) -%}
-  <span class="badge ev-k ev-{{ k }}" title="{{ {'ledger': '서버가 기사 원문과 대조했다', 'web': 'URL만 확인, 원문 대조 불가'}.get(k, '') }}">{{ {'ledger': '장부', 'web': '웹 근거', 'patent': '특허', 'paper': '논문'}.get(k, k) }}</span>
+  {% if k == 'ledger' %}<span class="b b-ink" title="서버가 기사 원문과 대조했다">장부 · 원문 대조됨</span>
+  {% elif k == 'web' %}<span class="b b-dash" title="검색 결과 본문은 암호화되어 와서 인용을 원문과 대조할 수 없다">웹 · URL만 확인, 원문 대조 불가</span>
+  {% else %}<span class="b b-line ink">{{ {'patent': '특허', 'paper': '논문'}.get(k, k) }}</span>{% endif %}
 {%- endmacro %}
 
 {# 미리 검증 판정 (카드 후보 아이디어의 메모 상태) #}
 {% macro pre_badge(pv) -%}
   {% if pv %}
-    {% if pv.memo %}{{ verdict(pv.memo.verdict) }}
-    {% elif pv.state == 'running' %}<span class="badge run-running">검증 중</span>
-    {% elif pv.state == 'pending' %}<span class="badge muted">검증 대기</span>
-    {% elif pv.state == 'failed' %}<span class="badge act-error">검증 실패</span>{% endif %}
+    {% if pv.memo %}{{ verdict(pv.memo.verdict, prefix='검증 · ') }}
+    {% elif pv.state == 'running' %}<span class="b">검증 중…</span>
+    {% elif pv.state == 'pending' %}<span class="b">검증 대기</span>
+    {% elif pv.state == 'failed' %}<span class="b b-drop-dash">검증 실패</span>{% endif %}
   {% endif %}
 {%- endmacro %}
 
-{% macro trace(tid) -%}
-  {% if tid %}{% set u = trace_url(tid) %}{% if u %}<a class="mono trace" href="{{ u }}" target="_blank" rel="noopener noreferrer" title="LangSmith trace {{ tid }}">trace ↗</a>{% else %}<span class="mono trace" title="LangSmith trace id">{{ tid[:8] }}</span>{% endif %}{% endif %}
+{% macro trace(tid, label='trace 열기') -%}
+  {% if tid %}{% set u = trace_url(tid) %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer" title="LangSmith trace {{ tid }}">{{ label }} ↗</a>{% else %}<span title="LangSmith trace id (키가 없어 링크 없음)">trace {{ tid[:8] }}</span>{% endif %}{% endif %}
 {%- endmacro %}
 
 {% macro empty(title, hint='') -%}
   <div class="empty"><b>{{ title }}</b>{% if hint %}<span>{{ hint }}</span>{% endif %}</div>
 {%- endmacro %}
 
-{# 기사 근거: 원문 인용 + 출처 링크 #}
-{% macro source_quote(quote, item, label='') -%}
+{# 기사 원문 언어 (lang 속성과 '원문 · 日本語' 표시) #}
+{% macro lang_attr(item) -%}{% if item and item.lang in ('ja', 'zh', 'en', 'ko') %} lang="{{ item.lang }}"{% endif %}{%- endmacro %}
+
+{# 인용 블록: 근거 종류 배지 → 원문 언어 → 인용 → 출처. 원문은 번역하지 않는다. #}
+{% macro source_quote(quote, item, kind='ledger') -%}
   <figure class="quote">
-    <blockquote>“{{ quote }}”</blockquote>
+    <div class="q-head">{{ ev_kind(kind) }}{% if item and item.lang %}<span class="mono">원문 · {{ LANG_NAMES.get(item.lang, item.lang) }}</span>{% endif %}</div>
+    <blockquote{{ lang_attr(item) }}>“{{ quote }}”</blockquote>
     <figcaption>
       {% if item %}
         {% set u = item.url | safe_url %}
-        {% if label %}<span class="q-label">{{ label }}</span>{% endif %}
-        {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ (item.title or '')[:70] }}{% if (item.title or '') | length > 70 %}…{% endif %} ↗</a>{% else %}{{ item.title }}{% endif %}
-        <span class="dim"> · {{ item.source_id }}{% if item.published_at %} · {{ item.published_at | kst('%Y-%m-%d') }}{% endif %}{% if item.lang %} · {{ item.lang }}{% endif %}</span>
-      {% else %}<span class="dim">{{ label or '출처' }} 없음</span>{% endif %}
+        {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer"{{ lang_attr(item) }}>{{ (item.title or '')[:80] }}{% if (item.title or '') | length > 80 %}…{% endif %}</a>{% else %}<span{{ lang_attr(item) }}>{{ item.title }}</span>{% endif %}
+        · {{ item.source_id }}{% if item.published_at %} · {{ item.published_at | kst('%Y.%m.%d') }}{% endif %}
+      {% else %}출처 없음{% endif %}
     </figcaption>
   </figure>
 {%- endmacro %}
 
-{# 검증 메모의 근거 1개 #}
+{# 검증 메모의 근거 1개 (가설 표 안) #}
 {% macro evidence(ev, items, web_titles) -%}
-  <li class="ev ev-row-{{ ev.kind }}">
-    <div class="ev-line">
-      {{ ev_kind(ev.kind) }}
-      <span class="ev-quote">“{{ ev.quote }}”</span>
-    </div>
-    <div class="ev-ref">
+  <div class="ev">
+    {{ ev_kind(ev.kind) }}
+    {% set it = items.get(ev.ref_id | int) if ev.kind == 'ledger' else None %}
+    <span class="ev-quote"{{ lang_attr(it) }}>“{{ ev.quote }}”</span>
+    <span class="ev-ref">
     {% if ev.kind == 'ledger' %}
-      {% set it = items.get(ev.ref_id | int) %}
-      {% if it %}{% set u = it.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ (it.title or '')[:60] }} ↗</a>{% else %}{{ it.title }}{% endif %} <span class="dim">· {{ it.source_id }} · 원문 대조함</span>{% else %}<span class="dim">기사 {{ ev.ref_id }}</span>{% endif %}
+      {% if it %}{% set u = it.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer"{{ lang_attr(it) }}>{{ (it.title or '')[:60] }}</a>{% else %}{{ it.title }}{% endif %} · {{ it.source_id }}{% if it.published_at %} · {{ it.published_at | kst('%Y.%m.%d') }}{% endif %}{% else %}기사 {{ ev.ref_id }}{% endif %}
     {% elif ev.kind == 'web' %}
       {% set u = ev.ref_id | safe_url %}
-      {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ web_titles.get(ev.ref_id) or (u | host) }} ↗</a>{% else %}<span class="mono">{{ ev.ref_id }}</span>{% endif %}
-      <span class="dim">· URL만 확인, 원문 대조 불가</span>
-    {% else %}
-      <span class="mono">{{ ev.ref_id }}</span>
-    {% endif %}
-    </div>
-    {% if ev.note %}<div class="ev-note">{{ ev.note }}</div>{% endif %}
-  </li>
+      {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ web_titles.get(ev.ref_id) or (u | host) }}</a>{% else %}<span class="mono">{{ ev.ref_id }}</span>{% endif %}
+    {% else %}<span class="mono">{{ ev.ref_id }}</span>{% endif %}
+    {% if ev.note %} · {{ ev.note }}{% endif %}
+    </span>
+  </div>
 {%- endmacro %}
 
-{# 검증 메모 전체 #}
-{% macro memo_view(m, items, companies, web_titles, anchor='memo') -%}
-{% set hyps = m.hypotheses or [] %}
-{% set accepted = (m.red_team or []) | selectattr('response', 'equalto', '수용') | list %}
-<div class="memo">
-  <div class="verdict-box vb-{{ {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(m.verdict, 'none') }}">
-    <div class="vb-head">
-      <span class="vb-label">판정</span>
-      {{ verdict(m.verdict, lg=True) }}
-      <span class="vb-counts small">
-        지지 {{ hyps | selectattr('status', 'equalto', '지지') | list | length }} ·
-        반박 {{ hyps | selectattr('status', 'equalto', '반박') | list | length }} ·
-        모름 {{ hyps | selectattr('status', 'equalto', '모름') | list | length }}
-      </span>
-      {% if accepted %}<a class="badge rt-accept" href="#{{ anchor }}-redteam" title="반론을 받아들여 판정에 반영했다">반론 {{ accepted | length }}건 수용</a>{% endif %}
+{# 판정 한 덩어리: 큰 판정 + 반론 수용 링크 + 조건 #}
+{% macro memo_verdict(m, anchor='memo') -%}
+  {% set hyps = m.hypotheses or [] %}
+  {% set accepted = (m.red_team or []) | selectattr('response', 'equalto', '수용') | list %}
+  <section class="sec tight">
+    <h3 class="sec-hl">판정</h3>
+    <div class="verdict-row">
+      {{ verdict_big(m.verdict) }}
+      {% if accepted %}<a href="#{{ anchor }}-redteam">반론 {{ accepted | length }}건을 수용해 판정에 반영했다</a>{% endif %}
+      <span class="counts">지지 {{ hyps | selectattr('status', 'equalto', '지지') | list | length }} · 반박 {{ hyps | selectattr('status', 'equalto', '반박') | list | length }} · 모름 {{ hyps | selectattr('status', 'equalto', '모름') | list | length }}</span>
     </div>
-    {% if m.condition %}<p class="vb-condition"><b>조건</b>{{ m.condition }}</p>{% endif %}
-  </div>
+    {% if m.condition %}<p class="verdict-cond"><strong>조건</strong> · {{ m.condition }}</p>{% endif %}
+  </section>
+{%- endmacro %}
 
+{# 검증 메모 본문: 가설 표 · 반론 · 이미 있는 회사 · 다음 실험 · 선행 특허·논문 · 모르는 것 · 한계 · 자기 점검 #}
+{% macro memo_body(m, items, companies, web_titles, anchor='memo') -%}
+  {% set hyps = m.hypotheses or [] %}
   <section class="sec">
-    <h3>가설별 판단 <span class="n">{{ hyps | length }}</span></h3>
+    <div class="sec-head"><h3 class="sec-h">가설별 판단</h3>
+      <span class="muted">지지 {{ hyps | selectattr('status', 'equalto', '지지') | list | length }} · 반박 {{ hyps | selectattr('status', 'equalto', '반박') | list | length }} · 모름 {{ hyps | selectattr('status', 'equalto', '모름') | list | length }}</span></div>
+    <div class="tbl">
     <table class="hyp">
-      <thead><tr><th class="w-id">가설</th><th>주장과 근거</th><th class="w-st">판단</th></tr></thead>
+      <thead><tr><th scope="col" style="width: 7%">가설</th><th scope="col" style="width: 31%">주장</th><th scope="col" style="width: 12%">판단</th><th scope="col" style="width: 50%">근거</th></tr></thead>
       <tbody>
       {% for h in hyps %}
-        <tr class="row-{{ {'지지': 'yes', '반박': 'no', '모름': 'unk'}.get(h.status, 'unk') }}">
-          <td class="mono hid">{{ h.id }}</td>
-          <td>
-            <div class="claim">{{ h.claim }}</div>
-            {% if h.evidence %}<ul class="evs">{% for ev in h.evidence %}{{ evidence(ev, items, web_titles) }}{% endfor %}</ul>
-            {% else %}<div class="dim small">근거 없음</div>{% endif %}
-          </td>
+        <tr class="{{ 'no' if h.status == '반박' }}">
+          <th scope="row">{{ h.id }}</th>
+          <td class="claim">{{ h.claim }}</td>
           <td>{{ hstatus(h.status) }}</td>
+          <td>{% if h.evidence %}<div class="evs">{% for ev in h.evidence %}{{ evidence(ev, items, web_titles) }}{% endfor %}</div>
+              {% else %}<span class="muted">근거 없음</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
+    </div>
+  </section>
+
+  {% set rts = m.red_team or [] %}
+  <section class="sec" id="{{ anchor }}-redteam">
+    <div class="sec-head"><h3 class="sec-h">반론</h3>
+      <span class="muted">레드팀 서브에이전트 · {{ rts | length }}건 중 {{ rts | selectattr('response', 'equalto', '수용') | list | length }}건 수용</span></div>
+    {% for r in rts if r.response == '수용' %}
+      <div class="rt accepted">
+        <div class="rt-head"><span class="mono">R{{ loop.index }}</span><span class="b bold b-counter-o">수용</span><strong>판정에 반영한 반론</strong></div>
+        <p class="rt-obj">{{ r.objection }}</p>
+        {% if r.evidence %}<p><strong>근거</strong> · {{ r.evidence }}</p>{% endif %}
+        {% if r.note %}<p><strong>대응</strong> · {{ r.note }}</p>{% endif %}
+      </div>
+    {% endfor %}
+    {% set nacc = rts | selectattr('response', 'equalto', '수용') | list | length %}
+    {% for r in rts if r.response != '수용' %}
+      <div class="rt">
+        <div class="rt-head"><span class="mono">R{{ nacc + loop.index }}</span><span class="b bold b-support-o">{{ r.response }}</span><span class="rt-obj">{{ r.objection }}</span></div>
+        {% if r.evidence %}<p><strong>근거</strong> · {{ r.evidence }}</p>{% endif %}
+        {% if r.note %}<p><strong>재반박</strong> · {{ r.note }}</p>{% endif %}
+      </div>
+    {% endfor %}
+    {% if not rts %}<p class="muted">반론 없음</p>{% endif %}
   </section>
 
   <section class="sec">
-    <h3>이미 있는 회사 <span class="n">{{ (m.existing or []) | length }}</span></h3>
+    <h3 class="sec-h">이미 있는 회사</h3>
     {% if m.existing %}
-    <ul class="cards-mini">
+    <div class="excards">
       {% for ex in m.existing %}
         {% set co = companies.get(ex.company_id) %}
-        <li>
-          <div class="ex-head">{{ level(ex.level) }} <b>{{ co.display_name if co else ('회사 ' ~ ex.company_id) }}</b>{% if co and co.country %}<span class="dim small"> · {{ co.country }}</span>{% endif %}{% if co and co.one_liner %}<span class="dim"> — {{ co.one_liner }}</span>{% endif %}</div>
-          <dl class="kv compact">
-            <dt>같은 점</dt><dd>{{ ex.same }}</dd>
-            <dt>다른 점</dt><dd>{{ ex.diff }}</dd>
-          </dl>
-          {{ source_quote(ex.evidence_quote, items.get(ex.item_id)) }}
-        </li>
+        {% set it = items.get(ex.item_id) %}
+        <div class="excard">
+          <div class="excard-head"><strong>{{ co.display_name if co else ('회사 ' ~ ex.company_id) }}</strong>{% if co and co.country %}<span class="muted">{{ co.country }}</span>{% endif %}{{ level(ex.level, prefix='겹침 · ') }}</div>
+          <p><span class="lbl">같은 점</span> · {{ ex.same }}</p>
+          <p><span class="lbl">다른 점</span> · {{ ex.diff }}</p>
+          <span class="qline"{{ lang_attr(it) }}>“{{ ex.evidence_quote }}”</span>
+          {% if it %}{% set u = it.url | safe_url %}<span class="small muted">{{ ev_kind('ledger') }} {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer"{{ lang_attr(it) }}>{{ (it.title or '')[:60] }}</a>{% else %}{{ it.title }}{% endif %} · {{ it.source_id }}</span>{% endif %}
+        </div>
       {% endfor %}
-    </ul>
-    {% else %}<p class="dim small">장부에서 같거나 비슷한 회사를 찾지 못했다.</p>{% endif %}
-  </section>
-
-  <section class="sec" id="{{ anchor }}-redteam">
-    <h3>반론 <span class="dim small">레드팀 서브에이전트</span> <span class="n">{{ (m.red_team or []) | length }}</span></h3>
-    {% if m.red_team %}
-    <ul class="cards-mini">
-      {% for r in m.red_team %}
-        <li class="rt-item rt-item-{{ 'accept' if r.response == '수용' else 'rebut' }}">
-          <div class="obj"><span class="badge rt-{{ 'accept' if r.response == '수용' else 'rebut' }}">{{ r.response }}</span> {{ r.objection }}</div>
-          <dl class="kv compact">
-            {% if r.evidence %}<dt>근거</dt><dd>{{ r.evidence }}</dd>{% endif %}
-            {% if r.note %}<dt>{{ '반영' if r.response == '수용' else '재반박' }}</dt><dd>{{ r.note }}</dd>{% endif %}
-          </dl>
-        </li>
-      {% endfor %}
-    </ul>
-    {% else %}<p class="dim small">반론 없음</p>{% endif %}
+    </div>
+    {% else %}<p class="muted">장부에서 같거나 비슷한 회사를 찾지 못했다.</p>{% endif %}
   </section>
 
   <section class="sec">
-    <h3>선행 특허·논문</h3>
-    {% set pa = m.prior_art or {} %}
-    <dl class="kv">
-      <dt>기술 창업</dt><dd>{{ '예' if pa.tech_startup else '아니오 (서비스형)' }}</dd>
-      {% if pa.skipped_reason %}<dt>건너뛴 이유</dt><dd>{{ pa.skipped_reason }}</dd>{% endif %}
-      {% if pa.patents %}<dt>본 특허</dt><dd>{% for x in pa.patents %}<span class="chip mono">{{ x }}</span>{% endfor %}</dd>{% endif %}
-      {% if pa.papers %}<dt>본 논문</dt><dd>{% for x in pa.papers %}<span class="chip mono">{{ x }}</span>{% endfor %}</dd>{% endif %}
-    </dl>
-  </section>
-
-  <section class="sec">
-    <h3>다음 실험 <span class="n">{{ (m.next_experiments or []) | length }}</span></h3>
+    <h3 class="sec-h">다음 실험 {{ (m.next_experiments or []) | length }}개</h3>
     <ol class="checklist">
       {% for e in m.next_experiments or [] %}
         <li><span class="box" aria-hidden="true"></span>
-          <div><span class="chip mono">{{ e.target_hypothesis }}</span> <b>{{ e.method }}</b><div class="small">{{ e.detail }}</div></div></li>
+          <div class="ex"><span class="ex-head"><strong>{{ e.method }}</strong><span class="mono">{{ e.target_hypothesis }}</span></span><span>{{ e.detail }}</span></div></li>
       {% endfor %}
     </ol>
   </section>
 
-  <div class="facts">
-    <div><span class="lbl">모르는 것</span>
-      {% if m.unknowns %}<ul class="plain">{% for u in m.unknowns %}<li>{{ u }}</li>{% endfor %}</ul>{% else %}<span class="dim">없음</span>{% endif %}</div>
-    <div><span class="lbl">장부의 범위와 한계</span><span class="small">{{ m.coverage_note }}</span></div>
-    <div><span class="lbl">자기 점검</span>
-      {% set sc = m.self_check or {} %}
-      <span class="{{ 'ok-line' if sc.passed else 'err-line' }}">{{ '통과' if sc.passed else '미통과' }}</span> · {{ sc.rounds or 0 }}회
-      {% if sc.notes %}<div class="small dim">{{ sc.notes }}</div>{% endif %}</div>
-  </div>
-  {% if m.watch_keywords %}<p class="small watch"><span class="lbl">감시 키워드</span>{% for k in m.watch_keywords %}<span class="chip">{{ k }}</span>{% endfor %}</p>{% endif %}
-</div>
+  {% set pa = m.prior_art or {} %}
+  {% set sc = m.self_check or {} %}
+  <section class="cols wide-gap" id="{{ anchor }}-prior">
+    <div class="sec tight">
+      <h3 class="sec-h">선행 특허·논문</h3>
+      <p><span class="lbl">기술 창업 여부</span> · {{ '그렇다' if pa.tech_startup else '아니다 (서비스형)' }}</p>
+      {% if pa.skipped_reason %}<p><span class="lbl">건너뛴 것</span> · {{ pa.skipped_reason }}</p>{% endif %}
+      {% for x in pa.patents or [] %}<p>{{ ev_kind('patent') }} <span class="mono">{{ x }}</span></p>{% endfor %}
+      {% for x in pa.papers or [] %}<p>{{ ev_kind('paper') }} <span class="mono">{{ x }}</span></p>{% endfor %}
+    </div>
+    <div class="sec tight">
+      <h3 class="sec-h">모르는 것</h3>
+      {% if m.unknowns %}<ul class="plain">{% for u in m.unknowns %}<li>{{ u }}</li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}
+    </div>
+    <div class="sec tight">
+      <h3 class="sec-h">장부의 범위와 한계</h3>
+      <p class="prose ink2">{{ m.coverage_note }}</p>
+    </div>
+    <div class="sec tight">
+      <h3 class="sec-h">자기 점검</h3>
+      <p>{% if sc.passed %}<span class="b bold b-go">통과</span>{% else %}<span class="b bold b-drop">미통과</span>{% endif %} {{ sc.rounds or 0 }}회 점검{% if sc.notes %}. {{ sc.notes }}{% endif %}</p>
+      {% if m.watch_keywords %}
+        <h4 class="sec-hl">감시 키워드</h4>
+        <div class="chips">{% for k in m.watch_keywords %}<span class="chip sm">{{ k }}</span>{% endfor %}</div>
+      {% endif %}
+    </div>
+  </section>
 {%- endmacro %}
 
-{# 승인·고쳐서 승인·거절. data-decide는 단축키(a/e/r)가 찾는 표시다. #}
+{# 승인 · 고쳐서 승인 · 거절 (항상 이 순서, 단축키를 버튼 안에). data-decide는 단축키(a/e/r)가 찾는 표시다. #}
 {% macro decide_forms(a, next, busy=None, draft=None) -%}
   {% if busy %}
-    <div class="decide"><span class="busy-note"><span class="spinner"></span>처리 중 · 에이전트가 이어 도는 중</span></div>
+    <div class="decide"><span class="busy-note"><span class="spinner" aria-hidden="true"></span>처리 중 · 에이전트가 이어서 돌고 있다</span></div>
   {% else %}
   <div class="decide">
     <form method="post" action="/actions/{{ a.id }}/decide" class="inline" data-decide="approve">
@@ -217,45 +243,49 @@
       <button class="btn primary" title="승인 (a)">승인 <kbd>a</kbd></button>
     </form>
     <details class="pop" data-decide="edit">
-      <summary class="btn" title="고쳐서 승인 (e)">고쳐서 승인 <kbd>e</kbd></summary>
+      <summary class="btn accent-o" title="고쳐서 승인 (e)">고쳐서 승인{% if not draft %} · JSON{% endif %} <kbd>e</kbd></summary>
       <div class="pop-body">
         {% if draft %}
           <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
             <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
-            <p class="small dim">아이디어 후보 초안 6칸을 고쳐서 승인한다.</p>
+            <p class="small muted">아이디어 후보 초안 6칸을 고쳐서 승인한다.</p>
             {% for key, label in IDEA_FIELDS %}
               <label>{{ label }}
                 {% if key == 'title' %}<input name="draft_{{ key }}" value="{{ draft[key] }}">
                 {% else %}<textarea name="draft_{{ key }}" rows="2">{{ draft[key] }}</textarea>{% endif %}
               </label>
             {% endfor %}
-            <button class="btn primary">고친 내용으로 승인</button>
+            <div class="pop-row"><button class="btn primary">고친 내용으로 승인</button><button type="button" class="btn ghost" data-close>취소 <kbd>Esc</kbd></button></div>
           </form>
           <details class="json-edit">
-            <summary class="small">JSON으로 고치기</summary>
+            <summary>JSON으로 고치기</summary>
             <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
               <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
-              <label>도구 인자 (JSON)<textarea name="args" rows="14" class="mono code">{{ a.data.args | pretty }}</textarea></label>
-              <button class="btn primary">JSON으로 승인</button>
+              <label>도구 인자 (JSON)<textarea name="args" rows="14" class="code">{{ a.data.args | pretty }}</textarea></label>
+              <div class="pop-row"><button class="btn primary">JSON으로 승인</button></div>
             </form>
           </details>
         {% else %}
           <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
             <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
-            <label>도구 인자 (JSON)<textarea name="args" rows="16" class="mono code">{{ a.data.args | pretty }}</textarea></label>
-            <button class="btn primary">고친 내용으로 승인</button>
+            <label>도구 인자 (JSON)<textarea name="args" rows="16" class="code">{{ a.data.args | pretty }}</textarea></label>
+            <div class="pop-row"><button class="btn primary">고친 내용으로 승인</button><button type="button" class="btn ghost" data-close>취소 <kbd>Esc</kbd></button></div>
           </form>
         {% endif %}
       </div>
     </details>
-    <details class="pop" data-decide="reject">
-      <summary class="btn danger-ghost" title="거절 (r)">거절 <kbd>r</kbd></summary>
+    <details class="pop rej" data-decide="reject">
+      <summary class="btn reject" title="거절 (r)">거절 <kbd>r</kbd></summary>
       <div class="pop-body">
-        <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
+        <form method="post" action="/actions/{{ a.id }}/decide" class="stack" data-submit-key>
           <input type="hidden" name="type" value="reject"><input type="hidden" name="next" value="{{ next }}">
-          <label>거절 사유 <span class="dim">(에이전트가 읽고 다음 판단에 반영한다)</span>
+          <label>거절 사유 <span class="muted">· 에이전트가 읽고 다음 판단에 반영한다</span>
             <textarea name="message" rows="3" placeholder="예: 하드웨어가 필요해서 작은 팀에 맞지 않음" required></textarea></label>
-          <button class="btn danger">거절</button>
+          <div class="pop-row">
+            <button class="btn danger">거절 확정 <kbd>⌘ Enter</kbd></button>
+            <button type="button" class="btn ghost" data-close>취소 <kbd>Esc</kbd></button>
+            <span class="push">결정은 기록에 남는다.</span>
+          </div>
         </form>
       </div>
     </details>
@@ -263,28 +293,30 @@
   {% endif %}
 {%- endmacro %}
 
+{# 서버 검증 결과 상자 (경고·실패 줄). 웹 근거는 한 줄로 묶는다. #}
 {% macro judge_note(j) -%}
   {% if j and (j.errors or j.warnings) %}
-    {% set ns = namespace(web=0) %}
-    <div class="judge-note">
-      {% for e in j.errors or [] %}<div class="err-line">검증 실패: {{ e }}</div>{% endfor %}
-      {% for w in j.warnings or [] %}
-        {% if '원문 대조 불가' in w %}{% set ns.web = ns.web + 1 %}{% else %}<div class="warn-line">주의: {{ w }}</div>{% endif %}
-      {% endfor %}
-      {% if ns.web %}<div class="dim">웹 근거 {{ ns.web }}건은 URL이 저장된 검색 결과에 있는지만 확인했다 (검색 결과 본문은 암호화되어 와서 인용을 원문과 대조할 수 없다).</div>{% endif %}
-    </div>
+    {% set ns = namespace(web=0, warn=[]) %}
+    {% for w in j.warnings or [] %}{% if '원문 대조 불가' in w %}{% set ns.web = ns.web + 1 %}{% else %}{% set ns.warn = ns.warn + [w] %}{% endif %}{% endfor %}
+    {% if j.errors %}
+      <div class="warnbox err"><strong>서버 검증 · 실패 {{ j.errors | length }}</strong><span class="lines">{% for e in j.errors %}<span>{{ e }}</span>{% endfor %}</span></div>
+    {% endif %}
+    {% if ns.warn %}
+      <div class="warnbox"><strong>서버 검증 · 경고 {{ ns.warn | length }}</strong><span class="lines">{% for w in ns.warn %}<span>{{ w }}</span>{% endfor %}</span></div>
+    {% endif %}
+    {% if ns.web %}<p class="small muted">{{ ev_kind('web') }} 웹 근거 {{ ns.web }}건은 URL이 저장된 검색 결과에 있는지만 확인했다 (검색 결과 본문은 암호화되어 와서 인용을 원문과 대조할 수 없다).</p>{% endif %}
   {% endif %}
 {%- endmacro %}
 
 {# 서버 검증 한 줄 요약 (통과·경고·실패) #}
 {% macro judge_line(j) -%}
   {% if j %}
-    {% if j.errors %}<span class="badge judge-fail">서버 검증 실패 {{ j.errors | length }}</span>
-    {% elif j.passed %}<span class="badge judge-pass">서버 검증 통과</span>{% endif %}
     {% set ns = namespace(n=0) %}
     {% for w in j.warnings or [] %}{% if '원문 대조 불가' not in w %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}
-    {% if ns.n %}<span class="badge judge-warn">경고 {{ ns.n }}</span>{% endif %}
-    {% if j.web_evidence %}<span class="badge ev-web">웹 근거 {{ j.web_evidence }}</span>{% endif %}
+    {% if j.errors %}<span class="b b-drop">서버 검증 · 실패 {{ j.errors | length }}</span>
+    {% elif ns.n %}<span class="b b-cond">서버 검증 · 경고 {{ ns.n }}</span>
+    {% elif j.passed %}<span class="b b-go">서버 검증 · 통과</span>{% endif %}
+    {% if j.web_evidence %}<span class="b b-dash">웹 근거 {{ j.web_evidence }}</span>{% endif %}
   {% endif %}
 {%- endmacro %}
 
@@ -293,14 +325,14 @@
   {% if calls %}
   <div class="tbl">
   <table class="tools">
-    <thead><tr><th>시각</th><th>도구</th><th>인자</th><th class="num">ms</th><th class="num">결과</th></tr></thead>
+    <thead><tr><th>시각</th><th>도구</th><th>인자</th><th class="num">ms</th><th class="num">결과 글자</th></tr></thead>
     <tbody>
     {% for t in calls %}
       <tr class="{{ 'row-err' if t.error }}">
-        <td class="mono dim">{{ (t.at or '')[11:19] }}</td>
+        <td class="mono muted">{{ (t.at or '')[11:19] }}</td>
         <td class="mono">{{ t.name }}</td>
-        <td>{% set a = t.args | pretty %}{% if a | length > 140 %}<details><summary class="mono small">{{ a[:120] | replace('\n', ' ') }}…</summary><pre class="code">{{ a }}</pre></details>{% else %}<span class="mono small">{{ a | replace('\n', ' ') }}</span>{% endif %}
-          {% if t.error %}<div class="err-line small">{{ t.error }}</div>{% endif %}</td>
+        <td>{% set a = t.args | pretty %}{% if a | length > 140 %}<details><summary class="mono">{{ a[:120] | replace('\n', ' ') }}…</summary><pre class="code">{{ a }}</pre></details>{% else %}<span class="mono">{{ a | replace('\n', ' ') }}</span>{% endif %}
+          {% if t.error %}<div class="err-text">{{ t.error }}</div>{% endif %}</td>
         <td class="num mono">{{ t.ms }}</td>
         <td class="num mono">{{ t.result_chars if t.result_chars is not none else '' }}</td>
       </tr>
@@ -308,64 +340,150 @@
     </tbody>
   </table>
   </div>
-  {% else %}<p class="dim small">도구 호출 기록 없음</p>{% endif %}
+  {% else %}<p class="small muted">도구 호출 기록 없음</p>{% endif %}
 {%- endmacro %}
 
-{# 작업 노트 (가상 파일시스템) #}
+{# 작업 노트 (가상 파일시스템): 파일 목록, 하나를 펼친다 #}
 {% macro work_notes(thread) -%}
-  {% if thread.error %}<p class="err-line">상태를 읽지 못했다: {{ thread.error }}</p>
+  {% if thread.error %}<p class="err-text">상태를 읽지 못했다: {{ thread.error }}</p>
   {% elif thread.state %}
     {% if thread.state.todos %}
       <ul class="todos">{% for t in thread.state.todos %}<li class="todo-{{ t.status }}">{{ t.content }}</li>{% endfor %}</ul>
     {% endif %}
     {% if thread.state.files %}
+      <div class="notes-list">
       {% for f in thread.state.files %}
-        <details class="note" {{ 'open' if loop.first }}>
-          <summary><span class="mono">{{ f.path }}</span>{% if f.modified_at %}<span class="dim small"> · {{ f.modified_at | kst }}</span>{% endif %}</summary>
+        <details name="worknote"{{ ' open' if loop.first }}>
+          <summary><span>{{ f.path }}</span>{% if f.modified_at %}<span class="muted">{{ f.modified_at | kst('%H:%M') }}</span>{% endif %}</summary>
           <pre class="notes">{{ f.content }}</pre>
         </details>
       {% endfor %}
-    {% else %}<p class="dim small">작업 노트 없음</p>{% endif %}
-  {% else %}<p class="dim small">아직 실행 기록이 없다.</p>{% endif %}
+      </div>
+    {% else %}<p class="small muted">작업 노트 없음</p>{% endif %}
+  {% else %}<p class="small muted">아직 실행 기록이 없다.</p>{% endif %}
 {%- endmacro %}
 
-{# 판단 단계 타임라인: 생각 → 도구 호출 → 결과 → 웹 검색 → 반론 서브에이전트 → 승인 대기 #}
+{# 타임라인 한 줄: 시각 · 도형 · 내용 #}
+{% macro tl(t, node) -%}
+  <li class="tl-row"><span class="tl-t">{{ t }}</span><span class="tl-rail" aria-hidden="true"><span class="tl-node {{ node }}"></span></span><div class="tl-body">{{ caller() }}</div></li>
+{%- endmacro %}
+
+{# 판단 단계 타임라인: 생각(빈 원) → 도구 호출(검정 네모) → 결과 → 웹 검색(점선 원) → 서브에이전트(보라 마름모) → 승인 대기(코발트) #}
 {% macro steps_timeline(thread) -%}
-  {% if thread.error %}<p class="err-line">상태를 읽지 못했다: {{ thread.error }}</p>
+  {% if thread.error %}<p class="err-text">상태를 읽지 못했다: {{ thread.error }}</p>
   {% elif thread.steps and thread.steps.steps %}
-  <ol class="timeline">
+  {% set start = thread.steps.steps[0].at %}
+  <ol class="tl">
     {% for s in thread.steps.steps %}
-      <li class="tl-step">
-        <div class="tl-head"><span class="mono dim">#{{ s.step }}</span> <b>{{ s.node }}</b> <span class="dim small">{{ s.at | kst('%H:%M:%S') }}</span></div>
-        {% for it in s.entries %}
-          {% if it.role == 'ai' %}
-            {% for p in it.parts %}
-              {% if p.kind == 'thinking' %}
-                <div class="tl-e tl-think"><span class="tl-k">생각</span>{% if p.long %}<details><summary>{{ p.preview }}</summary><div class="think-full">{{ p.text }}</div></details>{% else %}<span>{{ p.text }}</span>{% endif %}</div>
-              {% elif p.kind == 'text' %}<div class="tl-e tl-say"><span class="tl-k">응답</span><span class="pre">{{ p.text }}</span></div>
-              {% elif p.kind == 'tool_call' and p.name == 'task' %}<div class="tl-e tl-sub"><span class="tl-k">서브에이전트</span><span><span class="mono tool">task</span> <span class="mono small dim">{{ p.args }}</span></span></div>
-              {% elif p.kind == 'tool_call' %}<div class="tl-e tl-call"><span class="tl-k">도구</span><span><span class="mono tool">{{ p.name }}</span> <span class="mono small dim">{{ p.args }}</span></span></div>
-              {% elif p.kind == 'web_search' %}<div class="tl-e tl-web"><span class="tl-k">웹 검색</span><span>{{ p.query }}</span></div>
-              {% elif p.kind == 'web_results' %}<div class="tl-e tl-web"><span class="tl-k">검색 결과 {{ p.n }}</span><span class="small">{% for r in p.results %}{% set u = r.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ r.title or (u | host) }}</a>{% if not loop.last %} · {% endif %}{% endif %}{% endfor %}</span></div>
-              {% elif p.kind == 'server' %}<div class="tl-e tl-call"><span class="tl-k">서버 도구</span><span class="mono">{{ p.name }}</span></div>
-              {% endif %}
-            {% endfor %}
-          {% elif it.role == 'tool' %}
-            <div class="tl-e tl-result{{ ' tl-sub' if it.name == 'task' }}"><span class="tl-k">{{ '서브에이전트 결과' if it.name == 'task' else '결과' }}</span>
-              <details><summary><span class="mono tool">{{ it.name }}</span> {{ it.chars }}자{% if it.untrusted %} <span class="badge muted">원문 데이터</span>{% endif %}{% if it.status == 'error' %} <span class="err-line">오류</span>{% endif %}</summary><pre class="code">{{ it.text }}</pre></details></div>
-          {% else %}
-            <div class="tl-e tl-input"><span class="tl-k">{{ it.label or it.role }}</span>
-              <details><summary>{{ it.text[:80] }}…</summary><pre class="code">{{ it.text }}</pre></details></div>
-          {% endif %}
-        {% endfor %}
-        {% for i in s.interrupt %}<div class="tl-e tl-wait"><span class="tl-k">승인 대기</span><span>사람 승인을 기다림: {{ i.tools | join(', ') }}</span></div>{% endfor %}
-      </li>
+      {% set ns = namespace(first=True) %}
+      {% for it in s.entries %}
+        {% if it.role == 'ai' %}
+          {% for p in it.parts %}
+            {% set t = (s.at | elapsed(start)) if ns.first else '' %}{% set ns.first = False %}
+            {% if p.kind == 'thinking' %}
+              {% call tl(t, 'n-think') %}<span class="tl-k">생각</span>{% if p.long %}<details><summary>{{ p.preview }}</summary><div class="think-full">{{ p.text }}</div></details>{% else %}<p class="pre">{{ p.text }}</p>{% endif %}{% endcall %}
+            {% elif p.kind == 'text' %}
+              {% call tl(t, 'n-think') %}<span class="tl-k">응답</span><p class="pre">{{ p.text }}</p>{% endcall %}
+            {% elif p.kind == 'tool_call' and p.name == 'task' %}
+              {% call tl(t, 'n-sub') %}<span class="tl-k sub">서브에이전트</span><div class="tl-sub"><span>작업을 서브에이전트에 넘겼다.</span><span class="mono">{{ p.args }}</span></div>{% endcall %}
+            {% elif p.kind == 'tool_call' %}
+              {% call tl(t, 'n-call') %}<span class="tl-k ink">도구 호출</span><code class="tl-code">{{ p.name }}({{ p.args }})</code>{% endcall %}
+            {% elif p.kind == 'web_search' %}
+              {% call tl(t, 'n-web') %}<span class="tl-k">웹 검색</span><div class="tl-web"><span class="mono">“{{ p.query }}”</span></div>{% endcall %}
+            {% elif p.kind == 'web_results' %}
+              {% call tl(t, 'n-web') %}<span class="tl-k">검색 결과 {{ p.n }}건 · URL만 확인</span><div class="tl-web small">{% for r in p.results %}{% set u = r.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ r.title or (u | host) }}</a>{% endif %}{% endfor %}</div>{% endcall %}
+            {% elif p.kind == 'server' %}
+              {% call tl(t, 'n-call') %}<span class="tl-k ink">서버 도구</span><code class="tl-code">{{ p.name }}</code>{% endcall %}
+            {% endif %}
+          {% endfor %}
+        {% elif it.role == 'tool' %}
+          {% set t = (s.at | elapsed(start)) if ns.first else '' %}{% set ns.first = False %}
+          {% call tl(t, 'n-result') %}<span class="tl-k{{ ' sub' if it.name == 'task' }}">{{ '서브에이전트 결과' if it.name == 'task' else '결과' }} · <span class="mono">{{ it.name }}</span> · {{ it.chars }}자{% if it.untrusted %} <span class="b b-dash">원문 데이터</span>{% endif %}{% if it.status == 'error' %} <span class="b b-drop">오류</span>{% endif %}</span>
+            <details><summary>→ {{ it.text[:140] }}{% if it.text | length > 140 %}…{% endif %}</summary><pre class="code">{{ it.text }}</pre></details>{% endcall %}
+        {% else %}
+          {% set t = (s.at | elapsed(start)) if ns.first else '' %}{% set ns.first = False %}
+          {% call tl(t, 'n-input') %}<span class="tl-k">{{ it.label or it.role }}</span>
+            <details><summary>{{ it.text[:100] }}…</summary><pre class="code">{{ it.text }}</pre></details>{% endcall %}
+        {% endif %}
+      {% endfor %}
+      {% for i in s.interrupt %}
+        {% call tl(s.at | elapsed(start), 'n-wait') %}<div class="tl-wait"><span class="b bold b-accent">승인 대기</span><span>사람 승인을 기다린다 · <span class="mono">{{ i.tools | join(', ') }}</span></span><a href="/pending">결정하러 가기 →</a></div>{% endcall %}
+      {% endfor %}
     {% endfor %}
   </ol>
-  {% else %}<p class="dim small">저장된 단계가 없다.</p>{% endif %}
+  {% else %}<p class="small muted">저장된 단계가 없다.</p>{% endif %}
+{%- endmacro %}
+
+{# 판단 단계 수 세기: 도구 호출 · 웹 검색 · 서브에이전트 #}
+{% macro step_counts(thread, run) -%}
+  {% set ns = namespace(web=0, sub=0) %}
+  {% for s in (thread.steps.steps if thread.steps else []) %}{% for it in s.entries if it.role == 'ai' %}{% for p in it.parts %}
+    {% if p.kind == 'web_search' %}{% set ns.web = ns.web + 1 %}{% elif p.kind == 'tool_call' and p.name == 'task' %}{% set ns.sub = ns.sub + 1 %}{% endif %}
+  {% endfor %}{% endfor %}{% endfor %}
+  <dl class="kv-inline mono">
+    {% if thread.steps %}<div><dt>단계</dt><dd>{{ thread.steps.steps | length }}</dd></div>{% endif %}
+    <div><dt>도구 호출</dt><dd>{{ ((run.data or {}).tool_calls or []) | length }}</dd></div>
+    <div><dt>웹 검색</dt><dd>{{ ns.web }}</dd></div>
+    <div><dt>서브에이전트</dt><dd>{{ ns.sub }}</dd></div>
+    <div><dt>비용</dt><dd>{{ run.cost_usd | usd }}</dd></div>
+    {% if run.ended_at %}<div><dt>시간</dt><dd>{{ run.ended_at | elapsed(run.started_at) }}</dd></div>{% endif %}
+    {{ cost_traces(run) }}
+  </dl>
+{%- endmacro %}
+
+{% macro cost_traces(run) -%}
+  {% for t in ((run.data or {}).trace_ids or ([run.trace_id] if run.trace_id else [])) %}{{ trace(t, 'trace 열기' if loop.first else 'trace ' ~ loop.index) }} {% endfor %}
 {%- endmacro %}
 
 {% macro cost_line(run) -%}
-  <span class="mono">{{ run.cost_usd | usd(4) }}</span>
-  {% for t in (run.data.trace_ids if run.data and run.data.trace_ids else ([run.trace_id] if run.trace_id else [])) %} {{ trace(t) }}{% endfor %}
+  <span>비용 {{ run.cost_usd | usd(4) }}</span>{{ cost_traces(run) }}
+{%- endmacro %}
+
+{# 실행 한 건 요약: 호출별 비용 · 제안·결정 이력 · 남긴 것 (기록 화면 오른쪽, 실행 상세 위) #}
+{% macro run_body(run, d, actions, web) -%}
+  {% set invs = d.invocations or [] %}
+  <section class="sec tight">
+    <h3 class="sec-hl">호출별 비용</h3>
+    <div class="tbl">
+    <table class="cost-t">
+      <thead><tr><th scope="col">호출</th><th scope="col" class="num">모델</th><th scope="col" class="num">입력</th><th scope="col" class="num">캐시 읽기</th><th scope="col" class="num">캐시 쓰기</th><th scope="col" class="num">출력</th><th scope="col" class="num">웹</th><th scope="col" class="num">비용</th></tr></thead>
+      <tbody>
+      {% for inv in invs %}
+        <tr><th scope="row">{{ '첫 실행' if loop.first else '재개 ' ~ (loop.index - 1) }} {{ trace(inv.trace_id, 'trace') if inv.trace_id and trace_url(inv.trace_id) }}</th>
+          <td class="num">{{ inv.model_calls }}</td><td class="num">{{ inv.input_tokens | kfmt }}</td><td class="num">{{ inv.cache_read | kfmt }}</td>
+          <td class="num">{{ ((inv.cache_write_5m or 0) + (inv.cache_write_1h or 0)) | kfmt }}</td><td class="num">{{ inv.output_tokens | kfmt }}</td>
+          <td class="num">{{ inv.web_searches or 0 }}</td><td class="num">{{ inv.cost_usd | usd }}</td></tr>
+      {% else %}
+        <tr><td colspan="8" class="muted">호출 기록 없음</td></tr>
+      {% endfor %}
+      </tbody>
+      {% if invs | length > 1 %}
+      {% set tot = namespace(m=0, i=0, cr=0, cw=0, o=0, w=0) %}
+      {% for inv in invs %}{% set tot.m = tot.m + (inv.model_calls or 0) %}{% set tot.i = tot.i + (inv.input_tokens or 0) %}{% set tot.cr = tot.cr + (inv.cache_read or 0) %}{% set tot.cw = tot.cw + (inv.cache_write_5m or 0) + (inv.cache_write_1h or 0) %}{% set tot.o = tot.o + (inv.output_tokens or 0) %}{% set tot.w = tot.w + (inv.web_searches or 0) %}{% endfor %}
+      <tfoot><tr><th scope="row">합계</th><td class="num">{{ tot.m }}</td><td class="num">{{ tot.i | kfmt }}</td><td class="num">{{ tot.cr | kfmt }}</td><td class="num">{{ tot.cw | kfmt }}</td>
+        <td class="num">{{ tot.o | kfmt }}</td><td class="num">{{ tot.w }}</td><td class="num">{{ run.cost_usd | usd }}</td></tr></tfoot>
+      {% endif %}
+    </table>
+    </div>
+    {% if not tracing %}<p class="small muted">LangSmith 키가 없어 trace 링크 대신 id만 보인다.</p>{% endif %}
+  </section>
+
+  <section class="sec tight">
+    <h3 class="sec-hl">제안 · 결정 이력</h3>
+    <ol class="hist">
+      {% for a in actions %}
+        <li>{{ status_badge(a.status, auto=(a.data.auto_decision is mapping)) }}
+          <div><span>{{ ACTION_KIND_LABEL.get(a.kind, a.kind) }} {{ a.id }} · <span class="mono small">{{ a.created_at | kst('%H:%M:%S') }}</span>
+            {% if a.status == 'proposed' %} · <a href="/pending?action={{ a.id }}">결정하러 가기</a>{% endif %}</span>
+          {% if a.data.auto_decision %}<span class="small err-text">서버 검증: {{ a.data.auto_decision.message }}</span>
+          {% elif a.data.decision %}<span class="small">{{ {'approve': '내가 승인', 'edit': '내가 고쳐서 승인', 'reject': '내가 거절'}.get(a.data.decision.type) }}{% if a.data.decision.message %}: {{ a.data.decision.message }}{% endif %}</span>{% endif %}</div></li>
+      {% endfor %}
+      {% if d.judge %}
+        <li>{% if d.judge.errors %}<span class="b bold b-drop">검증 실패</span>{% elif d.judge.passed %}<span class="b bold b-go">검증 통과</span>{% else %}<span class="b bold">서버 검증</span>{% endif %}
+          <div><span class="small">{% if d.judge.errors %}{{ d.judge.errors | join(' / ') }}{% else %}마지막 제출 · 장부 인용은 원문과 대조{% if d.judge.web_evidence %}, 웹 근거 {{ d.judge.web_evidence }}건은 URL만 확인{% endif %}{% endif %}</span></div></li>
+      {% endif %}
+      {% if d.error %}<li><span class="b bold b-drop">오류</span><div><span class="small err-text">{{ d.error }}</span></div></li>{% endif %}
+      {% if not actions and not d.judge and not d.error %}<li class="muted small">제안 없음</li>{% endif %}
+    </ol>
+  </section>
 {%- endmacro %}

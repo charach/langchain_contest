@@ -2,90 +2,66 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}실행 {{ run.id }} · 아이디어 레이더{% endblock %}
 {% block content %}
-<header class="ph">
-  <div>
-    <div class="crumbs"><a href="/runs">기록</a> / 실행 {{ run.id }}</div>
-    <h1>{{ TASK_LABEL.get(run.task, run.task) }} 실행 {{ run.id }}
-      {% if run.company %}<span class="dim"> · {% if run.task == 'explore' %}<a href="/?run={{ run.id }}">{{ run.company }}</a>{% else %}{{ run.company }}{% endif %}</span>{% endif %}
-      {% if run.idea_title %}<span class="dim"> · <a href="/ideas/{{ run.idea_id }}">{{ run.idea_title[:40] }}</a></span>{% endif %}
+<a class="back" href="/runs{{ qs({}, run=run.id) }}">← 기록</a>
+<header class="ph ruled">
+  <div class="ph-text">
+    <h1>실행 <span class="mono" style="font-weight: 500">#{{ run.id }}</span> · {{ TASK_LABEL.get(run.task, run.task) }}
+      {% if run.company %}<span class="muted"> · {% if run.task == 'explore' %}<a href="/?run={{ run.id }}">{{ run.company }}</a>{% else %}{{ run.company }}{% endif %}</span>{% endif %}
     </h1>
-    <p class="sub">{{ ui.action_badge(run.action) }} {{ ui.verdict(run.verdict) }}
-      {{ run.started_at | kst('%Y-%m-%d %H:%M:%S') }}{% if run.ended_at %} → {{ run.ended_at | kst('%H:%M:%S') }}{% endif %}
-      · 비용 <b class="mono">{{ run.cost_usd | usd(4) }}</b> · thread <span class="mono">{{ data.thread_id }}</span></p>
+    <p class="sub chips">{{ ui.action_badge(run.action) }} {{ ui.verdict(run.verdict) }}
+      {% if run.idea_title %}<a href="/ideas/{{ run.idea_id }}">{{ run.idea_title | truncate(50) }}</a> ·{% endif %}
+      <span class="mono xs">{{ run.started_at | kst('%Y.%m.%d %H:%M:%S') }}{% if run.ended_at %} → {{ run.ended_at | kst('%H:%M:%S') }} ({{ run.ended_at | elapsed(run.started_at) }}){% endif %}</span>
+      · <span class="mono xs">비용 {{ run.cost_usd | usd(4) }}</span> · <span class="mono xs">thread {{ data.thread_id }}</span></p>
   </div>
 </header>
 
-<div class="grid2">
-  <section class="panel pad">
-    <h2 class="ptitle">호출별 비용·토큰</h2>
-    <div class="tbl">
-    <table class="nowrap compact-t">
-      <thead><tr><th>재개</th><th class="num">모델</th><th class="num">입력</th><th class="num">캐시 읽기</th><th class="num">캐시 쓰기</th><th class="num">출력</th><th class="num">웹</th><th class="num">비용</th></tr></thead>
-      <tbody>
-      {% for inv in data.invocations or [] %}
-        <tr><td>{{ ui.trace(inv.trace_id) }}</td><td class="num mono">{{ inv.model_calls }}</td><td class="num mono">{{ inv.input_tokens | num }}</td>
-          <td class="num mono">{{ inv.cache_read | num }}</td><td class="num mono">{{ ((inv.cache_write_5m or 0) + (inv.cache_write_1h or 0)) | num }}</td>
-          <td class="num mono">{{ inv.output_tokens | num }}</td><td class="num mono">{{ inv.web_searches }}</td><td class="num mono">{{ inv.cost_usd | usd(4) }}</td></tr>
-      {% else %}
-        <tr><td colspan="8" class="dim small">호출 기록 없음</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    {% if not tracing %}<p class="small dim">LangSmith 키가 없어 trace 링크 대신 id만 보인다.</p>{% endif %}
-  </section>
-
-  <section class="panel pad">
-    <h2 class="ptitle">서버 검증 · 제안과 결정</h2>
+<div class="cols">
+  <section class="runpanel">{{ ui.run_body(run, data, actions, web) }}</section>
+  <section class="runpanel">
+    <h2 class="sec-h">서버 검증</h2>
     {% if data.judge %}
-      <p>{{ ui.judge_line(data.judge) }}</p>
+      <div class="chips">{{ ui.judge_line(data.judge) }}</div>
       {{ ui.judge_note(data.judge) }}
-    {% endif %}
-    {% if data.error %}<p class="err-line">{{ data.error }}</p>{% endif %}
-    {% if actions %}
-    <ul class="hist">
-      {% for a in actions %}
-        <li>
-          <div>{{ ui.status_badge(a.status, auto=(a.data.auto_decision is mapping)) }} {{ ACTION_KIND_LABEL.get(a.kind, a.kind) }} {{ a.id }} <span class="dim small">{{ a.created_at | kst('%H:%M:%S') }}</span>
-            {% if a.status == 'proposed' %}<a class="small" href="/pending#action-{{ a.id }}">승인 대기로 →</a>{% endif %}</div>
-          {% if a.data.auto_decision %}<div class="err-line small">서버 자동 거절: {{ a.data.auto_decision.message }}</div>
-          {% elif a.data.decision %}<div class="small">{{ {'approve': '사용자 승인', 'edit': '사용자가 고쳐서 승인', 'reject': '사용자 거절'}.get(a.data.decision.type) }}{% if a.data.decision.message %}: {{ a.data.decision.message }}{% endif %}</div>{% endif %}
-        </li>
-      {% endfor %}
-    </ul>
-    {% else %}<p class="dim small">제안 없음</p>{% endif %}
+    {% else %}<p class="small muted">서버 검증 기록 없음</p>{% endif %}
+    {% if data.error %}<div class="alert" role="alert"><strong>오류</strong><span>{{ data.error }}</span></div>{% endif %}
+    {% if run.idea_id and run.task != 'explore' %}<p><a href="/ideas/{{ run.idea_id }}?view=trace&amp;run={{ run.id }}">내 아이디어 화면에서 추론 과정 보기 →</a></p>{% endif %}
   </section>
 </div>
 
 {% if data.output %}
-<details class="more">
+<details class="more" id="output">
   <summary>최종 구조화 출력</summary>
-  <div class="more-body"><pre class="code">{{ data.output | pretty }}</pre></div>
+  <pre class="code">{{ data.output | pretty }}</pre>
 </details>
 {% endif %}
 
-{% if thread.state and thread.state.files %}
-<details class="more">
-  <summary>작업 노트 <span class="n">{{ thread.state.files | length }}</span></summary>
-  <div class="more-body">{{ ui.work_notes(thread) }}</div>
-</details>
-{% endif %}
-
-<section class="panel pad" id="steps">
-  <div class="sec-head">
-    <h2 class="ptitle">판단 과정</h2>
-    {% if thread.steps %}<span class="dim small">저장된 체크포인트 {{ thread.steps.checkpoints }}개를 읽었다 (다시 실행하지 않음)</span>{% endif %}
+<div class="panel pad">
+  <div class="trace-cols">
+    <section class="steps" id="steps" aria-label="판단 단계">
+      <h2>판단 단계</h2>
+      <p class="small muted mb-14">{% if thread.steps %}저장된 체크포인트 {{ thread.steps.checkpoints }}개를 시간순으로 읽었다 (다시 실행하지 않음).{% endif %} 왼쪽 시각은 실행 시작부터 지난 시간이다.</p>
+      {{ ui.steps_timeline(thread) }}
+    </section>
+    <section class="notes-col" id="notes" aria-label="작업 노트">
+      <h2>작업 노트</h2>
+      {{ ui.work_notes(thread) }}
+    </section>
   </div>
-  {{ ui.steps_timeline(thread) }}
-</section>
+</div>
 
 <section class="panel pad">
-  <h2 class="ptitle">도구 호출 기록 <span class="n">{{ (data.tool_calls or []) | length }}</span></h2>
-  <p class="small dim">로컬 사본 (LangSmith 무료 trace는 14일 뒤 사라진다).</p>
+  <div class="sec-head"><h2 class="sec-h">도구 호출 기록 <span class="n">{{ (data.tool_calls or []) | length }}</span></h2><span class="muted">로컬 사본 (LangSmith 무료 trace는 14일 뒤 사라진다)</span></div>
   {{ ui.tool_log(data.tool_calls) }}
-  {% if web %}
-    <h3 class="sub-h">저장한 웹 근거 {{ web | length }}건</h3>
-    <ul class="plain small">{% for w in web %}{% set u = w.url | safe_url %}<li>{{ ui.ev_kind('web') }} {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ w.title or (u | host) }}</a>{% else %}{{ w.url }}{% endif %} <span class="dim">— {{ w.query }}</span></li>{% endfor %}</ul>
-  {% endif %}
 </section>
+
+{% if web %}
+<section class="panel pad" id="web">
+  <h2 class="sec-h">저장한 웹 근거 {{ web | length }}건</h2>
+  <ul class="src-list" style="max-height: 480px">
+    {% for w in web %}{% set u = w.url | safe_url %}
+      <li>{{ ui.ev_kind('web') }}<span class="grow">{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ w.title or (u | host) }}</a>{% else %}{{ w.url }}{% endif %}</span><span class="mono wrap">{{ w.query }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}

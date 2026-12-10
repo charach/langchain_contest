@@ -2,43 +2,65 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}프로필 · 아이디어 레이더{% endblock %}
 {% block content %}
-<header class="ph">
-  <div>
+<header class="ph ruled">
+  <div class="ph-text">
     <h1>프로필</h1>
-    <p class="sub">에이전트가 "나에게 신박한가"를 판단하는 기준 · 한 줄에 하나씩 적는다{% if updated_at %} · 저장 {{ updated_at | kst('%Y-%m-%d %H:%M') }}{% endif %}</p>
+    <p class="sub">에이전트가 "나에게 신박한가"를 판단할 때 읽는다. 한 줄에 하나씩 적는다.</p>
   </div>
 </header>
 
-<div class="grid-profile">
-  <section class="panel pad">
-    <form method="post" action="/profile" class="stack">
+<div class="profile-split">
+  <form method="post" action="/profile">
+    <div class="form-grid">
       {% for f in fields %}
-        <label><span>{{ PROFILE_LABELS.get(f, f) }} <span class="dim">{{ (profile.get(f) or []) | length }}줄</span></span>
-          <textarea name="{{ f }}" rows="{{ [3, (profile.get(f) or []) | length + 1] | max }}">{{ (profile.get(f) or []) | join('\n') }}</textarea>
+        <label class="{{ 'full' if loop.last and loop.length is odd }}">{{ PROFILE_LABELS.get(f, f) }} <span class="muted small">{{ (profile.get(f) or []) | length }}줄</span>
+          <textarea name="{{ f }}" rows="{{ [4, (profile.get(f) or []) | length + 1] | max }}">{{ (profile.get(f) or []) | join('\n') }}</textarea>
         </label>
       {% endfor %}
-      <div><button class="btn primary">저장</button></div>
-    </form>
-  </section>
+    </div>
+    <div class="form-foot">
+      <button class="btn ink">저장</button>
+      <span class="muted">저장하면 다음 탐색 회차부터 반영된다.{% if updated_at %} 마지막 저장 {{ updated_at | kst('%m.%d %H:%M') }}{% endif %}</span>
+    </div>
+  </form>
 
-  <section class="panel pad memory">
-    <h2 class="ptitle">에이전트의 취향 메모</h2>
-    <p class="small dim">거절·넘김에서 에이전트가 배운 규칙이다 (<span class="mono">/memories/preferences.md</span>, LangGraph Store). 다음 판단의 프롬프트에 들어간다. 바꾸려면 내 승인이 필요하다.</p>
-    {% if mem_error %}<p class="err-line">읽지 못했다: {{ mem_error }}</p>
-    {% elif memory %}
-      <pre class="notes boxed">{{ memory.content }}</pre>
-      <p class="small dim">마지막 변경 {{ memory.updated_at | kst('%Y-%m-%d %H:%M') }}</p>
-    {% else %}
-      {{ ui.empty('아직 배운 규칙이 없다', '카드를 거절하거나 넘기면 에이전트가 규칙을 제안한다.') }}
-    {% endif %}
+  <section class="side-col">
     {% for a in memory_actions %}
       <div class="proposal" id="action-{{ a.id }}" data-scope>
-        <div class="proposal-head"><span class="badge st st-proposed">변경 제안</span> <span class="dim small">{{ a.created_at | kst }}</span></div>
-        {% if a.data.args.content %}<pre class="notes boxed">{{ a.data.args.content }}</pre>
-        {% else %}<div class="two"><div><span class="lbl">바꿀 부분</span><pre class="notes boxed">{{ a.data.args.old_string }}</pre></div><div><span class="lbl">새 내용</span><pre class="notes boxed">{{ a.data.args.new_string }}</pre></div></div>{% endif %}
-        <div class="dfoot inset">{{ ui.decide_forms(a, '/profile') }}</div>
+        <div class="proposal-head">
+          <span class="b bold b-accent">승인 대기</span>
+          <strong>취향 메모 변경 제안</strong>
+          <span class="mono"><a href="/runs/{{ a.run_id }}">실행 #{{ a.run_id }}</a> · {{ a.created_at | kst('%m.%d %H:%M') }}</span>
+        </div>
+        {% if a.data.args.content %}
+          <p>메모 전체를 아래 내용으로 쓰려 한다.</p>
+          <pre class="notes boxed">{{ a.data.args.content }}</pre>
+        {% else %}
+          <p>아래처럼 한 부분을 바꾸려 한다.</p>
+          {% if a.data.args.old_string %}<div class="diff del"><span class="g" aria-hidden="true">−</span><span>{{ a.data.args.old_string }}</span></div>{% endif %}
+          <div class="diff add"><span class="g" aria-hidden="true">+</span><span>{{ a.data.args.new_string }}</span></div>
+        {% endif %}
+        {{ ui.decide_forms(a, '/profile') }}
       </div>
     {% endfor %}
+
+    <div class="panel pad">
+      <div class="sec-head"><h2 class="sec-h">에이전트 취향 메모</h2><span class="b b-line">읽기 전용</span></div>
+      <p class="small muted">에이전트가 내 거절·넘김에서 배운 규칙이다 (<span class="mono">/memories/preferences.md</span>, LangGraph Store). 다음 판단의 프롬프트에 들어간다. 바꾸려면 제안을 승인하거나 거절한다.</p>
+      {% if mem_error %}<div class="alert" role="alert"><strong>오류</strong><span>읽지 못했다: {{ mem_error }}</span></div>
+      {% elif memory %}
+        <ul class="mem-list">
+          {% for line in memory.content.splitlines() if line.strip() %}
+            {% set t = line.strip() %}
+            {% if t.startswith('#') %}<li class="h">{{ t.lstrip('#').strip() }}</li>
+            {% else %}<li>{{ t[2:] if t[:2] in ('- ', '* ') else t }}</li>{% endif %}
+          {% endfor %}
+        </ul>
+        <p class="mono xs muted">마지막 변경 {{ memory.updated_at | kst('%Y.%m.%d %H:%M') }}</p>
+      {% else %}
+        {{ ui.empty('아직 배운 규칙이 없다', '카드를 거절하거나 넘기면 에이전트가 규칙을 제안한다.') }}
+      {% endif %}
+    </div>
   </section>
 </div>
 {% endblock %}

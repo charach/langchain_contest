@@ -102,6 +102,35 @@ def _host(u: Any) -> str:
         return ""
 
 
+def _elapsed(end: Any, start: Any) -> str:
+    """두 시각 사이 (m:ss). 시각이 없으면 빈칸."""
+    def parse(v):
+        if isinstance(v, str):
+            try:
+                return datetime.fromisoformat(v)
+            except ValueError:
+                return None
+        return v if isinstance(v, datetime) else None
+    a, b = parse(end), parse(start)
+    if a is None or b is None or (a.tzinfo is None) != (b.tzinfo is None):
+        return ""
+    secs = max(0, int((a - b).total_seconds()))
+    return f"{secs // 60}:{secs % 60:02d}"
+
+
+def _kfmt(v: Any) -> str:
+    """토큰 수를 41.2k처럼."""
+    try:
+        x = int(v or 0)
+    except (TypeError, ValueError):
+        return "-"
+    return f"{x / 1000:.1f}k" if x >= 1000 else str(x)
+
+
+LANG_NAMES = {"en": "English", "ja": "日本語", "zh": "中文", "ko": "한국어", "de": "Deutsch", "fr": "Français",
+              "es": "Español"}
+
+
 def _pretty(v: Any) -> str:
     return json.dumps(data.jsonable(v), ensure_ascii=False, indent=2, default=str)
 
@@ -109,13 +138,14 @@ def _pretty(v: Any) -> str:
 def make_templates() -> Jinja2Templates:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(HERE / "templates")), autoescape=True,
                              trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
-    env.filters.update(kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty)
+    env.filters.update(kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty,
+                       elapsed=_elapsed, kfmt=_kfmt)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
                        CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS,
                        SOURCE_HEALTH_LABEL=data.SOURCE_HEALTH_LABEL, card_status=data.card_status,
-                       card_kinds=data.card_kinds, card_kr=data.card_kr, qs=_qs)
+                       card_kinds=data.card_kinds, card_kr=data.card_kr, qs=_qs, LANG_NAMES=LANG_NAMES)
     return Jinja2Templates(env=env)
 
 
@@ -176,7 +206,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         base = {
             "nav": counts, "page": name.split(".")[0],
             "spent": spent, "weekly": float(settings["llm"]["weekly_budget_usd"]),
-            "jobs_active": jobs.any_active(), "msg": request.query_params.get("msg"),
+            "jobs_active": jobs.any_active(), "active_jobs": list(jobs.active_for_runs().values()),
+            "msg": request.query_params.get("msg"),
             "err": request.query_params.get("err"), "trace_url": ls.trace_url, "tracing": tracing,
         }
         return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
@@ -321,7 +352,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     # ── 내 아이디어 ──
 
-    def ideas_page(request: Request, idea_id: int | None, run: int | None):
+    def ideas_page(request: Request, idea_id: int | None, run: int | None, view: str = ""):
         """목록 + 고른 아이디어의 상세 (두 칸). idea_id가 없으면 맨 위 아이디어."""
         with conn() as c:
             rows = data.ideas_list(c)
@@ -330,7 +361,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             d = data.idea_detail(c, idea_id) if idea_id is not None else None
         if idea_id is not None and d is None:
             raise HTTPException(404, "아이디어 없음")
-        ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None}
+        ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None,
+                               "view": "trace" if view == "trace" and d is not None else "memo"}
         if d is not None:
             runs = d["runs"]
             sel = next((r for r in runs if r["id"] == run), None) if run else None
@@ -341,8 +373,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         return render(request, "ideas.html", ctx)
 
     @app.get("/ideas", response_class=HTMLResponse)
-    def ideas(request: Request, run: int | None = None):
-        return ideas_page(request, None, run)
+    def ideas(request: Request, run: int | None = None, view: str = ""):
+        return ideas_page(request, None, run, view)
 
     def _idea_fields(form: dict) -> dict:
         out = {k: form.get(k, "").strip() for k, _ in data.IDEA_FIELDS}
@@ -368,8 +400,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         return _redirect(f"/ideas/{idea_id}", msg="등록함. 검증 대기에 넣었다")
 
     @app.get("/ideas/{idea_id}", response_class=HTMLResponse)
-    def idea_page(idea_id: int, request: Request, run: int | None = None):
-        return ideas_page(request, idea_id, run)
+    def idea_page(idea_id: int, request: Request, run: int | None = None, view: str = ""):
+        return ideas_page(request, idea_id, run, view)
 
     @app.post("/ideas/{idea_id}")
     async def idea_edit(idea_id: int, request: Request):
@@ -399,7 +431,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 승인 대기 ──
 
     @app.get("/pending", response_class=HTMLResponse)
-    def pending(request: Request):
+    def pending(request: Request, action: int | None = None):
         with conn() as c:
             rows = data.pending_actions(c)
             jobs = app.state.jobs.recent()
@@ -408,29 +440,40 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                 r = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (j.run_id,)).fetchone()
                 results[j.id] = r
             decided = data.recent_decisions(c)
+            matches = [((((a["data"] or {}).get("args") or {}).get("change") or {}).get("match") or {})
+                       for a in rows if a["kind"] == "memo_patch"]
+            items = data.items_by_id(c, [m.get("item_id") for m in matches])
         groups = [(k, [a for a in rows if a["kind"] == k]) for k in data.ACTION_KIND_LABEL]
         groups += [(k, [a for a in rows if a["kind"] == k]) for k in sorted({a["kind"] for a in rows}
                                                                             - set(data.ACTION_KIND_LABEL))]
+        groups = [g for g in groups if g[1]]
+        ordered = [a for _, g in groups for a in g]
+        sel = next((a for a in ordered if a["id"] == action), None) if action else None
+        sel = sel or (ordered[0] if ordered else None)
         return render(request, "pending.html", {
-            "actions": rows, "groups": [g for g in groups if g[1]], "jobs": jobs, "job_results": results,
-            "decided": decided, "busy": app.state.jobs.active_for_runs()})
+            "actions": rows, "groups": groups, "sel": sel, "jobs": jobs, "job_results": results,
+            "decided": decided, "items": items, "busy": app.state.jobs.active_for_runs()})
 
     # ── 기록 ──
 
     @app.get("/runs", response_class=HTMLResponse)
-    def runs(request: Request, task: str = ""):
+    def runs(request: Request, task: str = "", run: int | None = None):
         with conn() as c:
             rows = data.runs_list(c)
+            task = task if task in data.TASK_LABEL else ""
+            shown = [r for r in rows if r["task"] == task] if task else rows
+            pick = next((r for r in rows if r["id"] == run), None) if run else None
+            pick = pick or (shown[0] if shown else None)
+            picked = data.run_detail(c, pick["id"]) if pick else None
             cov = data.coverage(c)
             spent = budget.spent_last_7_days(c)
             sources = c.execute("SELECT count(*) FILTER (WHERE active), count(*) FROM sources").fetchone()
             health = data.source_health(c)
             daily = data.daily_spend(c)
-        task = task if task in data.TASK_LABEL else ""
         task_counts = {k: sum(1 for r in rows if r["task"] == k) for k in data.TASK_LABEL}
-        shown = [r for r in rows if r["task"] == task] if task else rows
         return render(request, "runs.html", {
             "runs": shown, "all_runs": rows, "task": task, "task_counts": task_counts, "coverage": cov,
+            "pick": picked,
             "spent7": spent, "sources": sources, "health": health, "daily": daily})
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse)

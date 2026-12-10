@@ -4,17 +4,6 @@
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
-  // ── 테마 (밝게/어둡게) ──
-  var themeBtn = $("#theme-toggle");
-  if (themeBtn) {
-    themeBtn.addEventListener("click", function () {
-      var root = document.documentElement;
-      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      if (next === "light") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", next);
-      try { localStorage.setItem("theme", next === "light" ? "" : next); } catch (e) { /* 저장 못 해도 된다 */ }
-    });
-  }
-
   // ── 옛 주소 /#run-N → /?run=N ──
   var m = location.pathname === "/" && /^#run-(\d+)$/.exec(location.hash);
   if (m && !/[?&]run=/.test(location.search)) {
@@ -26,12 +15,33 @@
   var toast = $(".toast");
   if (toast) setTimeout(function () { toast.classList.add("gone"); }, 4000);
 
-  // ── 펼침 폼은 한 번에 하나만 ──
+  // ── 펼침 폼·필터 메뉴는 한 번에 하나만 ──
   document.addEventListener("toggle", function (e) {
     var d = e.target;
-    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("pop") || !d.open) return;
-    $$("details.pop[open]").forEach(function (o) { if (o !== d) o.open = false; });
+    if (!(d instanceof HTMLDetailsElement) || !d.open) return;
+    var cls = d.classList.contains("pop") ? "pop" : (d.classList.contains("dd") ? "dd" : null);
+    if (!cls) return;
+    $$("details." + cls + "[open]").forEach(function (o) { if (o !== d) o.open = false; });
   }, true);
+  // 필터 메뉴는 바깥을 누르면 닫는다.
+  document.addEventListener("click", function (e) {
+    $$("details.dd[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+  });
+  // 펼침 폼의 [취소]
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-close]");
+    if (!b) return;
+    var d = b.closest("details");
+    if (d) { d.open = false; var s = d.querySelector("summary"); if (s) s.focus(); }
+  });
+  // 거절 사유에서 ⌘/Ctrl + Enter로 확정
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.target.tagName !== "TEXTAREA") return;
+    var f = e.target.closest("form[data-submit-key]");
+    if (!f || !f.reportValidity()) return;
+    e.preventDefault();
+    if (f.requestSubmit) f.requestSubmit(); else f.submit();
+  });
 
   // ── 주소의 #id가 접힌 칸이면 연다 (#new, #edit 등) ──
   function openHash() {
@@ -154,7 +164,7 @@
       case "b": done = submitIn('form[data-react="bookmark"]'); break;
       case "s": done = submitIn('form[data-react="skip"]'); break;
       case "Escape":
-        $$("details.pop[open]").forEach(function (o) { o.open = false; });
+        $$("details.pop[open], details.dd[open]").forEach(function (o) { o.open = false; });
         break;
       default: done = false;
     }
