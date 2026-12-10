@@ -2,17 +2,25 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}승인 대기 · 아이디어 레이더{% endblock %}
 {% block content %}
-<div class="page-head">
+<header class="ph">
   <div>
     <h1>승인 대기</h1>
-    <p class="lead">에이전트는 제안만 한다. 승인하면 서버가 실행하고, 거절하면 그 사유를 에이전트가 읽고 같은 thread에서 이어 간다.</p>
+    <p class="sub">대기 <b>{{ actions | length }}</b>
+      {% for k, rows in groups %} · {{ ACTION_KIND_LABEL.get(k, k) }} {{ rows | length }}{% endfor %}
+      · 에이전트는 제안만 한다. 승인하면 서버가 실행하고, 거절하면 그 사유를 에이전트가 읽고 같은 thread에서 이어 간다</p>
   </div>
-</div>
+  <label class="search">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="sr">제안 거르기</span>
+    <input id="q" type="search" placeholder="회사·아이디어로 거르기 ( / )" autocomplete="off">
+  </label>
+</header>
 
 {% if jobs %}
-<section class="panel jobs">
-  <h2>처리한 결정</h2>
-  <table class="list">
+<section class="panel pad">
+  <h2 class="ptitle">이번 서버에서 처리한 결정</h2>
+  <div class="tbl">
+  <table>
     <thead><tr><th>승인 대기</th><th>결정</th><th>상태</th><th>결과</th><th>LangSmith 피드백</th></tr></thead>
     <tbody>
       {% for j in jobs %}
@@ -21,7 +29,7 @@
           <td>{{ ACTION_KIND_LABEL.get(j.kind, j.kind) }} {{ j.action_id }} · <a href="/runs/{{ j.run_id }}">실행 {{ j.run_id }}</a></td>
           <td>{{ {'approve': '승인', 'edit': '고쳐서 승인', 'reject': '거절'}[j.decision.type] }}{% if j.decision.message %}<div class="dim small">{{ j.decision.message }}</div>{% endif %}</td>
           <td>
-            {% if j.status == 'queued' %}<span class="badge st st-running">대기</span>
+            {% if j.status == 'queued' %}<span class="badge run-running">대기</span>
             {% elif j.status == 'running' %}<span class="busy-note"><span class="spinner"></span>처리 중</span>
             {% elif j.status == 'done' %}<span class="badge st st-approved">끝남</span>
             {% else %}<span class="badge st st-rejected">실패</span><div class="err-line small">{{ j.error }}</div>{% endif %}
@@ -32,36 +40,50 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 {% endif %}
 
 {% if not actions %}
-  <div class="empty">승인을 기다리는 제안이 없다.</div>
+  <div class="panel">{{ ui.empty('승인을 기다리는 제안이 없다', '에이전트가 카드·메모·변경을 제안하면 여기에 모인다.') }}</div>
 {% endif %}
 
-{% for a in actions %}
-  <article class="panel proposal" id="action-{{ a.id }}">
+{% for kind, rows in groups %}
+<section class="group">
+  <h2 class="group-head">{{ ACTION_KIND_LABEL.get(kind, kind) }} <span class="n">{{ rows | length }}</span></h2>
+  {% for a in rows %}
+  <article class="panel proposal-card" id="action-{{ a.id }}" data-item data-scope
+           data-text="{{ a.company }} {{ a.idea_title }} {{ ACTION_KIND_LABEL.get(a.kind, a.kind) }}">
     <div class="proposal-head">
       <span class="badge kindtag k-{{ a.kind }}">{{ ACTION_KIND_LABEL.get(a.kind, a.kind) }}</span>
-      <h2>
+      <h3 class="ptitle">
         {% if a.kind == 'idea' %}{{ a.data.args.card.idea_draft.title if a.data.args.card and a.data.args.card.idea_draft else '아이디어 후보' }}
         {% elif a.kind == 'memo' %}{{ a.idea_title or '아이디어' }} 검증 메모
         {% elif a.kind == 'memo_patch' %}{{ a.idea_title or '아이디어' }} 메모 변경
         {% else %}{{ a.data.args.file_path or '취향 메모' }}{% endif %}
-      </h2>
+      </h3>
+      {{ ui.judge_line(a.data.judge) }}
       <span class="spacer"></span>
-      <span class="dim small">{{ a.created_at | kst }} · {{ TASK_LABEL.get(a.task, a.task) }} <a href="/runs/{{ a.run_id }}">실행 {{ a.run_id }}</a> {{ ui.trace(a.trace_id) }}</span>
+      <span class="dim small">{{ a.created_at | kst }}</span>
     </div>
+    <dl class="kv compact where">
+      <dt>어디서</dt>
+      <dd>{{ TASK_LABEL.get(a.task, a.task) }} <a href="/runs/{{ a.run_id }}">실행 {{ a.run_id }}</a> {{ ui.trace(a.trace_id) }}
+        {% if a.company %} · 회사 <a href="/?run={{ a.run_id }}">{{ a.company }}</a>{% endif %}
+        {% if a.idea_id %} · 아이디어 <a href="/ideas/{{ a.idea_id }}">{{ a.idea_title or a.idea_id }}</a>{% endif %}</dd>
+    </dl>
     {{ ui.judge_note(a.data.judge) }}
 
+    <div class="psum">
     {% if a.kind == 'idea' %}
       {% set c = a.data.args.card or {} %}
-      <p><b>{{ a.company }}</b> · {{ c.reason }}</p>
+      <p>{{ c.reason }}</p>
       <ul class="plain">{% for ins in c.insights or [] %}<li>{{ ui.kind(ins.kind) }} {{ ins.text }}</li>{% endfor %}</ul>
-      <p><a href="/#run-{{ a.run_id }}">카드 전체 보기 →</a></p>
+      {% if c.novelty %}<p class="small">{{ ui.kr(c.novelty.kr_exists) }} 장부 안 비슷한 회사 {{ (c.novelty.similar_in_ledger or []) | length }}곳</p>{% endif %}
+      <p><a href="/?run={{ a.run_id }}">카드 전체 보기 →</a></p>
     {% elif a.kind == 'memo' %}
       {% set m = a.data.args.memo or {} %}
-      <p>{{ ui.verdict(m.verdict) }} {{ m.condition }}</p>
+      <p>{{ ui.verdict(m.verdict, lg=True) }} {{ m.condition }}</p>
       <p class="small">가설 {{ (m.hypotheses or []) | length }}개 ·
         지지 {{ (m.hypotheses or []) | selectattr('status', 'equalto', '지지') | list | length }} ·
         반박 {{ (m.hypotheses or []) | selectattr('status', 'equalto', '반박') | list | length }} ·
@@ -72,20 +94,50 @@
       {% set ch = a.data.args.change or {} %}
       <p>{{ ch.reason }}</p>
       {% if ch.memo_patch %}<div class="patch-text">{{ ch.memo_patch }}</div>{% endif %}
-      {% if ch.affected %}<ul class="plain">{% for x in ch.affected %}<li><span class="mono tag">{{ x.hypothesis_id }}</span> {{ x.change }}</li>{% endfor %}</ul>{% endif %}
+      {% if ch.affected %}<ul class="plain">{% for x in ch.affected %}<li><span class="chip mono">{{ x.hypothesis_id }}</span> {{ x.change }}</li>{% endfor %}</ul>{% endif %}
       {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}#action-{{ a.id }}">아이디어에서 보기 →</a></p>{% endif %}
     {% else %}
       <p class="small dim">에이전트가 배운 취향 규칙을 저장하려 한다 ({{ a.data.tool }}).</p>
-      {% if a.data.args.content %}<pre class="notes">{{ a.data.args.content }}</pre>
+      {% if a.data.args.content %}<pre class="notes boxed">{{ a.data.args.content }}</pre>
       {% else %}
         <div class="two">
-          <div><span class="lbl">바꿀 부분</span><pre class="notes">{{ a.data.args.old_string }}</pre></div>
-          <div><span class="lbl">새 내용</span><pre class="notes">{{ a.data.args.new_string }}</pre></div>
+          <div><span class="lbl">바꿀 부분</span><pre class="notes boxed">{{ a.data.args.old_string }}</pre></div>
+          <div><span class="lbl">새 내용</span><pre class="notes boxed">{{ a.data.args.new_string }}</pre></div>
         </div>
       {% endif %}
     {% endif %}
+    </div>
 
-    {{ ui.decide_forms(a, '/pending') }}
+    <div class="dfoot inset">
+      {{ ui.decide_forms(a, '/pending', busy.get(a.run_id), draft=(a.data.args.card.idea_draft if a.kind == 'idea' and a.data.args and a.data.args.card else None)) }}
+    </div>
   </article>
+  {% endfor %}
+</section>
 {% endfor %}
+<div class="empty" id="no-match" hidden><b>검색과 맞는 제안이 없다</b></div>
+
+<details class="more"{% if not actions %} open{% endif %}>
+  <summary>처리한 결정 기록 <span class="n">{{ decided | length }}</span> <span class="dim small">최근 20건 · 상태·사유·결과</span></summary>
+  <div class="tbl">
+  {% if decided %}
+  <table>
+    <thead><tr><th>시각</th><th>종류 · 대상</th><th>상태</th><th>사유</th><th>실행 결과</th></tr></thead>
+    <tbody>
+    {% for a in decided %}
+      {% set dec = a.data.decision or {} %}
+      <tr>
+        <td class="mono small nowrap">{{ (a.decided_at or a.created_at) | kst }}</td>
+        <td>{{ ACTION_KIND_LABEL.get(a.kind, a.kind) }} {{ a.id }}
+          <div class="small dim">{% if a.company %}{{ a.company }}{% endif %}{% if a.company and a.idea_title %} × {% endif %}{% if a.idea_title %}<a href="/ideas/{{ a.idea_id }}">{{ a.idea_title[:40] }}</a>{% endif %}</div></td>
+        <td>{{ ui.status_badge(a.status, auto=(a.data.auto_decision is mapping)) }}</td>
+        <td class="small">{% if a.data.auto_decision %}<span class="err-line">{{ a.data.auto_decision.message }}</span>{% elif dec.message %}{{ dec.message }}{% else %}<span class="dim">—</span>{% endif %}</td>
+        <td><a href="/runs/{{ a.run_id }}">실행 {{ a.run_id }}</a> {{ ui.action_badge(a.run_action) }} {{ ui.verdict(a.run_verdict) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="dim small pad">아직 처리한 결정이 없다.</p>{% endif %}
+  </div>
+</details>
 {% endblock %}

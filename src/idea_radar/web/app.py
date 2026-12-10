@@ -112,8 +112,18 @@ def make_templates() -> Jinja2Templates:
     env.filters.update(kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
-                       IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS)
+                       IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
+                       CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS,
+                       SOURCE_HEALTH_LABEL=data.SOURCE_HEALTH_LABEL, card_status=data.card_status,
+                       card_kinds=data.card_kinds, card_kr=data.card_kr, qs=_qs)
     return Jinja2Templates(env=env)
+
+
+def _qs(base: dict, **over: Any) -> str:
+    """현재 필터에 몇 개만 바꾼 쿼리 문자열 (빈 값은 뺀다)."""
+    merged = {**base, **over}
+    q = urlencode({k: v for k, v in merged.items() if v not in (None, "", False)})
+    return f"?{q}" if q else ""
 
 
 def _redirect(path: str, msg: str | None = None, err: str | None = None) -> RedirectResponse:
@@ -192,10 +202,27 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 카드 ──
 
     @app.get("/", response_class=HTMLResponse)
-    def cards(request: Request):
+    def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", bm: str = "",
+              run: int | None = None):
         with conn() as c:
             d = data.explore_cards(c)
-        return render(request, "cards.html", {**d, "busy": app.state.jobs.active_for_runs()})
+        status = status if status in data.CARD_STATUS or status == "skipped" else "all"
+        kind = kind if kind in data.INSIGHT_KINDS else ""
+        kr = kr if kr in data.KR_VALUES else ""
+        bookmark = bm == "1"
+        pool = d["skipped"] if status == "skipped" else d["cards"]
+        shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark)
+        tab_counts = {k: len(data.filter_cards(d["cards"], k)) for k in data.CARD_STATUS}
+        tab_counts["skipped"] = len(d["skipped"])
+        everything = d["cards"] + d["skipped"] + d["quiet"]
+        sel = next((x for x in everything if x["run_id"] == run), None) if run else None
+        sel = sel or (shown[0] if shown else None)
+        filters = {"status": "" if status == "all" else status, "kind": kind, "kr": kr, "bm": "1" if bookmark else ""}
+        return render(request, "cards.html", {
+            **d, "shown": shown, "sel": sel, "status": status, "kind": kind, "kr": kr, "bookmark": bookmark,
+            "tab_counts": tab_counts, "filters": filters, "busy": app.state.jobs.active_for_runs(),
+            "quiet_sel": bool(sel) and any(x is sel for x in d["quiet"]),
+        })
 
     @app.post("/cards/{run_id}/react")
     async def react(run_id: int, request: Request):
@@ -219,7 +246,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                 return not gone
         added = await run_in_threadpool(work)
         label = REACTIONS[kind]
-        return _redirect(safe_next(form.get("next"), f"/#run-{run_id}"),
+        return _redirect(safe_next(form.get("next"), f"/?run={run_id}"),
                          msg=f"{label} 표시함" if added else f"{label} 표시를 지움")
 
     # ── 승인 결정 ──
@@ -294,11 +321,28 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     # ── 내 아이디어 ──
 
-    @app.get("/ideas", response_class=HTMLResponse)
-    def ideas(request: Request):
+    def ideas_page(request: Request, idea_id: int | None, run: int | None):
+        """목록 + 고른 아이디어의 상세 (두 칸). idea_id가 없으면 맨 위 아이디어."""
         with conn() as c:
             rows = data.ideas_list(c)
-        return render(request, "ideas.html", {"ideas": rows})
+            if idea_id is None and rows:
+                idea_id = rows[0]["id"]
+            d = data.idea_detail(c, idea_id) if idea_id is not None else None
+        if idea_id is not None and d is None:
+            raise HTTPException(404, "아이디어 없음")
+        ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None}
+        if d is not None:
+            runs = d["runs"]
+            sel = next((r for r in runs if r["id"] == run), None) if run else None
+            sel = sel or next((r for r in runs if r["task"] == "validate"), None) or (runs[0] if runs else None)
+            info = (thread_info(sel["task"], (sel["data"] or {}).get("thread_id"), steps=True) if sel
+                    else thread_info(None, None))
+            ctx.update(d, sel=sel, thread=info, busy=app.state.jobs.active_for_runs())
+        return render(request, "ideas.html", ctx)
+
+    @app.get("/ideas", response_class=HTMLResponse)
+    def ideas(request: Request, run: int | None = None):
+        return ideas_page(request, None, run)
 
     def _idea_fields(form: dict) -> dict:
         out = {k: form.get(k, "").strip() for k, _ in data.IDEA_FIELDS}
@@ -325,16 +369,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     @app.get("/ideas/{idea_id}", response_class=HTMLResponse)
     def idea_page(idea_id: int, request: Request, run: int | None = None):
-        with conn() as c:
-            d = data.idea_detail(c, idea_id)
-        if d is None:
-            raise HTTPException(404, "아이디어 없음")
-        runs = d["runs"]
-        sel = next((r for r in runs if r["id"] == run), None) if run else None
-        sel = sel or next((r for r in runs if r["task"] == "validate"), None) or (runs[0] if runs else None)
-        info = thread_info(sel["task"], (sel["data"] or {}).get("thread_id")) if sel else thread_info(None, None)
-        busy = app.state.jobs.active_for_runs()
-        return render(request, "idea.html", {**d, "sel": sel, "thread": info, "busy": busy})
+        return ideas_page(request, idea_id, run)
 
     @app.post("/ideas/{idea_id}")
     async def idea_edit(idea_id: int, request: Request):
@@ -372,18 +407,31 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             for j in jobs:
                 r = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (j.run_id,)).fetchone()
                 results[j.id] = r
-        return render(request, "pending.html", {"actions": rows, "jobs": jobs, "job_results": results})
+            decided = data.recent_decisions(c)
+        groups = [(k, [a for a in rows if a["kind"] == k]) for k in data.ACTION_KIND_LABEL]
+        groups += [(k, [a for a in rows if a["kind"] == k]) for k in sorted({a["kind"] for a in rows}
+                                                                            - set(data.ACTION_KIND_LABEL))]
+        return render(request, "pending.html", {
+            "actions": rows, "groups": [g for g in groups if g[1]], "jobs": jobs, "job_results": results,
+            "decided": decided, "busy": app.state.jobs.active_for_runs()})
 
     # ── 기록 ──
 
     @app.get("/runs", response_class=HTMLResponse)
-    def runs(request: Request):
+    def runs(request: Request, task: str = ""):
         with conn() as c:
             rows = data.runs_list(c)
             cov = data.coverage(c)
             spent = budget.spent_last_7_days(c)
             sources = c.execute("SELECT count(*) FILTER (WHERE active), count(*) FROM sources").fetchone()
-        return render(request, "runs.html", {"runs": rows, "coverage": cov, "spent7": spent, "sources": sources})
+            health = data.source_health(c)
+            daily = data.daily_spend(c)
+        task = task if task in data.TASK_LABEL else ""
+        task_counts = {k: sum(1 for r in rows if r["task"] == k) for k in data.TASK_LABEL}
+        shown = [r for r in rows if r["task"] == task] if task else rows
+        return render(request, "runs.html", {
+            "runs": shown, "all_runs": rows, "task": task, "task_counts": task_counts, "coverage": cov,
+            "spent7": spent, "sources": sources, "health": health, "daily": daily})
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def run_page(run_id: int, request: Request):

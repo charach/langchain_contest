@@ -110,6 +110,20 @@ def test_pages_render_and_escape(web):
     assert client.get("/ideas/999").status_code == 404
 
 
+def test_card_filters_and_selection(web):
+    client, _, _, _ = web
+    for path in ["/?status=pending", "/?status=approved", "/?status=skipped", "/?kind=옮기기&kr=없음&bm=1",
+                 "/?run=2", "/?run=999", "/?status=nope", "/ideas", "/runs?task=explore"]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert EVIL not in r.text, path
+    assert "AI 비용 대시보드" in client.get("/?status=pending&kind=옮기기").text      # 필터에 맞는 카드
+    assert "AI 비용 대시보드" not in client.get("/?status=approved").text           # 승인한 카드 없음
+    quiet = client.get("/?run=2").text                                               # 침묵 실행의 상세
+    assert "왜 카드가 안 됐나" in quiet and "흔함 &lt;script&gt;" in quiet
+    assert 'aria-current="true"' in client.get("/ideas").text                      # 첫 아이디어를 고른다
+
+
 def test_decide_runs_in_background(web):
     client, app, _, calls = web
     r = client.post("/actions/1/decide", data={"type": "approve", "next": "/#run-1"}, follow_redirects=False)

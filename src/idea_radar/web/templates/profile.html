@@ -2,19 +2,18 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}프로필 · 아이디어 레이더{% endblock %}
 {% block content %}
-<div class="page-head">
+<header class="ph">
   <div>
     <h1>프로필</h1>
-    <p class="lead">에이전트가 "나에게 신박한가"를 판단하는 기준. 한 줄에 하나씩 적는다.</p>
+    <p class="sub">에이전트가 "나에게 신박한가"를 판단하는 기준 · 한 줄에 하나씩 적는다{% if updated_at %} · 저장 {{ updated_at | kst('%Y-%m-%d %H:%M') }}{% endif %}</p>
   </div>
-  {% if updated_at %}<span class="dim small">저장 {{ updated_at | kst('%Y-%m-%d %H:%M') }}</span>{% endif %}
-</div>
+</header>
 
 <div class="grid-profile">
-  <section class="panel">
+  <section class="panel pad">
     <form method="post" action="/profile" class="stack">
       {% for f in fields %}
-        <label>{{ PROFILE_LABELS.get(f, f) }}
+        <label><span>{{ PROFILE_LABELS.get(f, f) }} <span class="dim">{{ (profile.get(f) or []) | length }}줄</span></span>
           <textarea name="{{ f }}" rows="{{ [3, (profile.get(f) or []) | length + 1] | max }}">{{ (profile.get(f) or []) | join('\n') }}</textarea>
         </label>
       {% endfor %}
@@ -22,22 +21,22 @@
     </form>
   </section>
 
-  <section class="panel memory">
-    <h2>에이전트의 취향 메모</h2>
+  <section class="panel pad memory">
+    <h2 class="ptitle">에이전트의 취향 메모</h2>
     <p class="small dim">거절·넘김에서 에이전트가 배운 규칙이다 (<span class="mono">/memories/preferences.md</span>, LangGraph Store). 다음 판단의 프롬프트에 들어간다. 바꾸려면 내 승인이 필요하다.</p>
     {% if mem_error %}<p class="err-line">읽지 못했다: {{ mem_error }}</p>
     {% elif memory %}
-      <pre class="notes">{{ memory.content }}</pre>
+      <pre class="notes boxed">{{ memory.content }}</pre>
       <p class="small dim">마지막 변경 {{ memory.updated_at | kst('%Y-%m-%d %H:%M') }}</p>
     {% else %}
-      <p class="dim">아직 배운 규칙이 없다.</p>
+      {{ ui.empty('아직 배운 규칙이 없다', '카드를 거절하거나 넘기면 에이전트가 규칙을 제안한다.') }}
     {% endif %}
     {% for a in memory_actions %}
-      <div class="proposal mini" id="action-{{ a.id }}">
+      <div class="proposal" id="action-{{ a.id }}" data-scope>
         <div class="proposal-head"><span class="badge st st-proposed">변경 제안</span> <span class="dim small">{{ a.created_at | kst }}</span></div>
-        {% if a.data.args.content %}<pre class="notes">{{ a.data.args.content }}</pre>
-        {% else %}<div class="two"><pre class="notes">{{ a.data.args.old_string }}</pre><pre class="notes">{{ a.data.args.new_string }}</pre></div>{% endif %}
-        {{ ui.decide_forms(a, '/profile') }}
+        {% if a.data.args.content %}<pre class="notes boxed">{{ a.data.args.content }}</pre>
+        {% else %}<div class="two"><div><span class="lbl">바꿀 부분</span><pre class="notes boxed">{{ a.data.args.old_string }}</pre></div><div><span class="lbl">새 내용</span><pre class="notes boxed">{{ a.data.args.new_string }}</pre></div></div>{% endif %}
+        <div class="dfoot inset">{{ ui.decide_forms(a, '/profile') }}</div>
       </div>
     {% endfor %}
   </section>

@@ -2,61 +2,93 @@
 {% import "_macros.html" as ui with context %}
 {% block title %}기록 · 아이디어 레이더{% endblock %}
 {% block content %}
-<div class="page-head">
+{% set pct = [100, (spent7 / weekly * 100) if weekly else 0] | min %}
+{% set bad = health | selectattr('health', 'in', ['fail', 'blocked']) | list %}
+<header class="ph">
   <div>
     <h1>기록</h1>
-    <p class="lead">에이전트 실행마다 무엇을 판단했고, 서버 검증을 통과했는지, 얼마가 들었는지.</p>
+    <p class="sub">실행 <b>{{ all_runs | length }}</b> · 최근 7일 <b>{{ spent7 | usd }}</b> / {{ weekly | usd(0) }}
+      · 수집 소스 {{ sources[0] }}곳 켬 / {{ sources[1] }}곳{% if bad %} · <span class="warn-line">확인 불가·실패 {{ bad | length }}곳</span>{% endif %}
+      · 에이전트 실행마다 무엇을 판단했고, 서버 검증을 통과했는지, 얼마가 들었는지</p>
   </div>
-</div>
+  <label class="search">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="sr">실행 거르기</span>
+    <input id="q" type="search" placeholder="회사·아이디어로 거르기 ( / )" autocomplete="off">
+  </label>
+</header>
 
-<div class="grid2 top-panels">
-  <section class="panel" id="budget">
-    <h2>주간 예산</h2>
-    {% set pct = [100, (spent7 / weekly * 100) if weekly else 0] | min %}
-    <div class="budget-big">
-      <span class="big">{{ spent7 | usd }}</span><span class="dim"> / {{ weekly | usd(0) }} (최근 7일)</span>
-    </div>
+<div class="grid2">
+  <section class="panel pad" id="budget">
+    <h2 class="ptitle">주간 예산</h2>
+    <div class="budget-big"><span class="big">{{ spent7 | usd }}</span><span class="dim"> / {{ weekly | usd(0) }} (최근 7일)</span></div>
     <div class="meter lg"><span style="width: {{ '%.1f' | format(pct) }}%" class="{{ 'warn' if pct > 80 }}"></span></div>
+    {% set peak = [daily | map(attribute='usd') | max if daily else 0, 0.01] | max %}
+    <div class="bars" aria-label="일별 사용액">
+      {% for d in daily %}
+        <div class="bar" title="{{ d.day.strftime('%m-%d') }} · {{ d.usd | usd }}">
+          <span class="bar-v small mono">{{ d.usd | usd }}</span>
+          <span class="bar-fill" style="height: {{ '%.1f' | format(d.usd / peak * 100) }}%"></span>
+          <span class="bar-d small mono">{{ d.day.strftime('%m/%d') }}</span>
+        </div>
+      {% endfor %}
+    </div>
     <p class="small dim">남은 예산 {{ (weekly - spent7) | usd }}. 배치를 내기 전과 에이전트를 돌리기 전에 이 값을 확인한다.</p>
   </section>
-  <section class="panel">
-    <h2>수집 상태</h2>
-    {% if coverage.cycle %}
-      <p>회차 <span class="mono">{{ coverage.cycle }}</span></p>
-      {% if coverage.unavailable %}
-        <p class="small">이번 회차 확인 불가 {{ coverage.unavailable | length }}곳</p>
-        <ul class="plain small">{% for u in coverage.unavailable %}<li><span class="mono">{{ u.source_id }}</span> <span class="badge muted">{{ u.outcome }}</span>{% if u.http_status %} <span class="dim">HTTP {{ u.http_status }}</span>{% endif %}</li>{% endfor %}</ul>
-      {% else %}<p class="small">모든 소스를 확인했다.</p>{% endif %}
-    {% else %}
-      <p class="small dim">{{ coverage.note }}</p>
-    {% endif %}
-    <p class="small dim">수집 허가 소스 {{ sources[0] }}곳 켬 / 전체 {{ sources[1] }}곳</p>
+
+  <section class="panel pad">
+    <h2 class="ptitle">수집 상태</h2>
+    {% if coverage.cycle %}<p class="small">마지막 회차 <span class="mono">{{ coverage.cycle }}</span>{% if coverage.unavailable %} · <span class="warn-line">확인 불가·실패 {{ coverage.unavailable | length }}곳</span>{% else %} · <span class="ok-line">모든 소스 확인</span>{% endif %}</p>
+    {% else %}<p class="small dim">{{ coverage.note }}</p>{% endif %}
+    {% if bad %}<div class="flash warn small">확인하지 못한 소스가 있다. 그 소스의 새 회사는 이번 회차 장부에 없다.</div>{% endif %}
+    <div class="src-grid">
+      {% for s in health if s.active %}
+        <div class="src-row" title="{{ s.outcome or '' }}{% if s.http_status %} · HTTP {{ s.http_status }}{% endif %}{% if s.at %} · {{ s.at | kst }}{% endif %}">
+          <span class="badge src-{{ s.health }}">{{ SOURCE_HEALTH_LABEL.get(s.health, s.health) }}</span>
+          <span class="mono small">{{ s.source_id }}</span>
+          <span class="spacer"></span>
+          {% if s.n_new %}<span class="small dim">새 {{ s.n_new }}</span>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+    {% set off = health | rejectattr('active') | list %}
+    {% if off %}<p class="small dim">꺼진 소스 {{ off | length }}곳 (수집 허가 기준을 못 넘었거나 끈 것)</p>{% endif %}
   </section>
+</div>
+
+<div class="toolbar">
+  <nav class="tabs" aria-label="작업">
+    <a href="/runs"{% if not task %} aria-selected="true"{% endif %}>전체 <span class="n">{{ all_runs | length }}</span></a>
+    {% for k, label in TASK_LABEL.items() %}
+      <a href="/runs?task={{ k }}"{% if task == k %} aria-selected="true"{% endif %}>{{ label }} <span class="n">{{ task_counts[k] }}</span></a>
+    {% endfor %}
+  </nav>
 </div>
 
 <section class="panel">
-  <h2>에이전트 실행</h2>
   {% if runs %}
-  <table class="list runs">
-    <thead><tr><th>시각</th><th>작업</th><th>대상</th><th>결과</th><th>서버 검증</th><th class="num">도구</th><th class="num">비용</th><th>trace</th></tr></thead>
+  <div class="tbl">
+  <table class="runs">
+    <thead><tr><th>번호</th><th>시각</th><th>작업</th><th>대상</th><th>결과</th><th>서버 검증</th><th class="num">도구</th><th class="num">비용</th><th>trace</th></tr></thead>
     <tbody>
     {% for r in runs %}
-      <tr>
-        <td class="mono small"><a href="/runs/{{ r.id }}">{{ r.started_at | kst }}</a></td>
+      <tr data-item data-text="{{ r.company }} {{ r.idea_title }} {{ TASK_LABEL.get(r.task, r.task) }}">
+        <td class="mono"><a href="/runs/{{ r.id }}">{{ r.id }}</a></td>
+        <td class="mono small nowrap">{{ r.started_at | kst }}</td>
         <td>{{ TASK_LABEL.get(r.task, r.task) }}</td>
         <td>
-          {% if r.company %}{{ r.company }}{% endif %}
+          {% if r.company %}{% if r.task == 'explore' %}<a href="/?run={{ r.id }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}{% endif %}
           {% if r.company and r.idea_title %} × {% endif %}
           {% if r.idea_title %}<a href="/ideas/{{ r.idea_id }}">{{ r.idea_title[:40] }}{% if r.idea_title | length > 40 %}…{% endif %}</a>{% endif %}
         </td>
-        <td>{{ ui.action_badge(r.action) }} {{ ui.verdict(r.verdict) }}</td>
+        <td class="nowrap">{{ ui.action_badge(r.action) }} {{ ui.verdict(r.verdict) }}</td>
         <td class="small">
           {% if r.judge %}
             {% if r.judge.passed %}<span class="ok-line">통과</span>{% else %}<span class="err-line" title="{{ (r.judge.errors or []) | join(' / ') }}">실패 {{ (r.judge.errors or []) | length }}</span>{% endif %}
             {% if r.judge.web_evidence %}<span class="dim"> · 웹 근거 {{ r.judge.web_evidence }}</span>{% endif %}
           {% elif r.error %}<span class="err-line" title="{{ r.error }}">오류</span>
           {% else %}<span class="dim">—</span>{% endif %}
-          {% if r.auto_rejects %}<div class="dim">자동 반려 {{ r.auto_rejects }}회</div>{% endif %}
+          {% if r.auto_rejects %}<div class="dim">자동 거절 {{ r.auto_rejects }}회</div>{% endif %}
         </td>
         <td class="num mono">{{ r.n_tools }}</td>
         <td class="num mono">{{ r.cost_usd | usd(4) }}</td>
@@ -65,6 +97,8 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="dim">아직 실행 기록이 없다.</p>{% endif %}
+  </div>
+  <div class="empty" id="no-match" hidden><b>검색과 맞는 실행이 없다</b></div>
+  {% else %}{{ ui.empty('아직 실행 기록이 없다') }}{% endif %}
 </section>
 {% endblock %}

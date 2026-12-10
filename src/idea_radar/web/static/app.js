@@ -1,20 +1,175 @@
-// 작은 편의 기능만. 화면은 JS 없이도 동작한다.
+// 작은 편의 기능만 (단축키, 펼치기, 검색 거르기, 자동 새로고침). 화면은 JS 없이도 동작한다.
 (function () {
-  // 펼침 폼은 한 번에 하나만 연다.
+  "use strict";
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  // ── 테마 (밝게/어둡게) ──
+  var themeBtn = $("#theme-toggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      var root = document.documentElement;
+      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      if (next === "light") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", next);
+      try { localStorage.setItem("theme", next === "light" ? "" : next); } catch (e) { /* 저장 못 해도 된다 */ }
+    });
+  }
+
+  // ── 옛 주소 /#run-N → /?run=N ──
+  var m = location.pathname === "/" && /^#run-(\d+)$/.exec(location.hash);
+  if (m && !/[?&]run=/.test(location.search)) {
+    location.replace("/?run=" + m[1]);
+    return;
+  }
+
+  // ── 처리 결과 알림은 잠시 뒤 사라진다 ──
+  var toast = $(".toast");
+  if (toast) setTimeout(function () { toast.classList.add("gone"); }, 4000);
+
+  // ── 펼침 폼은 한 번에 하나만 ──
   document.addEventListener("toggle", function (e) {
     var d = e.target;
     if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("pop") || !d.open) return;
-    document.querySelectorAll("details.pop[open]").forEach(function (o) { if (o !== d) o.open = false; });
+    $$("details.pop[open]").forEach(function (o) { if (o !== d) o.open = false; });
   }, true);
 
-  // 결정 버튼은 두 번 눌리지 않게 막는다.
+  // ── 주소의 #id가 접힌 칸이면 연다 (#new, #edit 등) ──
+  function openHash() {
+    if (!location.hash) return;
+    var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (!el) return;
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    var p = el.closest && el.closest("details");
+    while (p) { p.open = true; p = p.parentElement && p.parentElement.closest("details"); }
+    if (el.hasAttribute("data-item")) select(el, false);
+    el.scrollIntoView({ block: "start" });
+    var f = el.querySelector && el.querySelector("input:not([type=hidden]), textarea");
+    if (f && (el.id === "new" || el.id === "edit")) f.focus();
+  }
+  window.addEventListener("hashchange", openHash);
+
+  // ── 결정 버튼은 두 번 눌리지 않게 ──
   document.addEventListener("submit", function (e) {
     var f = e.target;
     if (!f.action || f.action.indexOf("/decide") < 0) return;
     f.querySelectorAll("button").forEach(function (b) { b.disabled = true; b.textContent = "보내는 중…"; });
   });
 
-  // 에이전트가 결정을 처리하는 동안 화면을 새로 고친다. 폼을 펼치거나 입력 중이면 멈춘다.
+  // ── 목록: 고른 줄 · 검색 거르기 ──
+  function items() { return $$("[data-item]").filter(function (el) { return !el.hidden && el.offsetParent !== null; }); }
+  function current() { return $("[data-item][aria-current=true]") || $("[data-item].is-sel"); }
+  function select(el, scroll) {
+    $$("[data-item].is-sel").forEach(function (o) { o.classList.remove("is-sel"); });
+    el.classList.add("is-sel");
+    if (scroll !== false) el.scrollIntoView({ block: "nearest" });
+  }
+  // 승인 대기처럼 한 화면에 여러 건이 있는 곳은 첫 건을 고른 상태로 시작한다.
+  if (!$("[data-item][aria-current=true]")) {
+    var firstScope = $("[data-item][data-scope]");
+    if (firstScope) firstScope.classList.add("is-sel");
+  }
+  var cur = $("[data-item][aria-current=true]");
+  if (cur) cur.scrollIntoView({ block: "nearest" });
+
+  function move(step) {
+    var list = items();
+    if (!list.length) return;
+    var c = current();
+    var i = c ? list.indexOf(c) : -1;
+    var n = list[Math.max(0, Math.min(list.length - 1, i + step))];
+    if (i < 0) n = list[0];
+    if (!n || n === c) return;
+    if (n.tagName === "A" && n.href) { location.href = n.href; return; }
+    select(n);
+  }
+
+  var q = $("#q");
+  if (q) {
+    q.addEventListener("input", function () {
+      var words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      var shown = 0;
+      $$("[data-item]").forEach(function (el) {
+        var text = ((el.getAttribute("data-text") || "") + " " + el.textContent).toLowerCase();
+        var ok = words.every(function (w) { return text.indexOf(w) >= 0; });
+        el.hidden = !ok;
+        if (ok) shown++;
+      });
+      var none = $("#no-match");
+      if (none) none.hidden = !(words.length && shown === 0);
+    });
+    q.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { q.value = ""; q.dispatchEvent(new Event("input")); q.blur(); }
+      if (e.key === "Enter") { e.preventDefault(); var f = items()[0]; if (f && f.tagName === "A") location.href = f.href; }
+    });
+  }
+
+  // ── 단축키 (docs/FRONTEND.md §6) ──
+  function typing(el) {
+    if (!el) return false;
+    if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+    if (el.tagName !== "INPUT") return false;
+    var t = (el.getAttribute("type") || "text").toLowerCase();
+    return ["radio", "checkbox", "button", "submit", "hidden"].indexOf(t) < 0;
+  }
+  // 단축키가 움직일 범위: 고른 건(승인 대기) 또는 상세 칸(카드·아이디어).
+  function scope() { return $("[data-item].is-sel[data-scope]") || $("[data-scope]"); }
+  function openPop(kind) {
+    var s = scope();
+    var d = s && s.querySelector('details[data-decide="' + kind + '"]');
+    if (!d) return false;
+    d.open = true;
+    var f = d.querySelector("textarea, input:not([type=hidden])");
+    if (f) f.focus();
+    return true;
+  }
+  function submitIn(sel, ask) {
+    var s = scope();
+    var f = s && s.querySelector(sel);
+    if (!f) return false;
+    if (ask && !window.confirm(ask)) return true;
+    if (f.requestSubmit) f.requestSubmit(); else f.submit();
+    return true;
+  }
+
+  var pendingG = 0;
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+    var k = e.key;
+    if (pendingG && Date.now() - pendingG < 1200) {
+      pendingG = 0;
+      var go = { c: "/", i: "/ideas", p: "/pending", r: "/runs" }[k];
+      if (go) { e.preventDefault(); location.href = go; }
+      return;
+    }
+    pendingG = 0;
+    var done = true;
+    switch (k) {
+      case "j": move(1); break;
+      case "k": move(-1); break;
+      case "/": if (q) q.focus(); else done = false; break;
+      case "g": pendingG = Date.now(); break;
+      case "a": done = submitIn('form[data-decide="approve"]', "이 제안을 승인할까? 승인하면 에이전트가 이어서 돈다."); break;
+      case "e": done = openPop("edit"); break;
+      case "r": done = openPop("reject"); break;
+      case "b": done = submitIn('form[data-react="bookmark"]'); break;
+      case "s": done = submitIn('form[data-react="skip"]'); break;
+      case "Escape":
+        $$("details.pop[open]").forEach(function (o) { o.open = false; });
+        break;
+      default: done = false;
+    }
+    if (done) e.preventDefault();
+  });
+  // 펼침 폼 안에서 Esc를 누르면 닫는다.
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !typing(e.target)) return;
+    var d = e.target.closest("details.pop");
+    if (d) { d.open = false; var s = d.querySelector("summary"); if (s) s.focus(); }
+  });
+
+  openHash();
+
+  // ── 에이전트가 결정을 처리하는 동안 화면을 새로 고친다. 폼을 펼치거나 입력 중이면 멈춘다. ──
   var secs = parseInt(document.body.getAttribute("data-refresh") || "0", 10);
   if (secs > 0) {
     var busy = false;

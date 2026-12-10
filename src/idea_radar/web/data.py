@@ -59,6 +59,7 @@ def companies_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
         SELECT c.id, c.display_name, c.country, c.rec, c.kr_similar, c.first_seen_at,
                c.data->>'rec_reason' AS rec_reason, c.data->>'kr_reason' AS kr_reason,
                c.data->'profile'->'product'->>'text' AS product, c.data->'signals' AS signals,
+               c.data->'profile'->'business'->>'text' AS business, c.data->>'homepage_url' AS homepage,
                m.data AS m
         FROM companies c
         LEFT JOIN LATERAL (
@@ -98,8 +99,12 @@ def web_titles(conn: psycopg.Connection, run_ids) -> dict[str, str]:
 
 
 def nav_counts(conn: psycopg.Connection) -> dict:
-    pending = conn.execute("SELECT count(*) FROM agent_actions WHERE status = 'proposed'").fetchone()[0]
-    return {"pending": pending}
+    """사이드바 배지: 승인 대기 전체, 그중 카드 후보(아이디어 후보), 살아 있는 내 아이디어."""
+    pending, cards = conn.execute(
+        "SELECT count(*), count(*) FILTER (WHERE kind = 'idea') FROM agent_actions WHERE status = 'proposed'"
+    ).fetchone()
+    ideas = conn.execute("SELECT count(*) FROM ideas WHERE active").fetchone()[0]
+    return {"pending": pending, "cards": cards, "ideas": ideas}
 
 
 # ── 카드 ──
@@ -176,6 +181,47 @@ def explore_cards(conn: psycopg.Connection) -> dict:
         "items": items_by_id(conn, item_ids),
         "ideas": ideas_by_id(conn, idea_ids),
     }
+
+
+CARD_STATUS = {"pending": "승인 대기", "approved": "승인함", "rejected": "거절함", "all": "전체"}
+KR_VALUES = ("없음", "비슷함", "있음", "모름")
+INSIGHT_KINDS = ("옮기기", "좁히기", "빌려오기", "관점")
+
+
+def card_status(c: dict) -> str:
+    """카드 한 장의 상태: pending(승인 대기) · approved(승인·고쳐서 승인) · rejected(거절) · none(결정할 제안 없음)."""
+    if c.get("pending"):
+        return "pending"
+    dec = c.get("decision")
+    if dec:
+        return "rejected" if dec["status"] == "rejected" else "approved"
+    return "none"
+
+
+def card_kinds(c: dict) -> list[str]:
+    return [i.get("kind") for i in (c.get("card") or {}).get("insights") or [] if i.get("kind")]
+
+
+def card_kr(c: dict) -> str:
+    return ((c.get("card") or {}).get("novelty") or {}).get("kr_exists") or "모름"
+
+
+def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str = "",
+                 bookmark: bool = False) -> list[dict]:
+    """카드함 탭·필터 (화면 전용, 읽기만)."""
+    out = []
+    for c in cards:
+        st = card_status(c)
+        if status in ("pending", "approved", "rejected") and st != status:
+            continue
+        if kind and not any(k.startswith(kind) for k in card_kinds(c)):
+            continue
+        if kr and card_kr(c) != kr:
+            continue
+        if bookmark and "bookmark" not in c["reactions"]:
+            continue
+        out.append(c)
+    return out
 
 
 def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, dict]:
@@ -300,6 +346,19 @@ def pending_actions(conn: psycopg.Connection) -> list[dict]:
     return rows
 
 
+def recent_decisions(conn: psycopg.Connection, limit: int = 20) -> list[dict]:
+    """처리한 제안 (사람 결정과 서버 자동 반려). 서버를 다시 띄워도 남는 기록."""
+    return _cur(conn).execute(
+        """
+        SELECT a.id, a.run_id, a.kind, a.status, a.created_at, a.decided_at, a.data,
+               e.kind AS task, e.idea_id, c.display_name AS company, i.data->>'title' AS idea_title,
+               r.action AS run_action, r.verdict AS run_verdict
+        FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
+        WHERE a.status <> 'proposed' ORDER BY coalesce(a.decided_at, a.created_at) DESC, a.id DESC LIMIT %s
+        """, (limit,)).fetchall()
+
+
 def action_row(conn: psycopg.Connection, action_id: int) -> dict | None:
     return _cur(conn).execute(
         """SELECT a.id, a.run_id, a.kind, a.status, a.data, r.trace_id, r.data->'trace_ids' AS trace_ids
@@ -347,6 +406,48 @@ def run_detail(conn: psycopg.Connection, run_id: int) -> dict | None:
 
 def coverage(conn: psycopg.Connection) -> dict:
     return ledger.get_coverage(conn)
+
+
+SOURCE_HEALTH = {"ok": "ok", "not_modified": "same", "http_error": "fail", "timeout": "fail",
+                 "parse_error": "fail", "robots_blocked": "blocked", "challenge": "blocked", "skipped": "off"}
+SOURCE_HEALTH_LABEL = {"ok": "성공", "same": "변화 없음", "fail": "실패", "blocked": "확인 불가", "off": "꺼짐",
+                       "never": "기록 없음"}
+
+
+def source_health(conn: psycopg.Connection) -> list[dict]:
+    """소스마다 마지막 수집 결과. 꺼진 소스는 '꺼짐'."""
+    rows = _cur(conn).execute(
+        """
+        SELECT s.source_id, s.active, s.signal, f.outcome, f.http_status, f.n_new, f.at, f.cycle
+        FROM sources s
+        LEFT JOIN LATERAL (
+            SELECT outcome, http_status, n_new, at, cycle FROM fetch_log
+            WHERE source_id = s.source_id ORDER BY at DESC LIMIT 1
+        ) f ON true
+        ORDER BY s.active DESC, s.source_id
+        """).fetchall()
+    for r in rows:
+        r["health"] = "off" if not r["active"] else SOURCE_HEALTH.get(r["outcome"], "never" if not r["outcome"] else "fail")
+    return rows
+
+
+def daily_spend(conn: psycopg.Connection, days: int = 7) -> list[dict]:
+    """최근 며칠의 하루 사용액 (배치 + 에이전트, 한국 시간 날짜)."""
+    rows = conn.execute(
+        """
+        WITH d AS (
+            SELECT generate_series((now() AT TIME ZONE 'Asia/Seoul')::date - (%s - 1),
+                                   (now() AT TIME ZONE 'Asia/Seoul')::date, interval '1 day')::date AS day
+        ), c AS (
+            SELECT (submitted_at AT TIME ZONE 'Asia/Seoul')::date AS day, cost_usd FROM llm_batches
+            WHERE submitted_at > now() - make_interval(days => %s + 1)
+            UNION ALL
+            SELECT (started_at AT TIME ZONE 'Asia/Seoul')::date, cost_usd FROM agent_runs
+            WHERE started_at > now() - make_interval(days => %s + 1)
+        )
+        SELECT d.day, coalesce(sum(c.cost_usd), 0) FROM d LEFT JOIN c ON c.day = d.day GROUP BY d.day ORDER BY d.day
+        """, (days, days, days)).fetchall()
+    return [{"day": d, "usd": float(v or 0)} for d, v in rows]
 
 
 def jsonable(v: Any) -> Any:

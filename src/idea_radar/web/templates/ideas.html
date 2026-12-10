@@ -1,51 +1,210 @@
 {% extends "base.html" %}
 {% import "_macros.html" as ui with context %}
-{% block title %}내 아이디어 · 아이디어 레이더{% endblock %}
-{% block content %}
-<div class="page-head">
-  <div>
-    <h1>내 아이디어</h1>
-    <p class="lead">카드에서 승인했거나 직접 적은 아이디어. 등록하거나 고치면 검증 에이전트가 가설·근거·반론·다음 실험을 담은 메모를 만든다.</p>
-  </div>
-  <a class="btn primary" href="#new">직접 등록</a>
-</div>
+{% block title %}{{ (data.title ~ ' · ') if detail and data.title }}내 아이디어 · 아이디어 레이더{% endblock %}
 
-{% if ideas %}
-<div class="idea-list">
-  {% for i in ideas %}
-    <a class="idea-row{{ ' inactive' if not i.active }}" href="/ideas/{{ i.id }}">
-      <div class="idea-main">
-        <div class="idea-title">{{ i.title }}</div>
-        {% if i.problem %}<div class="dim small clamp">{{ i.problem }}</div>{% endif %}
-      </div>
-      <div class="idea-side">
-        {% if i.candidate %}<span class="badge muted">{{ '거절한 후보' if i.rejected else '카드 후보 (승인 전)' }}</span>{% endif %}
-        {% if i.verdict %}{{ ui.verdict(i.verdict) }}{% else %}<span class="badge muted">메모 없음</span>{% endif %}
-        {% if i.pending %}<span class="badge st st-proposed">승인 대기 {{ i.pending }}</span>{% endif %}
-        {% if i.validate_status in ('pending', 'running') %}<span class="badge st st-running">{{ '검증 대기' if i.validate_status == 'pending' else '검증 중' }}</span>{% endif %}
-        {% if i.updates %}<span class="badge muted">변경 {{ i.updates }}</span>{% endif %}
-        <span class="badge src">{{ '에이전트' if i.source == 'agent' else '직접' }}</span>
-        <span class="dim small">{{ i.updated_at | kst }}</span>
-      </div>
-    </a>
-  {% endfor %}
-</div>
-{% else %}
-  <div class="empty">아직 아이디어가 없다. 카드의 후보를 승인하거나 아래에서 직접 적는다.</div>
-{% endif %}
-
-<section class="panel" id="new">
-  <h2>직접 등록</h2>
-  <p class="dim small">저장하면 검증 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다).</p>
-  <form method="post" action="/ideas" class="stack form-grid">
+{% macro idea_form(action, d, submit) %}
+  <form method="post" action="{{ action }}" class="form-grid">
     {% for key, label in IDEA_FIELDS %}
       <label class="{{ 'full' if key == 'title' }}">{{ label }}{% if key == 'title' %} <span class="req">필수</span>{% endif %}
-        {% if key == 'title' %}<input name="title" required placeholder="한 줄로">
-        {% else %}<textarea name="{{ key }}" rows="3"></textarea>{% endif %}
+        {% if key == 'title' %}<input name="title" required placeholder="한 줄로" value="{{ d.title if d }}">
+        {% else %}<textarea name="{{ key }}" rows="3">{{ d[key] if d }}</textarea>{% endif %}
       </label>
     {% endfor %}
-    <label class="full">메모 <span class="dim">(선택)</span><textarea name="note" rows="2"></textarea></label>
-    <div class="full"><button class="btn primary">등록하고 검증 대기에 넣기</button></div>
+    <label class="full">메모 <span class="dim">(선택)</span><textarea name="note" rows="2">{{ d.note if d }}</textarea></label>
+    <div class="full"><button class="btn primary">{{ submit }}</button></div>
   </form>
-</section>
+{% endmacro %}
+
+{% block content %}
+<header class="ph">
+  <div>
+    <h1>내 아이디어</h1>
+    <p class="sub">아이디어 <b>{{ ideas | selectattr('active') | list | length }}</b>
+      · 카드 후보 {{ ideas | selectattr('candidate') | list | length }}
+      · 승인 대기 {{ ideas | sum(attribute='pending') }}
+      · 검증 대기·중 {{ ideas | selectattr('validate_status', 'in', ['pending', 'running']) | list | length }}
+      · 등록하거나 고치면 검증 에이전트가 가설·근거·반론·다음 실험을 담은 메모를 만든다</p>
+  </div>
+  <div class="ph-actions">
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span class="sr">목록 거르기</span>
+      <input id="q" type="search" placeholder="제목·문제로 거르기 ( / )" autocomplete="off">
+    </label>
+    <a class="btn primary" href="#new">직접 등록</a>
+  </div>
+</header>
+
+<details class="more" id="new">
+  <summary>직접 등록 <span class="dim small">저장하면 검증 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다)</span></summary>
+  <div class="more-body">{{ idea_form('/ideas', None, '등록하고 검증 대기에 넣기') }}</div>
+</details>
+
+<div class="split">
+  <section class="list panel" aria-label="아이디어 목록">
+    <div class="list-head"><span>전체 · {{ ideas | length }}건</span></div>
+    {% if ideas %}
+    <div class="rows">
+      {% for i in ideas %}
+        <a class="row{{ ' quiet' if not i.active }}" href="/ideas/{{ i.id }}" data-item data-text="{{ i.title }} {{ i.problem }}"{% if i.id == sel_id %} aria-current="true"{% endif %}>
+          <span class="dot dot-{{ 'pending' if i.pending else ('approved' if i.active else 'quiet') }}" aria-hidden="true"></span>
+          <span class="rb">
+            <span class="rt"><span class="nm">{{ i.title }}</span><span class="meta mono">{{ i.updated_at | kst('%m/%d') }}</span></span>
+            {% if i.problem %}<span class="ol">{{ i.problem }}</span>{% endif %}
+            <span class="chips">
+              {% if i.verdict %}{{ ui.verdict(i.verdict) }}{% else %}<span class="badge muted">메모 없음</span>{% endif %}
+              {% if i.pending %}<span class="badge st st-proposed">승인 대기 {{ i.pending }}</span>{% endif %}
+              {% if i.validate_status in ('pending', 'running') %}<span class="badge run-running">{{ '검증 대기' if i.validate_status == 'pending' else '검증 중' }}</span>{% endif %}
+              {% if i.updates %}<span class="badge muted">변경 {{ i.updates }}</span>{% endif %}
+              <span class="badge src">{{ '에이전트 제안' if i.source == 'agent' else '직접 등록' }}</span>
+              {% if i.candidate %}<span class="badge muted">{{ '거절한 후보' if i.rejected else '카드 후보' }}</span>
+              {% elif not i.active %}<span class="badge muted">보관됨</span>{% endif %}
+            </span>
+          </span>
+        </a>
+      {% endfor %}
+    </div>
+    <div class="empty" id="no-match" hidden><b>검색과 맞는 아이디어가 없다</b></div>
+    {% else %}
+      {{ ui.empty('아직 아이디어가 없다', '카드의 후보를 승인하거나 위의 [직접 등록]으로 적는다.') }}
+    {% endif %}
+  </section>
+
+  <div class="details">
+  {% if detail %}
+  {% set d = data %}
+  <article class="detail panel" data-scope>
+    <div class="dbody">
+      <header class="dhead">
+        <div class="dhead-main">
+          <div class="meta mono">아이디어 {{ idea.id }} · 고친 시각 {{ idea.updated_at | kst }}</div>
+          <h2>{{ d.title or '제목 없음' }}</h2>
+          <div class="chips">
+            {{ ui.verdict(memo.verdict) if memo }}
+            <span class="badge src">{{ '에이전트 제안' if idea.source == 'agent' else '직접 등록' }}</span>
+            {% if not idea.active and d.candidate %}<span class="badge muted">{{ '거절한 후보' if d.rejected else '카드 후보 (승인 전 미리 검증)' }}</span>
+            {% elif not idea.active %}<span class="badge muted">보관됨</span>{% endif %}
+            {% if from_card %}<a class="chip link" href="/?run={{ from_card.run_id }}">출처: {{ from_card.display_name }} 카드 →</a>{% endif %}
+          </div>
+        </div>
+        <a class="btn sm" href="#edit">고치기</a>
+      </header>
+
+      <dl class="kv body6">
+        {% for key, label in IDEA_FIELDS if key != 'title' %}
+          {% if d[key] %}<dt>{{ label }}</dt><dd>{{ d[key] }}</dd>{% endif %}
+        {% endfor %}
+        {% if d.note %}<dt>메모</dt><dd>{{ d.note }}</dd>{% endif %}
+      </dl>
+      {% set queued = events | selectattr('kind', 'equalto', 'validate') | selectattr('status', 'in', ['pending', 'running']) | list %}
+      {% if queued %}<p class="small"><span class="badge run-running">{{ '검증 대기' if queued[0].status == 'pending' else '검증 중' }}</span> <span class="dim">{{ queued[0].created_at | kst }}에 넣음 ({{ {'manual': '직접 등록', 'edited': '고침'}.get(queued[0].data.reason, queued[0].data.reason or '') }})</span></p>{% endif %}
+
+      <details class="more" id="edit">
+        <summary>고치기 <span class="dim small">고치면 메모는 그대로 두고 다시 검증하도록 대기에 넣는다</span></summary>
+        <div class="more-body">{{ idea_form('/ideas/' ~ idea.id, d, '저장하고 다시 검증') }}</div>
+      </details>
+
+      {% for p in pending %}
+        <section class="proposal" id="action-{{ p.id }}">
+          <div class="proposal-head">
+            <span class="badge st st-proposed">승인 대기</span>
+            <h3 class="ptitle">{{ '새 검증 메모 제안' if p.kind == 'memo' else '메모 변경 제안' }}</h3>
+            {{ ui.judge_line(p.data.judge) }}
+            <span class="spacer"></span>
+            <span class="dim small">{{ p.created_at | kst }} · <a href="/runs/{{ p.run_id }}">실행 {{ p.run_id }}</a></span>
+          </div>
+          {{ ui.judge_note(p.data.judge) }}
+          {% if p.kind == 'memo' %}
+            {{ ui.memo_view(p.data.args.memo, items, companies, web_titles, anchor='p' ~ p.id) }}
+          {% else %}
+            {% set ch = p.data.args.change or {} %}
+            {% set mt = ch.match or {} %}
+            <div class="patch">
+              <p>{{ ch.reason }}</p>
+              {% if mt.company_id %}{% set co = companies.get(mt.company_id) %}
+                <p><span class="lbl">겹치는 회사</span><b>{{ co.display_name if co else mt.company_id }}</b>{% if co and co.one_liner %}<span class="dim"> — {{ co.one_liner }}</span>{% endif %}</p>
+                {{ ui.source_quote(mt.evidence_quote, items.get(mt.item_id)) }}
+              {% endif %}
+              {% if ch.affected %}<ul class="plain">{% for a in ch.affected %}<li><span class="chip mono">{{ a.hypothesis_id }}</span> {{ a.change }}</li>{% endfor %}</ul>{% endif %}
+              {% if ch.memo_patch %}<div class="patch-text"><span class="lbl">메모에 반영할 변경점</span>{{ ch.memo_patch }}</div>{% endif %}
+            </div>
+          {% endif %}
+          <div class="dfoot inset">{{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '#action-' ~ p.id, busy.get(p.run_id)) }}</div>
+        </section>
+      {% endfor %}
+
+      <section class="sec" id="memo">
+        <div class="sec-head">
+          <h3 class="h-lg">검증 메모</h3>
+          {% if memo and memo.run_id %}<span class="dim small"><a href="/runs/{{ memo.run_id }}">실행 {{ memo.run_id }}</a>에서 승인됨</span>{% endif %}
+        </div>
+        {% if memo %}
+          {{ ui.memo_view(memo, items, companies, web_titles) }}
+        {% elif pending %}
+          <p class="dim">아직 승인한 메모가 없다. 위의 제안을 승인하면 여기에 저장된다.</p>
+        {% else %}
+          <p class="dim">아직 검증 메모가 없다.</p>
+        {% endif %}
+      </section>
+
+      {% if d.memo_updates %}
+      <section class="sec">
+        <h3>메모 변경 기록 <span class="dim small">감시가 제안해 승인된 것</span></h3>
+        <ol class="changes">
+          {% for u in d.memo_updates %}
+            {% set co = companies.get((u.match or {}).company_id) %}
+            <li>
+              <span class="small mono">{% if u.run_id %}<a href="/runs/{{ u.run_id }}">실행 {{ u.run_id }}</a>{% endif %}</span>
+              <div>{% if co %}<span class="lbl">새 회사</span><b>{{ co.display_name }}</b> {% endif %}{{ u.memo_patch }}
+                <div>{% for a in u.affected or [] %}<span class="chip"><span class="mono">{{ a.hypothesis_id }}</span> {{ a.change }}</span>{% endfor %}</div></div>
+            </li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endif %}
+
+      <section class="sec" id="reasoning">
+        <div class="sec-head">
+          <h3 class="h-lg">추론 과정</h3>
+          {% if sel %}<span class="dim small">{{ TASK_LABEL.get(sel.task, sel.task) }} 실행 {{ sel.id }} · {{ sel.started_at | kst }}</span>{% endif %}
+        </div>
+        {% if runs | length > 1 %}
+          <nav class="tabs small-tabs" aria-label="실행 선택">
+            {% for r in runs %}
+              <a href="/ideas/{{ idea.id }}?run={{ r.id }}#reasoning"{% if sel and r.id == sel.id %} aria-selected="true"{% endif %}>{{ TASK_LABEL.get(r.task, r.task) }} {{ r.id }} {{ ui.action_badge(r.action) }}</a>
+            {% endfor %}
+          </nav>
+        {% endif %}
+        {% if sel %}
+          <div class="run-facts">
+            <span>{{ ui.action_badge(sel.action) }} {{ ui.verdict(sel.verdict) }}</span>
+            <span>비용 {{ ui.cost_line(sel) }}</span>
+            <span>도구 호출 {{ (sel.data.tool_calls or []) | length }}회</span>
+            <a class="btn sm" href="/runs/{{ sel.id }}">실행 상세 →</a>
+          </div>
+          <div class="tabset">
+            <input type="radio" name="rtab" id="rtab-steps" checked><label for="rtab-steps">판단 단계 {% if thread.steps %}<span class="n">{{ thread.steps.steps | length }}</span>{% endif %}</label>
+            <input type="radio" name="rtab" id="rtab-notes"><label for="rtab-notes">작업 노트 {% if thread.state %}<span class="n">{{ thread.state.files | length }}</span>{% endif %}</label>
+            <input type="radio" name="rtab" id="rtab-tools"><label for="rtab-tools">도구 호출 <span class="n">{{ (sel.data.tool_calls or []) | length }}</span></label>
+            <div class="tabpanel tp-steps">
+              <p class="small dim">저장된 체크포인트를 시간순으로 읽었다 (다시 실행하지 않음). 생각 → 도구 호출 → 결과 → 웹 검색 → 반론 서브에이전트 → 승인 대기.</p>
+              {{ ui.steps_timeline(thread) }}
+            </div>
+            <div class="tabpanel tp-notes">
+              <p class="small dim">에이전트가 가상 파일시스템 <span class="mono">/work/</span>에 남긴 작업 노트다. 계획 → 증거 → 초안 → 반론 → 자기 점검 순서로 쌓인다.</p>
+              {{ ui.work_notes(thread) }}
+            </div>
+            <div class="tabpanel tp-tools">{{ ui.tool_log(sel.data.tool_calls) }}</div>
+          </div>
+        {% else %}
+          <p class="dim">아직 검증을 돌리지 않았다.</p>
+        {% endif %}
+      </section>
+    </div>
+  </article>
+  {% else %}
+    <div class="detail panel">{{ ui.empty('고른 아이디어가 없다', '왼쪽 목록에서 고르거나 직접 등록한다.') }}</div>
+  {% endif %}
+  </div>
+</div>
 {% endblock %}
