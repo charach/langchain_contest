@@ -286,6 +286,13 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export_runs(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import records
+    out = Path(args.out) if args.out else config.ROOT / "data" / "runs" / "runs.json"
+    print(records.export(settings, out, run_ids=args.run or None, with_langsmith=not args.no_langsmith))
+    return 0
+
+
 def cmd_serve(settings: config.Settings, args: argparse.Namespace) -> int:
     """웹 화면을 띄운다 (settings.yaml web.host·web.port)."""
     import uvicorn
@@ -317,6 +324,7 @@ COMMANDS = {
     "pending": (cmd_pending, "승인 대기 목록"),
     "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다"),
     "serve": (cmd_serve, "웹 화면을 띄운다 (카드·내 아이디어·승인 대기·기록·프로필)"),
+    "export-runs": (cmd_export_runs, "실행 기록 JSON (DB 기록 + LangSmith trace 사본, 기사 원문 없이)"),
     "export-examples": (cmd_export_examples, "공개용 예제 장부(examples/ledger.json)를 만든다 (기사 원문 없이)"),
     "load-examples": (cmd_load_examples, "예제 장부를 빈 DB에 넣는다"),
     "replay": (cmd_replay, "새 DB(<db>_replay)에 예제를 넣고 시나리오를 돈다 (IDEA_RADAR_LLM_MODE=record|replay)"),
@@ -353,6 +361,10 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--skip-collect", action="store_true")
             p.add_argument("--no-agent", action="store_true", help="에이전트 이벤트는 돌리지 않는다")
             p.add_argument("--limit", type=int, default=10, help="에이전트 이벤트 최대 건수")
+        if name == "export-runs":
+            p.add_argument("--out", help="기본 data/runs/runs.json")
+            p.add_argument("--run", type=int, action="append", help="agent_runs id (여러 번)")
+            p.add_argument("--no-langsmith", action="store_true")
         if name == "export-examples":
             p.add_argument("--n", type=int, default=50)
         if name == "replay":

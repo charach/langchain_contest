@@ -84,6 +84,18 @@
             {% if d[key] %}<dt>{{ label }}</dt><dd>{{ d[key] }}</dd>{% endif %}
           {% endfor %}
         </dl>
+        {% set pv = run.pre %}
+        {% if pv %}
+          <p class="pre-validate small"><span class="lbl">{{ '검증' if pv.active else '미리 검증' }}</span>
+            {% if pv.memo %}
+              <strong>{{ pv.memo.verdict }}</strong>{% if pv.memo.condition %} — {{ pv.memo.condition }}{% endif %}
+              {% if pv.memo_pending %}<span class="dim">(메모 승인 대기)</span>{% endif %}
+            {% elif pv.state == 'running' %}검증 중…
+            {% elif pv.state == 'pending' %}검증 대기 (다음 회차, 주간 예산 안에서)
+            {% elif pv.state == 'failed' %}검증 실패
+            {% else %}아직 없음{% endif %}
+            <a class="link" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a></p>
+        {% endif %}
       </section>
     {% endif %}
 

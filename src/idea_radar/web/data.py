@@ -158,6 +158,10 @@ def explore_cards(conn: psycopg.Connection) -> dict:
     for c in cards + skipped + quiet:
         c["updated_by"] = updated_by.get(c["run_id"])
 
+    pre = pre_validation(conn, [c["idea_id"] for c in cards + skipped if c["idea_id"]])
+    for c in cards + skipped:
+        c["pre"] = pre.get(c["idea_id"])
+
     all_items = cards + quiet + skipped
     cids = {c["company_id"] for c in all_items}
     sim_ids, item_ids, idea_ids = set(), set(), set()
@@ -172,6 +176,29 @@ def explore_cards(conn: psycopg.Connection) -> dict:
         "items": items_by_id(conn, item_ids),
         "ideas": ideas_by_id(conn, idea_ids),
     }
+
+
+def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, dict]:
+    """카드 후보의 미리 검증 상태: 저장된 메모 → 승인 대기 메모 → 검증 이벤트 상태 순으로 본다."""
+    if not idea_ids:
+        return {}
+    out: dict[int, dict] = {}
+    for r in _cur(conn).execute("SELECT id, active, data FROM ideas WHERE id = ANY(%s)", (idea_ids,)):
+        d = r["data"] or {}
+        out[r["id"]] = {"idea_id": r["id"], "active": r["active"], "candidate": d.get("candidate"),
+                        "rejected": d.get("rejected"), "memo": d.get("memo"), "memo_pending": False, "state": None}
+    for r in _cur(conn).execute(
+            """SELECT e.idea_id, a.data->'args'->'memo' AS memo FROM agent_actions a
+               JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
+               WHERE e.idea_id = ANY(%s) AND a.kind = 'memo' AND a.status = 'proposed' ORDER BY a.id""",
+            (idea_ids,)):
+        if not out[r["idea_id"]]["memo"]:
+            out[r["idea_id"]].update(memo=r["memo"], memo_pending=True)
+    for r in _cur(conn).execute(
+            """SELECT DISTINCT ON (idea_id) idea_id, status FROM events
+               WHERE kind = 'validate' AND idea_id = ANY(%s) ORDER BY idea_id, id DESC""", (idea_ids,)):
+        out[r["idea_id"]]["state"] = r["status"]
+    return out
 
 
 # ── 내 아이디어 ──
@@ -193,6 +220,8 @@ def ideas_list(conn: psycopg.Connection) -> list[dict]:
         r["problem"] = d.get("problem")
         r["verdict"] = (d.get("memo") or {}).get("verdict")
         r["updates"] = len(d.get("memo_updates") or [])
+        r["candidate"] = bool(d.get("candidate")) and not r["active"]   # 카드 후보 (승인 전 미리 검증)
+        r["rejected"] = bool(d.get("rejected"))
     return rows
 
 

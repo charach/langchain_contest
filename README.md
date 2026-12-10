@@ -31,6 +31,7 @@ uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감�
 uv run idea-radar cycle [--no-agent]     # 위 넷을 한 회차로 차례로
 uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090
 uv run idea-radar eval-export explore|overlap|pairwise   # 라벨 파일 → eval-run
+uv run idea-radar export-runs            # 실행 기록 JSON (DB + LangSmith trace 사본)
 uv run pytest
 ```
 

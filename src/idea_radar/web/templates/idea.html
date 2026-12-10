@@ -10,7 +10,8 @@
     <p class="lead small">
       {{ ui.verdict(memo.verdict) if memo }}
       <span class="badge src">{{ '에이전트 제안' if idea.source == 'agent' else '직접 등록' }}</span>
-      {% if not idea.active %}<span class="badge muted">보관됨</span>{% endif %}
+      {% if not idea.active and idea.data.candidate %}<span class="badge muted">{{ '거절한 후보' if idea.data.rejected else '카드 후보 (승인 전 미리 검증)' }}</span>
+      {% elif not idea.active %}<span class="badge muted">보관됨</span>{% endif %}
       {% if from_card %}<span class="dim">출처: <a href="/#run-{{ from_card.run_id }}">{{ from_card.display_name }} 카드</a></span>{% endif %}
       <span class="dim">· 고친 시각 {{ idea.updated_at | kst }}</span>
     </p>

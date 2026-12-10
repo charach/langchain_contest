@@ -19,6 +19,7 @@
         {% if i.problem %}<div class="dim small clamp">{{ i.problem }}</div>{% endif %}
       </div>
       <div class="idea-side">
+        {% if i.candidate %}<span class="badge muted">{{ '거절한 후보' if i.rejected else '카드 후보 (승인 전)' }}</span>{% endif %}
         {% if i.verdict %}{{ ui.verdict(i.verdict) }}{% else %}<span class="badge muted">메모 없음</span>{% endif %}
         {% if i.pending %}<span class="badge st st-proposed">승인 대기 {{ i.pending }}</span>{% endif %}
         {% if i.validate_status in ('pending', 'running') %}<span class="badge st st-running">{{ '검증 대기' if i.validate_status == 'pending' else '검증 중' }}</span>{% endif %}
