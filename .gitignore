@@ -1,0 +1,13 @@
+# 비밀·데이터
+.env
+secrets.env
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# macOS
+.DS_Store

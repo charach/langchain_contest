@@ -1,0 +1,68 @@
+# 아이디어 레이더 설정. 값의 뜻은 docs/DESIGN.md 참조.
+# 수집·판정 값은 Go 레이더(../hack_idea/config/settings.yaml)에서 가져왔다 (2026-12-10).
+# 환경변수 IDEA_RADAR_DSN 이 있으면 db.dsn, IDEA_RADAR_SECRETS_FILE 이 있으면 secrets_file 대신 쓴다 (시험용).
+
+# 키 파일 하나 (폴더 700, 파일 600). KEY=VALUE 줄. 같은 이름의 환경변수가 먼저다.
+#   ANTHROPIC_API_KEY (필수), LANGSMITH_API_KEY, KIPRIS_SERVICE_KEY, OPENALEX_API_KEY
+secrets_file: "~/.config/langchain-contest/secrets.env"
+
+max_tier: 3                  # 이 tier 이하만 수집
+kr_index_max_tier: 2         # KR 소스는 한국 비교 인덱스로만 쓰고 LLM을 거치지 않는다
+
+cycle:
+  week_starts: mon
+  window_days: 7             # 처리 범위: 처음 들어온 시각(fetched_at)이 최근 7일인 new 항목
+  max_age_days: 30           # 게시일이 들어온 시각보다 30일 넘게 이른 글은 옛 글로 보고 보관만
+
+net:                         # egress 예절 (DESIGN §4)
+  user_agent: "IdeaRadar/0.1 (personal research; +https://ttomstudio.com/portfolio/startup-radar-architecture.html)"
+  min_interval_sec: 3        # 같은 사이트(등록 도메인) 최소 간격
+  crawl_interval_sec: 5
+  connect_timeout_sec: 10
+  read_timeout_sec: 20
+  max_retries: 2
+  max_retry_after_sec: 60    # 429 Retry-After 가 이보다 길면 이번 실행에서 포기
+  max_response_mb: 5
+  robots_cache_hours: 24
+  max_workers: 8
+
+sources:
+  disable_after_failures: 3
+  zero_item_runs_as_failure: 2
+  reprobe_days: 30
+
+hackathon:
+  require_prize: true
+  min_registrants: 200
+  min_prize_usd: 10000
+  winners_wait_days: 45
+
+llm:
+  weekly_budget_usd: 15      # 배치 + 에이전트 합계. PLAN §3 추정(주 $10–13)에 여유를 둔 값
+  max_attempts: 3
+  batch_poll_sec: 120
+  batch_max_wait_hours: 6
+  stage_a:
+    model: claude-haiku-5-5
+  stage_b:
+    model: claude-sonnet-5-5
+    kr_candidates: 8         # 한국 소스 전문 검색 후보 수
+  stage_c:
+    model: claude-sonnet-5-5
+
+agent:
+  model: claude-sonnet-5-5
+  langsmith_project: idea-radar
+
+prior_art:
+  cache_days: 30             # 특허·논문 검색 캐시 (KIPRIS 무료 월 1,000회)
+
+web:
+  host: "127.0.0.1"          # 집 네트워크에 열려면 0.0.0.0
+  port: 8090                 # Go 레이더 화면(8080)과 겹치지 않게
+
+db:
+  dsn: "postgres:///idea_radar?host=/tmp"   # Homebrew 기본: 유닉스 소켓, macOS 사용자, 비밀번호 없음
+
+paths:
+  data_dir: data

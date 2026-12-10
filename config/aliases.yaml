@@ -1,0 +1,6 @@
+# Go 레이더(../hack_idea/config)에서 가져온 설정 값 (2026-12-10). 아래 주석의 DESIGN.md 절 번호와 'radar' 명령은 Go 레이더 기준이다.
+# 회사명 별칭 → 대표 이름. 회사 병합이 잘못됐을 때 한 줄로 바로잡는다.
+# 예)
+#   "Acme Health GmbH": "Acme Health"
+#   "에이크미헬스": "Acme Health"
+{}

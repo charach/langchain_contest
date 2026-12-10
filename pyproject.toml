@@ -1,0 +1,46 @@
+[project]
+name = "idea-radar"
+version = "0.1.0"
+description = "갓 투자받은 해외 스타트업에서 내 창업 아이템을 찾아 주는 개인 에이전트"
+requires-python = ">=3.12,<3.13"
+# 의존성은 docs/PLAN.md §2 "의존성 목록"만 쓴다. 버전은 고정한다.
+dependencies = [
+    # 에이전트
+    "deepagents==0.7.46",
+    "langgraph-checkpoint-postgres==3.2.1",
+    # 배치 단계 A·B·C (Message Batches API 직접 호출)
+    "anthropic==2.19.0",
+    # DB
+    "psycopg[binary]==3.3.10",
+    # 수집
+    "httpx==0.29.0",
+    "feedparser==6.0.14",
+    "selectolax==1.0.2",
+    "pyyaml==6.0.4",
+    "tldextract==5.4.0",
+    # 화면
+    "fastapi==0.166.0",
+    "jinja2==3.1.6",
+    "uvicorn==0.56.0",
+]
+
+[project.scripts]
+idea-radar = "idea_radar.cli:main"
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv]
+# deepagents가 끌어오는 것 중 docs/DESIGN.md §6에서 문서로 확인한 버전을 고정한다.
+constraint-dependencies = [
+    "langchain==1.5.3",
+    "langgraph==1.3.0",
+    "langsmith==0.16.10",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"

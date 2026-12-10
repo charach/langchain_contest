@@ -1,0 +1,343 @@
+# Go 레이더(../hack_idea/config)에서 가져온 설정 값 (2026-12-10). 아래 주석의 DESIGN.md 절 번호와 'radar' 명령은 Go 레이더 기준이다.
+# 아이디어를 가져올 초기 스타트업만 남기기 위한 제외 사전 (DESIGN.md §4 판정 규칙 4a–4c, 0b).
+# 2026-11-05 사용자 결정: 대기업·빅테크·대형 AI 랩·유니콘·상장사·투자사 소식은 모두 뺀다.
+# 바꿔도 코드 수정은 필요 없다. `radar rejudge`로 저장된 결과에 바로 다시 적용된다.
+
+# ── 회사 사전 ──
+# 회사명(법인 접미사·공백·대소문자 무시)이 정확히 같으면 big_company로 폐기한다.
+# LLM 없이 돌 때(llm.backend: none)는 제목 안에 이름이 단어로 나와도 폐기한다 (5글자 이상, 한·중·일은 2글자 이상).
+companies:
+  # 미국 빅테크·플랫폼
+  - Google
+  - Alphabet
+  - Apple
+  - Microsoft
+  - Amazon
+  - AWS
+  - Meta
+  - Facebook
+  - Instagram
+  - WhatsApp
+  - Netflix
+  - Nvidia
+  - Intel
+  - AMD
+  - Qualcomm
+  - Broadcom
+  - IBM
+  - Oracle
+  - Salesforce
+  - Adobe
+  - Cisco
+  - Dell
+  - HP
+  - Tesla
+  - SpaceX
+  - Twitter
+  - xAI
+  - Uber
+  - Lyft
+  - Airbnb
+  - DoorDash
+  - Instacart
+  - PayPal
+  - Visa
+  - Mastercard
+  - American Express
+  - Shopify
+  - Spotify
+  - Snapchat
+  - Pinterest
+  - LinkedIn
+  - Zoom
+  - Slack
+  - Dropbox
+  - Atlassian
+  - ServiceNow
+  - Workday
+  - Snowflake
+  - Palantir
+  - Coinbase
+  - Robinhood
+  - Walmart
+  - Disney
+  - JPMorgan
+  - Goldman Sachs
+  - Morgan Stanley
+  - BlackRock
+  # 대형 AI 랩·유니콘 (아이디어 참고 대상이 아님)
+  - OpenAI
+  - Anthropic
+  - Mistral AI
+  - Cohere
+  - Perplexity
+  - Scale AI
+  - Hugging Face
+  - Character.AI
+  - Safe Superintelligence
+  - Thinking Machines Lab
+  - Figure AI
+  - Anduril
+  - Databricks
+  - Stripe
+  - Revolut
+  - Klarna
+  - Monzo
+  - Chime
+  - Plaid
+  - Brex
+  - Rippling
+  - Deel
+  - Canva
+  - Figma
+  - Discord
+  - Reddit
+  - Cursor
+  - Anysphere
+  - Cognition
+  - Glean
+  - Harvey
+  - ElevenLabs
+  - Runway
+  - Midjourney
+  - Waymo
+  - Cruise
+  - Neuralink
+  - Aleph Alpha
+  - DeepL
+  - Celonis
+  - Northvolt
+  - Zalando
+  - Delivery Hero
+  - Supercell
+  - Wolt
+  # 중국
+  - DeepSeek
+  - ByteDance
+  - TikTok
+  - Douyin
+  - Moonshot AI
+  - Zhipu
+  - Zhipu AI
+  - MiniMax
+  - Baichuan
+  - StepFun
+  - Alibaba
+  - Ant Group
+  - Alipay
+  - Tencent
+  - WeChat
+  - Baidu
+  - JD.com
+  - Meituan
+  - Pinduoduo
+  - PDD
+  - Temu
+  - Shein
+  - Xiaomi
+  - Huawei
+  - BYD
+  - NIO
+  - XPeng
+  - Li Auto
+  - DJI
+  - Kuaishou
+  - NetEase
+  - Didi
+  - SenseTime
+  - iFlytek
+  - Unitree
+  - 深度求索
+  - 字节跳动
+  - 阿里巴巴
+  - 腾讯
+  - 百度
+  - 美团
+  - 小米
+  - 华为
+  - 比亚迪
+  - 京东
+  - 拼多多
+  - 智谱
+  - 月之暗面
+  - 宇树科技
+  # 한국 (보고서에는 KR이 원래 안 나오지만 해외 기사에 등장할 때 대비)
+  - Samsung
+  - LG
+  - SK hynix
+  - Hyundai
+  - Kia
+  - Naver
+  - Kakao
+  - Coupang
+  - Krafton
+  - Nexon
+  - NCSoft
+  - 삼성
+  - 삼성전자
+  - 현대자동차
+  - 네이버
+  - 카카오
+  - 쿠팡
+  - 토스
+  - 비바리퍼블리카
+  - 우아한형제들
+  # 일본
+  - Sony
+  - Toyota
+  - Honda
+  - Nissan
+  - SoftBank
+  - Rakuten
+  - LY Corporation
+  - Mercari
+  - Recruit
+  - NTT
+  - KDDI
+  - Hitachi
+  - Panasonic
+  - Fujitsu
+  - NEC
+  - Preferred Networks
+  - Sakana AI
+  - ソニー
+  - トヨタ
+  - ソフトバンク
+  - 楽天
+  - メルカリ
+  - リクルート
+  - 日立
+  - パナソニック
+  - 富士通
+  - 三菱
+  - 三井
+  - 住友
+  # 인도·동남아
+  - Infosys
+  - TCS
+  - Tata
+  - Wipro
+  - Reliance
+  - Jio
+  - Flipkart
+  - Paytm
+  - Zomato
+  - Swiggy
+  - Ola
+  - Ola Electric
+  - Byju's
+  - PhonePe
+  - Zepto
+  - Razorpay
+  - CRED
+  - Meesho
+  - Grab
+  - GoTo
+  - Gojek
+  - Tokopedia
+  - Sea Limited
+  - Shopee
+  - Lazada
+  - Traveloka
+  # 유럽·이스라엘 대기업
+  - Siemens
+  - Bosch
+  - Volkswagen
+  - BMW
+  - Mercedes-Benz
+  - Airbus
+  - Philips
+  - Nokia
+  - Ericsson
+  - SAP
+  - ASML
+  - Check Point
+  - Wix
+  - Monday.com
+  - Mobileye
+  - Fiverr
+  - Teva
+  - Wiz
+  # 투자사·펀드 자체 (회사 소개가 아님)
+  - Sequoia
+  - Sequoia Capital
+  - Andreessen Horowitz
+  - a16z
+  - Tiger Global
+  - SoftBank Vision Fund
+  - Accel
+  - Index Ventures
+  - Lightspeed
+  - General Catalyst
+  - Founders Fund
+  - Kleiner Perkins
+  - Insight Partners
+  - Thrive Capital
+  - Y Combinator
+
+# 일반 단어와 겹치는 이름: 회사명이 정확히 같을 때만 폐기하고, LLM 없이 돌 때의 제목 단어 대조에는 쓰지 않는다.
+exact_only: [Meta, Visa, Zoom, Slack, Grab, Ola, Cursor, Cognition, Runway, Harvey, Glean, Recruit, Cruise, Accel,
+  Apple, Amazon, Oracle, Wise, Bolt, Sea Limited, Tata, Discord, Reddit, Figure AI, Wiz, Lightspeed, Index Ventures, GoTo, Jio, CRED]
+
+# 사전에 있어도 남길 이름 (예: 이름이 겹치는 작은 회사)
+allow: []
+
+# ── 단계 기준 (판정 규칙 4c) ──
+# 이보다 뒤 라운드이거나 금액(USD 환산)이 크면 too_late_stage로 폐기한다. 비우면 검사하지 않는다.
+max_round: series_b          # pre-seed < seed < series_a < series_b < series_c < …  (bridge·grant·debt·other는 검사 안 함)
+max_amount_usd: 50000000     # 5천만 달러 초과는 후기 단계로 본다
+
+# ── 잡음 기사 (판정 규칙 0b, LLM 전) ──
+# funding_news·pitch_winner 원문의 **제목**에 걸리면 prefiltered / not_startup_news.
+# 스타트업 소개가 아닌 기사: VC 펀드 결성, 시장 보고서·설문·랭킹, 상장·실적, 행사 공지.
+# 라운드업(여러 회사 투자 소식) 기사는 스타트업이 들어 있으므로 여기서 버리지 않는다. 정규식, 대소문자 무시.
+noise_titles:
+  en:
+    - '^crunchbase data'
+    - '\b(closes|launches|unveils|debuts|announces|raises|secures)\b.{0,50}\b(fund|vehicle)\s+(i{1,3}|iv|v|vi|vii|viii|ix|x|\d)\b'
+    - '\b(new|debut|first|second|third|fourth|fifth|inaugural|maiden|oversubscribed)\s+(\$[\d.,]+\s?[mb]\w*\s+)?(venture\s+|vc\s+|seed\s+|growth\s+)?fund\b'
+    - '\b(vc|venture capital|venture) firm\b.{0,40}\b(raises|closes|launches)\b'
+    - '\b(biggest|largest|top \d+) (funding )?rounds\b'
+    - '\b(report|survey|index|outlook|ranking|rankings)\b\s*:'
+    - '\bstate of\b'
+    - '\b(ipo|goes public|files to go public|s-1 filing|spac)\b'
+    - '\b(earnings|quarterly results|q[1-4] results|revenue grew)\b'
+    - '\blayoffs?\b'
+    - '\b(podcast|webinar|newsletter|interview|opinion|op-ed|how to)\b'
+    - '\b(acquires|acquisition of|to acquire|buys)\b'
+    - '\b(q[1-4]|fy\s?\d{2,4}|h[12])\b.{0,60}\b(profit|loss|revenue|pat|earnings)\b'
+    - '\b(profit|pat|net loss|loss narrows|revenue (rises|grows|up|jumps|doubles))\b'
+    - '\bshares?\b.{0,30}\b(jump|jumps|fall|falls|surge|surges|slump|tank)'
+    - '\b(insolvency|bankruptcy|lawsuit|sues|alleges?)\b'
+    - '\b(summit|conference|demo day|disrupt)\b.{0,60}\b(days? (left|till|to go)|tomorrow|tickets?|passes?|register|save)\b'
+    - '\b(daily|weekly|monthly) (roundup|recap|digest)\b'
+    - '\bstartups (raise|raised|raising)\b'
+    - '\b(record|total|combined) (funding|investment)\b'
+    - '\btop \d+\b'
+    - '\bfund\s+(ii|iii|iv|v|vi|vii|viii|ix|x)\b'
+    - '\b(launches|launched|closes|unveils|announces|marks)\b.{0,40}\bfund\b'
+    - '\bfirst close\b'
+    - '\b(bitcoin|ethereum|crypto prices?|stock market)\b'
+  ja:
+    - 'ファンド.{0,12}(組成|設立|設定|運用開始|クローズ|へ出資|に出資|LP出資)'
+    - '(調査|ランキング|アンケート|レポート|白書)'
+    - '(上場|IPO|決算|業績)'
+    - '(セミナー|ウェビナー|イベント|カンファレンス).{0,10}(開催|登壇|募集)'
+    - '(買収|子会社化|M&A)'
+    - '(募集開始|応募受付|登壇|YouTube|助成金?|補助金)'
+    - '(Fund|ファンド|LP)\W{0,3}(へ|に)出資'
+    - '(プログラム|アクセラレーター).{0,10}(開始|始動|募集|採択)'
+  ko:
+    - '펀드.{0,8}(결성|조성|출범|운용)'
+    - '(설문|보고서|리포트|순위|랭킹)'
+    - '(상장|IPO|실적|매출 \d)'
+    - '(세미나|웨비나|행사|컨퍼런스).{0,6}(개최|모집)'
+    - '(인수|합병)'
+    - '(모집|공모|지원사업|선정 결과)'
+  zh:
+    - '基金.{0,8}(募集|成立|设立|首关|终关)'
+    - '(报告|榜单|排名|调研)'
+    - '(上市|IPO|财报)'
+    - '(收购|并购)'
+  fr: ['\bfonds\b.{0,20}(lance|lève|clôture|boucle)', '\b(lance|lève|boucle)\b.{0,30}\bfonds\b', '\bla french tech lève\b', '\b(classement|baromètre|rapport|étude)\b', '\b(rachète|rachat|acquisition)\b']
+  de: ['\bfonds\b.{0,20}(auflegt|schließt|startet)', '\b(ranking|studie|report|umfrage)\b', '\b(übernimmt|übernahme)\b']

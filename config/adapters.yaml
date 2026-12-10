@@ -1,0 +1,214 @@
+# Go 레이더(../hack_idea/config)에서 가져온 설정 값 (2026-12-10). 아래 주석의 DESIGN.md 절 번호와 'radar' 명령은 Go 레이더 기준이다.
+# crawl·api 소스별 옵션. 키 = config/sources.csv 의 source_id. docs/DESIGN.md §5·§6.
+# 셀렉터·URL은 Phase 2 스파이크에서 실제 페이지와 robots.txt를 확인하고 채운다.
+# 비어 있는 소스는 어댑터가 '설정 없음'으로 건너뛰고 로그에 남긴다.
+# collect: daily | process — 매일 수집할지(daily) 처리일(월·수·금)에만 수집할지(process). 적지 않으면
+#   rss·gnews·news_sitemap은 매일(피드에서 항목이 밀려나므로), 나머지 목록·명단형은 처리일에만 (2026-11-06).
+
+# ── list_diff_html (범용): 목록 페이지에서 새로 생긴 항목만 ──
+techstars-portfolio:   # Techstars (tier 2) — 2026-11-05 스파이크: 목록은 Typesense 검색. 서버 주소·공개 키를 매 실행 설정 API에서 받는다 (fetch_type api)
+  prefetch: {url: "https://www.techstars.com/api/search/config/companies", vars: {TS_URL: "url", TS_KEY: "apiKey"}}
+  url: "${TS_URL}/collections/companies/documents/search?q=*&query_by=company_name&sort_by=first_session_year:desc&filter_by=first_session_year:>={prev_year}&per_page=250&page={page}"
+  headers: {X-TYPESENSE-API-KEY: "${TS_KEY}"}
+  results: "hits"
+  fields: {id: "document.id", company_name: "document.company_name", summary: "document.brief_description", website: "document.website"}
+  templates: {url: "https://{document.website}", detail: "Techstars {document.first_session_year} · {document.program_names.0}"}
+  paginate: {type: page, start: 1, limit: 250, max_pages: 10}
+  initial_archive: true
+
+500-global-portfolio:   # 500 Global (tier 2) — 2026-11-05 스파이크: /api/startups 한 번에 전체(약 2,200곳, 이름순) (fetch_type api)
+  url: "https://500.co/api/startups"
+  results: "res"
+  fields: {id: "id", company_name: "organization.businessName|organization.name", summary: "oneLiner", website: "organization.companyUrl", published: "investments.-1.initialInvestDate"}
+  templates: {url: "https://{organization.companyUrl}|https://500.co/portfolio?startup={id}", detail: "500 Global {batches.0.brandName}"}
+  initial_archive: true
+
+antler-portfolio:   # Antler Portfolio (tier 2) — 2026-11-05 스파이크: Webflow CMS, 쪽당 52곳, 이름순이라 매주 전부 넘김
+  # robots: Crawl-delay 10 (egress가 지킴), /portfolio/company/ 금지라 상세 페이지는 열지 않는다
+  list_url: "https://www.antler.co/portfolio"
+  item_selector: ".portco_cms_list > .w-dyn-item"
+  fields: {name: "[fs-cmsfilter-field=name]", link: "a.clickable_link@href", description: "[fs-cmsfilter-field=description]", year: "[fs-cmsfilter-field=year] .tag_small_text", category: "[fs-cmsfilter-field=sector] .tag_small_text"}
+  paginate: {param: "0b933bfd_page", max_pages: 40, start: 1}
+
+sequoia-portfolio:   # Sequoia (tier 2) — 2026-11-05 스파이크: 목록은 JS(Framer). 사이트맵의 /companies/<slug> 집합을 비교하고 새 회사만 상세 페이지를 연다
+  list_url: "https://sequoiacap.com/sitemap.xml"
+  item_selector: "url:has(loc:contains(\"sequoiacap.com/companies/\"))"
+  fields: {name: "loc", link: "loc", description: "", year: "", category: ""}
+  paginate: {param: "", max_pages: 1}
+  detail:
+    fields: {name: "title", description: "@text"}
+    name_strip: " | Sequoia Capital"
+    year_re: "Partnered (\\d{4})"
+    max: 30
+
+a16z-portfolio:   # a16z (tier 2) — 2026-11-05 스파이크: 포트폴리오 페이지의 data-companies 속성에 JSON(약 900곳, 최신 투자순) (fetch_type api)
+  url: "https://a16z.com/portfolio/"
+  html_json: {selector: "div[data-companies]", attr: "data-companies"}
+  results: ""
+  fields: {id: "id", company_name: "name", summary: "website_description", website: "external_url|url", url: "external_url|url|permalink", published: "initial_a16z_date_funded"}
+  templates: {detail: "a16z {verticals.0}"}
+  initial_archive: true
+
+masschallenge:   # MassChallenge (tier 3)
+  list_url: ""
+  item_selector: ""
+  fields: {name: "", link: "", description: "", year: ""}
+  paginate: {param: "", max_pages: 10}
+
+eic-accelerator:   # EIC Accelerator (tier 2) — 2026-11-05 스파이크: 공식 명단은 PDF뿐 → EIC Data Hub 공개 JSON (adapter: eic_datahub, 설정 없음)
+  {}
+
+french-tech-next40-120:   # French Tech Next40/120 (tier 2) — 2026-11-05 스파이크: WordPress, 한 쪽에 120곳, 항목별 연도 없음(2026 명단)
+  list_url: "https://lafrenchtech.gouv.fr/fr/programme/french-tech-next-40-120/"
+  item_selector: "a.laureat-item"
+  fields: {name: ".nom-laureat", link: "@href", description: "", year: "", category: ""}
+  paginate: {param: "", max_pages: 1}
+
+station-f:   # Station F (tier 3)
+  list_url: ""
+  item_selector: ""
+  fields: {name: "", link: "", description: "", year: ""}
+  paginate: {param: "", max_pages: 10}
+
+venture-kick:   # Venture Kick (tier 3)
+  list_url: ""
+  item_selector: ""
+  fields: {name: "", link: "", description: "", year: ""}
+  paginate: {param: "", max_pages: 10}
+
+startup-estonia-database:   # 2026-11-05: 실제 DB가 Dealroom 화이트라벨 앱이라 규칙상 크롤링하지 않음 → sources.csv manual
+  {}
+
+startup-india-recognised:   # Startup India Recognised (tier 3)
+  list_url: ""
+  item_selector: ""
+  fields: {name: "", link: "", description: "", year: ""}
+  paginate: {param: "", max_pages: 10}
+
+j-startup:   # J-Startup (tier 1) — 2026-11-05 스파이크: robots 404(전부 허용), 한 페이지에 270곳, 페이지 넘김 없음, 선정 연도 표시 없음 → notices로 보충
+  list_url: "https://www.j-startup.go.jp/startups/"
+  item_selector: "#startupslist .item"
+  fields: {name: "p.company-name", link: "a@href", description: "", year: "", category: "a@data-cats"}
+  paginate: {param: "", max_pages: 1}
+  detail:   # 새로 선정된 회사만 상세 페이지에서 설명·웹사이트를 읽는다
+    fields: {description: "#contentArea .flex p.m-bottom0", website: ".btm-arrow-blank a@href", category: "ul.cats li"}
+    max: 30
+  notices:   # 선정 연도: /news/의 전국 선정 공지(第N次選定)에서 회사별로 따온다. 모집 공지·지역판(WEST·KYUSHU 등)은 뺀다 (열린 질문 16, 2026-11-06)
+    index_url: "https://www.j-startup.go.jp/news/"
+    title: "第\\s*([0-9０-９]+)\\s*次選定"
+    exclude: "募集|J-Startup\\s*[A-Z]{3,}"
+    heading: "第\\s*[0-9０-９]+\\s*次選定企業$"
+    max_new: 3
+
+tips-kr:   # TIPS 선정기업 (KR, tier 2 — 한국 비교 인덱스) — 2026-11-05 스파이크: 공개 JSON API (fetch_type api)
+  # 주의: 등록한 회사만 나오는 것으로 보임 (2026년 185곳)
+  url: "https://www.jointips.or.kr/api/cms/public/startup/list?keyword=&page={page}&size=100&sort=year&dir=desc&year={year}"
+  results: "data"
+  fields: {id: "id", company_name: "name", title: "name"}
+  templates: {url: "https://www.jointips.or.kr/network/startups/detail?companyId={id}", summary: "TIPS {selYear} 선정 · 운영사 {operatorName}", detail: "TIPS {selYear}"}
+  paginate: {type: page, start: 1, limit: 100, max_pages: 5}
+
+# ── annual_winners_page (범용): 연 1회 결과 페이지, 월 1회 확인 ──
+startup-world-cup:   # Startup World Cup (tier 2)
+  frequency: monthly
+  event: "Startup World Cup"
+  # 2026-11-05 조사: 2026 결선이 11/6 이후. https://www.startupworldcup.io/grand-finale 결과가 올라오면 추가
+  pages: {}
+
+ces-innovation-awards:   # CES Innovation Awards (tier 2)
+  frequency: monthly
+  event: "CES Innovation Awards"
+  # 2026-11-05 조사: Best of Innovation만 있는 보도자료. 전체 목록(/ces-innovation-awards/)은 페이지가 나뉘고 연도 필터는 robots 금지. 2027은 2026-11-09 발표
+  pages:
+    "2026": "https://www.ces.tech/press-releases/cta-announces-ces-innovation-awards-2026-honorees"
+    "2025": "https://www.ces.tech/press-releases/cta-announces-ces-2025-innovation-awards-honorees"
+
+hult-prize:   # Hult Prize (tier 3)
+  frequency: monthly
+  event: "Hult Prize"
+  # 2026-11-05 조사: 우승팀 페이지. 목록 페이지는 JS로 그려져 못 씀
+  pages:
+    "2026": "https://www.hultprize.org/hult-prize-winners/2026/flow-guard-solutions"
+    "2025": "https://www.hultprize.org/hult-prize-winners/2025/stick-em"
+
+sxsw-pitch:   # SXSW Pitch (tier 2)
+  frequency: monthly
+  event: "SXSW Pitch"
+  # 2026-11-05 조사: 2026 결과는 PDF로만 공개(PDF 해석 의존성 없음) → 보류
+  pages: {}
+
+web-summit-pitch:   # Web Summit PITCH (tier 2)
+  frequency: monthly
+  event: "Web Summit PITCH"
+  # 2026-11-05 조사: 2026 리스본(11/9–12) 뒤 https://websummit.com/startups/pitch/ 확인
+  pages:
+    "2025": "https://websummit.com/blog/startups-investors/ai-funding-assistant-granter-wins-web-summit-2025-pitch/"
+
+slush-100:   # Slush 100 (tier 2)
+  frequency: monthly
+  event: "Slush 100"
+  # 2026-11-05 조사: 2026 결선 뒤 https://slush.org/audience/startups/slush100 확인
+  pages: {}
+
+sushi-tech-tokyo-pitch:   # SusHi Tech Tokyo Pitch (tier 2)
+  frequency: monthly
+  event: "SusHi Tech Tokyo Pitch"
+  # 2026-11-05 조사: 도쿄도 보도자료. 대상(Grand Prize)만 나옴
+  pages:
+    "2026": "https://www.metro.tokyo.lg.jp/information/press/2026/06/2026063019"
+
+ivs-launchpad:   # IVS LaunchPad (tier 2)
+  frequency: monthly
+  event: "IVS LaunchPad"
+  # 2026-11-05 조사: 주최사 PR TIMES 보도자료
+  pages:
+    "2026": "https://prtimes.jp/main/html/rd/p/000000230.000059319.html"
+
+mashup-awards:   # Mashup Awards (tier 3)
+  frequency: monthly
+  event: "Mashup Awards"
+  # 2026-11-05 조사: 2026-11-05 공식 도메인이 주차 상태 → sources.csv에서 끔
+  pages: {}
+
+# ── news_sitemap (범용): RSS가 없는 언론사의 Google 뉴스 사이트맵. 제목·게시일·URL만 있다 ──
+unicornfactory:   # 유니콘팩토리 (KR, tier 2 — 한국 비교 인덱스)
+  url: "https://www.unicornfactory.co.kr/sitemap/news/daily.xml"   # 날짜별 하위 사이트맵 색인
+  max_children: 3
+  backfill_children: 400
+
+technode:   # TechNode (CN) — 2026-11-05 RSS가 5MB를 넘어 뉴스 사이트맵으로 바꿈
+  url: "https://technode.com/news-sitemap.xml"
+
+# ── api (범용 JSON) ──
+# 키로 인증하는 공식 API는 official: true (robots.txt 대신 그 API의 약관·한도를 따른다. 간격·UA는 그대로).
+# 헤더·URL의 ${NAME}은 환경변수 또는 settings.yaml secrets_file(KEY=VALUE)에서 채운다 (소스별 secrets_file로 바꿀 수 있음). 키가 없으면 실패로 세지 않고 건너뛴다.
+# ── 전용 어댑터 ──
+yc-companies:   # Y Combinator Companies (adapter: yc_companies, tier 1)
+  {}
+
+yc-launches:   # Y Combinator Launches (adapter: yc_launches, tier 1)
+  {}
+
+# 임계값은 settings.yaml hackathon.*
+devpost:   # Devpost (winners) (adapter: devpost, tier 1)
+  {}
+
+devfolio:   # Devfolio (winners, tier 2) — 2026-11-05 스파이크: 공개 GraphQL. 수상작만 서버가 걸러 준다. 임계값은 settings.yaml hackathon.*
+  {}
+
+ethglobal-showcase:   # ETHGlobal (finalists, tier 2) — 2026-11-05 스파이크: 결선 필터가 없어 쇼케이스를 넘기며 ETHGlobal 결선 상(조직 xdat5)만 고른다
+  prize_filter: finalist_only
+  finalist_org: xdat5
+  max_pages: 40   # 이벤트당 쇼케이스 쪽 수 상한 (쪽당 33개)
+
+lablab-ai:   # lablab (winners, tier 2) — 2026-11-05 스파이크: lablab.build로 이사. /apps/recent-winners의 eventPosition으로 수상작만
+  positions: [WINNERS, TOP_2, TOP_3]   # FINALISTS는 수상이 아니라 뺀다
+
+dorahacks:   # DoraHacks (winners) (adapter: dorahacks, tier 3)
+  {}
+
+startup-nation-finder:   # Startup Nation Finder — 2026-11-05 스파이크: Cloudflare 챌린지(403)라 헤드리스 없이는 못 읽음 → sources.csv에서 manual
+  {}
+
+prtimes-funding:   # PR TIMES 資金調達 (adapter: prtimes, tier 1)
+  {}

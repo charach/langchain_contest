@@ -1,0 +1,44 @@
+# Go 레이더(../hack_idea/config)에서 가져온 설정 값 (2026-12-10). 아래 주석의 DESIGN.md 절 번호와 'radar' 명령은 Go 레이더 기준이다.
+# LLM 전 규칙 필터 (판정 규칙 0). docs/DESIGN.md §4.
+# funding_news 항목의 제목+요약에서 아래 세 묶음 중 하나라도 걸리면 LLM으로 넘긴다.
+# 하나도 안 걸리면 prefiltered / no_funding_detail.
+# 보수적으로 넓게 잡는다 — 잘못 걸리는 건 LLM이 거르지만, 놓친 건 되살릴 수 없다.
+# 정규식, 대소문자 무시. 언어별로 묶어 두고 Phase 3 점검 때 보강한다.
+
+amount:
+  common:
+    - '[$€£¥₹]\s?\d'
+    - '\bS\$\s?\d'
+    - '\b(USD|EUR|GBP|JPY|INR|SGD|CHF|SEK|ILS|AED|CAD|AUD)\s?\d'
+    - '\d[\d.,]*\s?(million|billion|mn|bn|m|b)\b'
+  en_in: ['\b(rs\.?|inr|₹)\s?\d[\d.,]*\s?(cr|crore|lakh|mn|million)?\b', '\d[\d.,]*\s?(crore|cr)\b']   # 인도 매체 (Inc42·YourStory)
+  ko: ['\d[\d.,]*\s?(억|조)\s?원', '\d[\d.,]*\s?만\s?달러']
+  ja: ['\d[\d.,]*\s?(億|万)\s?円']
+  zh: ['\d[\d.,]*\s?(亿|万)\s?(元|美元|人民币)']
+  de: ['\d[\d.,]*\s?(Mio\.?|Millionen|Mrd\.?)\s?(Euro|€|Dollar)?']
+  fr: ['\d[\d.,]*\s?millions?\s?d.(euros|dollars)']
+  sv: ['\d[\d.,]*\s?miljoner\s?(kronor|kr)']
+
+round:
+  common:
+    - '\bpre-?seed\b'
+    - '\bseed\b'
+    - '\bseries\s?[a-h]\b'
+    - '\bpre-?series\s?[a-h]\b'
+    - '\bbridge round\b'
+    - '\bgrowth round\b'
+  ko: ['프리\s?시드', '시드', '시리즈\s?[A-H]', '프리\s?[A-H]', '브릿지']
+  ja: ['プレシード', 'シード', 'シリーズ\s?[A-H]', '資金調達', '第三者割当増資']
+  zh: ['天使轮', '种子轮', '(?-i:Pre-?[A-F])(轮|\b)', '[A-F]\+?轮', '融资']   # Pre-A는 대소문자 구분 (영어 'Pred…' 오탐 방지)
+  de: ['Finanzierungsrunde', 'Seed-Runde', 'Serie[-\s]?[A-H]']
+  fr: ['lev[ée]e de fonds', 'tour de table', 's[ée]rie\s?[A-H]', 'amor[çc]age']
+  sv: ['investeringsrunda', 'nyemission']
+
+investor:
+  common: ['\bled by\b', '\bbacked by\b', '\bparticipation (from|of)\b', '\bco-led\b']
+  ko: ['주도', '참여', '투자사']
+  ja: ['引受', '主導', 'リード投資家']
+  zh: ['领投', '跟投', '独家投资']
+  de: ['angef[üu]hrt von', 'unter F[üu]hrung von']
+  fr: ['men[ée]e? par', 'aupr[èe]s de']
+  sv: ['ledd av']
