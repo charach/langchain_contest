@@ -5,17 +5,17 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, db
+from . import config, db, importgo, sources
 
 
-def cmd_migrate(settings: config.Settings) -> int:
+def cmd_migrate(settings: config.Settings, args: argparse.Namespace) -> int:
     with db.connect(settings.dsn) as conn:
         done = db.migrate(conn)
     print("적용: " + ", ".join(done) if done else "적용할 마이그레이션 없음")
     return 0
 
 
-def cmd_check(settings: config.Settings) -> int:
+def cmd_check(settings: config.Settings, args: argparse.Namespace) -> int:
     """설정·키·DB 상태를 보여 준다. 키 값은 출력하지 않는다."""
     ok = True
     print(f"설정: {config.DEFAULT_SETTINGS}")
@@ -40,9 +40,34 @@ def cmd_check(settings: config.Settings) -> int:
     return 0 if ok else 1
 
 
+def cmd_sync_sources(settings: config.Settings, args: argparse.Namespace) -> int:
+    rows = sources.load()
+    with db.connect(settings.dsn) as conn:
+        n = sources.sync(conn, rows)
+    print(f"소스 {n}곳 동기화 (수집 허가 {len(sources.permitted_ids(rows))}곳)")
+    return 0
+
+
+def cmd_import_go(settings: config.Settings, args: argparse.Namespace) -> int:
+    rows = sources.load()
+    permitted = sources.permitted_ids(rows)
+    go_dsn = args.dsn or settings["go_ledger"]["dsn"]
+    with db.connect(settings.dsn) as conn, db.connect(go_dsn) as go:
+        sources.sync(conn, rows)
+        st = importgo.import_go(conn, go, permitted)
+    print(f"기사 {st.items}건 (이미 있음 {st.items_skipped}), 언급 {st.mentions}건, "
+          f"회사 {st.companies}곳 (이미 있음 {st.companies_existing})")
+    print(f"회사 소개·추천을 버린 회사 {st.profile_dropped}곳, 한국 비교를 버린 회사 {st.kr_dropped}곳")
+    for sid, n in sorted(st.by_source.items(), key=lambda x: -x[1]):
+        print(f"  {sid}: {n}")
+    return 0
+
+
 COMMANDS = {
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
+    "sync-sources": (cmd_sync_sources, "config/sources.csv를 DB에 맞춘다"),
+    "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
 }
 
 
@@ -50,10 +75,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="idea-radar")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, (_, help_text) in COMMANDS.items():
-        sub.add_parser(name, help=help_text)
+        p = sub.add_parser(name, help=help_text)
+        if name == "import-go":
+            p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
     args = parser.parse_args(argv)
     settings = config.load()
-    return COMMANDS[args.command][0](settings)
+    return COMMANDS[args.command][0](settings, args)
 
 
 if __name__ == "__main__":

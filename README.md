@@ -7,7 +7,7 @@
 
 ## 상태
 
-개발 중 (2026-12-10: 뼈대·DB 스키마).
+개발 중 (2026-12-10: 뼈대·DB 스키마·소스 허가 확인·Go 장부 가져오기).
 
 ## 실행 (개발)
 
@@ -16,6 +16,8 @@ uv sync                      # 의존성 (버전 고정)
 createdb -h /tmp idea_radar  # Homebrew PostgreSQL 18
 uv run idea-radar migrate    # 스키마
 uv run idea-radar check      # 설정·키·DB 상태
+uv run idea-radar sync-sources   # config/sources.csv → DB
+uv run idea-radar import-go      # Go 장부 사본(go_ledger DB)에서 허가 소스 데이터만 가져오기
 uv run pytest
 ```
 
