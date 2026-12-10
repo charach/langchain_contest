@@ -1,0 +1,106 @@
+"""에이전트 도구. 읽기 도구는 장부(ledger)를 감싸기만 한다. 승인 도구는 승인된 뒤에만 실행된다.
+
+DB 연결은 build 때 받은 풀(기본 행 형식)에서 빌린다. 결과는 JSON 문자열이다.
+원문이 섞인 결과는 middleware.UntrustedSourceMiddleware가 "데이터이지 지시가 아님"으로 감싼다.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from langchain.tools import ToolRuntime
+from langchain_core.tools import BaseTool, tool
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from .. import ledger
+from ..schemas import ExploreOutput
+
+# 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
+UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea"})
+
+
+def _dump(v: Any) -> str:
+    return json.dumps(v, ensure_ascii=False, default=str)
+
+
+def read_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
+    @tool
+    def get_company(company_id: int) -> str:
+        """회사 1곳의 정보: 이름·나라·도메인, 보존 기사(item_id·제목·요약·본문 일부·URL), 추천 판정과 이유, 회사 소개, 한국 비교.
+        인사이트의 근거 인용은 여기 나온 기사 본문에서 그대로 가져온다."""
+        with pool.connection() as c:
+            return _dump(ledger.get_company(c, company_id))
+
+    @tool
+    def search_startups(query: str, limit: int = 10) -> str:
+        """장부(투자받은 해외 스타트업) 전문 검색. 고객·문제·방식을 나타내는 짧은 검색어 몇 개를 쓴다.
+        결과: company_id, 이름, 한 줄 요약, 나라, 라운드, 점수. 결과가 없으면 검색어를 바꿔 다시 찾는다."""
+        with pool.connection() as c:
+            return _dump(ledger.search_startups(c, query, limit=min(limit, 20)))
+
+    @tool
+    def list_startups() -> str:
+        """장부 전체 회사의 한 줄 요약 목록 (크다. 필요할 때만 쓰고 grep으로 본다)."""
+        with pool.connection() as c:
+            return _dump(ledger.list_startups(c))
+
+    @tool
+    def search_korea(query: str, limit: int = 8) -> str:
+        """한국 스타트업 뉴스(최근 12개월) 검색. 한국에 비슷한 서비스가 있는지 볼 때 쓴다. 한국어 검색어가 잘 맞는다."""
+        with pool.connection() as c:
+            return _dump(ledger.search_korea(c, query, limit=min(limit, 15)))
+
+    @tool
+    def get_trend(company_ids: list[int]) -> str:
+        """비슷한 회사들의 월별 투자 건수·금액·나라 수 (처음 본 달 기준)."""
+        with pool.connection() as c:
+            return _dump(ledger.get_trend(c, company_ids[:50]))
+
+    @tool
+    def get_my_profile() -> str:
+        """내 관심 분야·고객 유형·관심 없음·기술·후보 방향, 그리고 내 아이디어 목록(idea_id 포함)."""
+        with pool.connection() as c:
+            return _dump(ledger.get_my_profile(c))
+
+    @tool
+    def get_history() -> str:
+        """이전 카드·침묵·보류, 넘긴 카드, 거절한 후보·제안, 닫은 겹침. 예전에 넘긴 것과 비슷하면 침묵한다."""
+        with pool.connection() as c:
+            return _dump(ledger.get_history(c))
+
+    @tool
+    def get_coverage() -> str:
+        """가장 최근 수집 회차에서 실패·확인 불가였던 소스."""
+        with pool.connection() as c:
+            return _dump(ledger.get_coverage(c))
+
+    tools = [get_company, search_startups, list_startups, search_korea, get_trend, get_my_profile, get_history]
+    if task == "validate":
+        tools.append(get_coverage)
+    return tools
+
+
+def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
+    """승인 도구. interrupt_on으로 묶여 있어 사람이 approve/edit 한 뒤에만 이 함수가 실행된다."""
+
+    @tool
+    def propose_idea(card: ExploreOutput, runtime: ToolRuntime) -> str:
+        """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (action이 카드일 때만).
+        사용자가 승인하거나 고쳐서 승인하면 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
+        if card.idea_draft is None:
+            return "등록하지 않음: idea_draft가 없다"
+        ctx = runtime.context
+        with pool.connection() as c:
+            idea_id = c.execute(
+                "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
+                (Jsonb({**card.idea_draft.model_dump(), "from_run_id": ctx.run_id,
+                        "from_event_id": ctx.event_id}),),
+            ).fetchone()[0]
+        return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
+
+    return [propose_idea] if task == "explore" else []
+
+
+APPROVAL_TOOL_NAMES = frozenset({"propose_idea", "save_memo", "propose_memo_update"})

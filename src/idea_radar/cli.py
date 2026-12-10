@@ -74,12 +74,84 @@ def cmd_set_profile(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _runner(settings: config.Settings):
+    config.setup_tracing(settings)
+    from .agent.build import infra
+    from .agent.runner import Runner
+    return infra(settings), Runner
+
+
+def cmd_explore(settings: config.Settings, args: argparse.Namespace) -> int:
+    ctx, Runner = _runner(settings)
+    with ctx as inf:
+        run_id = Runner(settings, inf).start_explore(args.company_id)
+        _print_run(inf, run_id)
+    return 0
+
+
+def cmd_pending(settings: config.Settings, args: argparse.Namespace) -> int:
+    with db.connect(settings.dsn) as conn:
+        rows = conn.execute(
+            "SELECT id, run_id, kind, data->>'tool', created_at FROM agent_actions "
+            "WHERE status = 'proposed' ORDER BY id").fetchall()
+    for r in rows:
+        print(f"action {r[0]}  run {r[1]}  {r[2]}  {r[3]}  {r[4]:%Y-%m-%d %H:%M}")
+    if not rows:
+        print("승인 대기 없음")
+    return 0
+
+
+def cmd_decide(settings: config.Settings, args: argparse.Namespace) -> int:
+    import json
+    decision: dict = {"type": args.decision}
+    if args.decision == "reject":
+        decision["message"] = args.message or "사용자가 거절함"
+    if args.decision == "edit":
+        if not args.args_file:
+            print("edit에는 --args-file(JSON)이 필요하다")
+            return 2
+        decision["args"] = json.loads(Path(args.args_file).read_text(encoding="utf-8"))
+    ctx, Runner = _runner(settings)
+    with ctx as inf:
+        runner = Runner(settings, inf)
+        runner.decide(args.action_id, decision)
+        with inf.app_pool.connection() as c:
+            run_id = c.execute("SELECT run_id FROM agent_actions WHERE id = %s", (args.action_id,)).fetchone()[0]
+        _print_run(inf, run_id)
+    return 0
+
+
+def _print_run(inf, run_id: int) -> None:
+    import json
+    with inf.app_pool.connection() as c:
+        action, cost, data = c.execute(
+            "SELECT action, cost_usd, data FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
+        acts = c.execute("SELECT id, kind, status, data->'judge' FROM agent_actions WHERE run_id = %s "
+                         "ORDER BY id", (run_id,)).fetchall()
+    print(f"run {run_id}: action={action} cost=${float(cost):.4f} 도구 호출 {len(data.get('tool_calls') or [])}회")
+    for inv in data.get("invocations") or []:
+        print(f"  invoke trace={inv['trace_id']} 모델 {inv['model_calls']}회 ${inv['cost_usd']} "
+              f"in={inv['input_tokens']} out={inv['output_tokens']} cache_r={inv['cache_read']} "
+              f"cache_w={inv['cache_write_5m'] + inv['cache_write_1h']} web={inv['web_searches']}")
+    for a in acts:
+        print(f"  action {a[0]} {a[1]} {a[2]} judge={json.dumps(a[3], ensure_ascii=False)}")
+    if data.get("judge"):
+        print("  최종 judge:", json.dumps(data["judge"], ensure_ascii=False))
+    if data.get("output"):
+        print(json.dumps(data["output"], ensure_ascii=False, indent=1)[:4000])
+    if data.get("error"):
+        print("  오류:", data["error"])
+
+
 COMMANDS = {
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
     "sync-sources": (cmd_sync_sources, "config/sources.csv를 DB에 맞춘다"),
     "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
+    "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
+    "pending": (cmd_pending, "승인 대기 목록"),
+    "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다"),
 }
 
 
@@ -92,6 +164,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
         if name == "set-profile":
             p.add_argument("path", nargs="?", help="프로필 YAML 경로")
+        if name == "explore":
+            p.add_argument("company_id", type=int)
+        if name == "decide":
+            p.add_argument("action_id", type=int)
+            p.add_argument("decision", choices=["approve", "edit", "reject"])
+            p.add_argument("--message", help="거절 사유")
+            p.add_argument("--args-file", help="edit: 고친 도구 인자 JSON 파일")
     args = parser.parse_args(argv)
     settings = config.load()
     return COMMANDS[args.command][0](settings, args)

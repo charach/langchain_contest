@@ -131,17 +131,20 @@ def check_evidence(conn: psycopg.Connection, res: JudgeResult, where: str, kind:
         text = _web_text(conn, run_id, str(ref_id))
         if not text:
             res.fail(f"{where}: 저장된 웹 검색 결과에 {ref_id} 없음")
-        elif not quote_in(quote, text):
-            res.fail(f"{where}: 인용이 저장된 웹 검색 결과에 없음")
         else:
+            # 검색 결과 본문은 암호화되어 오고, 구조화 출력에는 citations가 붙지 않는다 (2026-12-10 실제 API 확인).
+            # 그래서 URL이 저장된 검색 결과에 있는지만 요구하고, 인용은 맞춰 볼 수 있을 때만 본다.
             res.web_evidence += 1
+            if not quote_in(quote, text):
+                res.warnings.append(f"{where}: 웹 인용은 원문 대조 불가 (URL만 확인)")
     else:
         res.fail(f"{where}: 근거 종류 {kind} 모름")
 
 
 # ── 탐색 ──
 
-def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int) -> JudgeResult:
+def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
+                  exclude_run_id: int | None = None) -> JudgeResult:
     res = JudgeResult()
     if not _exists(conn, "companies", [company_id]):
         res.fail(f"이벤트 회사 {company_id} 없음")
@@ -176,10 +179,11 @@ def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int)
         prev = conn.execute(
             """
             SELECT r.id FROM agent_runs r JOIN events e ON e.id = r.event_id
-            WHERE e.kind = 'explore' AND e.company_id = %s AND r.action = 'card'
+            WHERE e.kind = 'explore' AND e.company_id = %s AND r.action IN ('card', 'proposal')
+              AND r.id IS DISTINCT FROM %s
             ORDER BY r.id DESC LIMIT 1
             """,
-            (company_id,),
+            (company_id, exclude_run_id),
         ).fetchone()
         if prev:
             res.update_of = prev[0]

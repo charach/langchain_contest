@@ -75,3 +75,15 @@ def load(settings_path: Path | None = None) -> Settings:
         if os.environ.get(name):
             secrets[name] = os.environ[name]
     return Settings(raw=raw, secrets=secrets)
+
+
+def setup_tracing(settings: Settings) -> bool:
+    """LangSmith trace를 켠다. 키가 없으면 끈다. langsmith가 환경 변수를 처음 읽기 전에 불러야 한다."""
+    key = settings.secret("LANGSMITH_API_KEY")
+    if not key:
+        os.environ["LANGSMITH_TRACING"] = "false"
+        return False
+    os.environ["LANGSMITH_TRACING"] = "true"
+    os.environ["LANGSMITH_API_KEY"] = key
+    os.environ.setdefault("LANGSMITH_PROJECT", settings["agent"]["langsmith_project"])
+    return True

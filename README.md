@@ -19,6 +19,9 @@ uv run idea-radar check      # 설정·키·DB 상태
 uv run idea-radar sync-sources   # config/sources.csv → DB
 uv run idea-radar import-go      # Go 장부 사본(go_ledger DB)에서 허가 소스 데이터만 가져오기
 uv run idea-radar set-profile    # data/profile.yaml(예시: config/profile.example.yaml)을 DB에 넣기
+uv run idea-radar explore <company_id>   # 탐색 에이전트 1회 (주간 예산 확인 후)
+uv run idea-radar pending                # 승인 대기 목록
+uv run idea-radar decide <action_id> approve|reject|edit [--message ...] [--args-file ...]
 uv run pytest
 ```
 
