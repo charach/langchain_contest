@@ -233,7 +233,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | `mentions` | 기사 안의 회사 1곳 | item_id, company_id, decision, discard_reason, country |
 | `companies` | 회사 1곳 | name_key, domain, display_name, country, rec, kr_similar |
 | `llm_batches` | 배치 1건 | batch_id, stage, status, cost_usd |
-| `profile` | 내 설정 (행 1개) | data: 관심 분야·고객 유형·관심 없음·기술 |
+| `profile` | 내 설정 (행 1개) | data: 관심 분야·고객 유형·관심 없음·기술·후보 방향 (`idea-radar set-profile`로 `data/profile.yaml`에서 넣는다) |
 | `ideas` | 내 아이디어 1개 | source(manual/agent), active, data: 노트·검증 메모 |
 | `events` | 에이전트 이벤트 1건 | kind(explore/validate/watch), company_id, idea_id, status(pending/running/done/failed) |
 | `agent_runs` | 에이전트 실행 1회 | event_id, action(card/silent/held/memo/proposal), verdict, trace_id, cost_usd, data: 출력·작업 노트·도구 호출 기록·검증 결과 |
@@ -242,13 +242,20 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | `prior_art_cache` | 특허·논문 검색 1건 | source, query, fetched_at (30일 캐시. 무료 한도를 아끼고 재현할 때 같은 결과를 준다) |
 | `web_evidence` | 검증 중 웹 검색 결과 1건 | run_id, url, fetched_at, data: 제목·인용 |
 
-체크포인터와 스토어(LangGraph `PostgresSaver`·`PostgresStore`)는 같은 DB에 둔다.
+체크포인터와 스토어(LangGraph `PostgresSaver`·`PostgresStore`)는 같은 DB에 둔다. 이 둘은 자기 테이블을 `setup()`으로 스스로 만들고 올린다. "스키마 변경은 마이그레이션 파일로만" 규칙의 유일한 예외다 (우리 테이블과 이름이 겹치지 않는다).
 
 ---
 
 ## 6. 에이전트 설계
 
 **에이전트 1개 + 스킬.** 작업별로 에이전트를 셋 두지 않는다. 이벤트 종류에 맞는 스킬을 고정해 실행한다.
+
+에이전트 정의(지시문·도구·스킬·메모리)는 하나다. 공장 함수 `build_agent(task)`가 작업(explore/validate/watch)에 맞춰 그래프를 만든다. 작업마다 다른 것은 출력 형식, 계획 도구·반론 서브에이전트·웹 검색을 켜는지, 호출 상한뿐이다 (deepagents는 이것들을 그래프를 만들 때 정한다).
+
+- 모델: `claude-sonnet-5-5`. 이 모델은 thinking을 끌 수 없어서 `thinking={"type": "adaptive", "display": "summarized"}`로 추론 요약을 trace와 화면에 보인다. 깊이는 `effort`로 정한다 (탐색·감시 `medium`, 검증 `high`, 반론 `medium`).
+- 범용 서브에이전트(`general-purpose`)는 하네스 프로필로 끄고, 검증에만 반론 서브에이전트 1개를 붙인다.
+- 파일 도구는 `ls`·`read_file`·`write_file`·`edit_file`·`glob`·`grep`만 직접 지정한다 (`delete` 빼기). 셸 실행 도구는 없다.
+- 스킬은 `agent/skills/<이름>/SKILL.md`(git으로 관리)를 `/skills/` 경로에 읽기 전용으로 붙인다.
 
 ### 읽기 도구 (전부 읽기 전용)
 | 도구 | 돌려주는 것 |
@@ -306,22 +313,24 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 | 스킬 (`skills=`, `SKILL.md`) | `novelty-judgment`, `idea-draft`, `validation`, `prior-art`, `overlap-judgment` | 완수·정확성 |
 | 메모리 (`/memories/preferences.md`, `StoreBackend` + `PostgresStore`) | 거절·넘김에서 배운 취향 규칙. 다음 판단의 프롬프트에 들어간다 | 개인화 |
 | 파일 권한 interrupt | 취향 메모를 바꾸려면 내 승인이 필요하다 | 통제·개인화 |
-| 사람 승인 (`interrupt_on`) + `PostgresSaver` | 승인이 몇 시간 뒤에 와도 같은 thread로 재개한다 | 통제·완수 |
+| 사람 승인 (`interrupt_on`) + `PostgresSaver` | 승인이 몇 시간 뒤에 와도 같은 thread로 재개한다. 승인 도구는 approve·edit·reject 3가지로 제한한다. 결정 기록은 서버의 재개 코드가 `agent_actions`에 남긴다 (미들웨어는 edit·reject를 제대로 못 본다) | 통제·완수 |
 | 호출 상한·재시도 미들웨어 | 실행당 모델·도구 호출 상한. 끝내 실패하면 "확인 불가"로 남긴다 | 통제·정확성 |
 | 직접 만든 미들웨어: 원문 격리 | 기사를 돌려주는 도구의 결과를 "데이터이지 지시가 아님" 표시로 감싼다 | 통제 |
 | 직접 만든 미들웨어: 로컬 기록 | 모든 도구 호출을 `agent_runs`에 남긴다 (LangSmith 무료 trace는 14일 뒤 사라진다) | 통제 |
 | 계획 도구 (`TodoListMiddleware`) | 검증에서만 쓴다 | 완수·통제 |
 | 가상 파일시스템 | 검증 작업 노트 → 화면의 "추론 과정" | 완수·통제 |
 | 반론 서브에이전트 1개 | 검증 4단계 | 정확성 |
-| 구조화 출력 | 탐색·검증·감시 판단 | 정확성 |
+| 웹 검색 서버 도구 (`web_search_20260318`) | 검증에서만. `max_uses` 상한, 긴 검색의 `pause_turn`을 이어 받는 미들웨어를 붙인다. 결과는 `web_evidence`에 저장한다 | 정확성 |
+| 구조화 출력 | 탐색·검증·감시 판단. Sonnet 5.5는 강제 도구 호출을 받지 않아 `ProviderStrategy`(API의 `output_config.format`)만 쓴다. 체크포인트에 저장되도록 출력 모델을 직렬화 허용 목록에 넣는다 | 정확성 |
+| 자기 점검 (스킬 지시 + `judge` 재시도) | 검증 스킬의 점검표로 스스로 고친다 (최대 2회, `self_check`에 기록). `judge`가 통과시키지 않으면 실패 사유를 주고 한 번 더 고치게 한다 | 정확성 |
 | `get_state_history` | 화면의 "판단 과정 보기" (다시 실행하지 않는다) | 통제 |
 | LangSmith 데이터셋·`evaluate` | 탐색 40건, 겹침 40건 평가 → 정밀도·재현율 | 정확성 |
 | LangSmith 쌍 비교 | 같은 아이디어 10개를 단일 LLM 호출과 Deep Agent 검증으로 돌려 비교한다 | 정확성 |
 | LangSmith 라벨링 큐·피드백 | 정답 라벨 달기. 화면의 승인·거절을 trace에 피드백으로 붙인다 | 정확성·통제 |
 
-쓰지 않는 것: 서브에이전트 여러 개, 탐색·감시의 계획 도구, Store 의미 검색(임베딩 제공자 필요), 타임 트래블 재현(다시 실행하면 결과가 달라진다), Agent Server(cron·webhook, 유료), Prompt Hub(지시문은 git으로 관리), `AutoModeMiddleware`.
+쓰지 않는 것: 서브에이전트 여러 개, 범용 서브에이전트, `RubricMiddleware`(자기 점검이 아니라 별도 채점 모델을 부르고, 긴 메모를 잘라서 채점한다), 탐색·감시의 계획 도구, Store 의미 검색(임베딩 제공자 필요), 타임 트래블 재현(다시 실행하면 결과가 달라진다), Agent Server(cron·webhook, 유료), Prompt Hub(지시문은 git으로 관리), `AutoModeMiddleware`.
 
-스파이크에서 확인할 것: Claude 확장 사고(thinking)를 켜는 방법과 trace에 보이는지, `RubricMiddleware`로 자기 점검이 되는지, 작업별로 계획 도구·서브에이전트를 켜는 방법, Anthropic 웹 검색 서버 도구를 Deep Agent에 붙이는 방법, `/memories/` 사용자 구분(`context_schema`), 키 없이 `evaluate(upload_results=False)`가 도는지.
+스파이크 결과 (2026-12-10, 설치된 소스 확인 + 가짜 모델로 실행): 승인·재개(다른 프로세스 포함)·메모리 파일 권한 interrupt·`/memories/` 사용자 구분(`context_schema`)·구조화 출력 파싱·키 없는 `evaluate(upload_results=False)`가 된다. 실제 키로 확인할 것: 도구 + 구조화 출력 + 웹 검색을 한 요청에 함께 쓸 수 있는지, 추론 요약이 LangSmith에 보이는지, 검증 1회 비용.
 
 ---
 

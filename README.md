@@ -18,6 +18,7 @@ uv run idea-radar migrate    # 스키마
 uv run idea-radar check      # 설정·키·DB 상태
 uv run idea-radar sync-sources   # config/sources.csv → DB
 uv run idea-radar import-go      # Go 장부 사본(go_ledger DB)에서 허가 소스 데이터만 가져오기
+uv run idea-radar set-profile    # data/profile.yaml(예시: config/profile.example.yaml)을 DB에 넣기
 uv run pytest
 ```
 

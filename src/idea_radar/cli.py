@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import config, db, importgo, sources
+from pathlib import Path
+
+from . import config, db, importgo, profile, sources
 
 
 def cmd_migrate(settings: config.Settings, args: argparse.Namespace) -> int:
@@ -63,11 +65,21 @@ def cmd_import_go(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_set_profile(settings: config.Settings, args: argparse.Namespace) -> int:
+    path = Path(args.path) if args.path else config.ROOT / "data" / "profile.yaml"
+    data = profile.load(path)
+    with db.connect(settings.dsn) as conn:
+        profile.save(conn, data)
+    print("프로필 저장: " + ", ".join(f"{k} {len(v)}" for k, v in data.items()))
+    return 0
+
+
 COMMANDS = {
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
     "sync-sources": (cmd_sync_sources, "config/sources.csv를 DB에 맞춘다"),
     "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
+    "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
 }
 
 
@@ -78,6 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_text)
         if name == "import-go":
             p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
+        if name == "set-profile":
+            p.add_argument("path", nargs="?", help="프로필 YAML 경로")
     args = parser.parse_args(argv)
     settings = config.load()
     return COMMANDS[args.command][0](settings, args)
