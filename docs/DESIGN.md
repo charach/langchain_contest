@@ -20,7 +20,7 @@
 - 신박한 아이템을 봐도 "그래서 나는 무엇을 하면 되나"로 이어지지 않는다.
 
 **구글과 다른 점** (Go 레이더 실데이터, 2026-12-09):
-- 판정을 통과한 회사 624곳 중 약 30%(일본어 108·독일어 48·프랑스어 37곳)가 비영어 현지 매체에서 왔다.
+- 판정을 통과한 회사 624곳 중 약 30%(일본어 108·독일어 48·프랑스어 37곳)가 비영어 현지 매체에서 왔다. (이 숫자는 수집 허가 기준을 정하기 전 Go 레이더 소스 기준이다. 지금 쓰는 17곳 기준으로 다시 센다.)
 - 라운드가 확인된 회사는 대부분 프리시드·시드·시리즈 A다 (프리시드 53·시드 96·A 71, B 28).
 - 해커톤·피칭 수상작 47곳은 아직 회사가 아니라서 검색에 거의 나오지 않는다.
 
@@ -159,9 +159,22 @@ Go 레이더에서 검증된 규칙을 그대로 옮긴다. 세부 근거는 `..
 
 ### 소스
 - 소스 목록과 옵션은 설정 파일(`config/sources.csv`, `config/adapters.yaml`)에 둔다. 소스를 추가하거나 빼는 데 코드 수정이 필요하면 안 된다.
-- Go 레이더가 지금 실제로 요청하는 34곳: 해외 투자 뉴스 18곳, YC Launches, 피칭 대회 7곳, 해커톤 3곳, 한국 비교 인덱스 5곳.
+- Go 레이더가 요청하던 34곳 중 **수집 허가 기준(아래)을 통과한 17곳**만 쓴다 (2026-12-10 확인): 해외 투자 뉴스 9곳(Maddyness, Silicon Canals, Wamda, e27, Vulcan Post, TechNode, Pandaily, BRIDGE, Coral Capital Blog), 피칭 대회 4곳(Startup World Cup, Hult Prize, Sushi Tech Tokyo, IVS LAUNCHPAD), 해커톤 1곳(lablab), 한국 비교 인덱스 3곳(플래텀, 벤처스퀘어, 스타트업레시피). 나머지가 빠진 이유는 `config/sources.csv`의 `permission_note`에 있다.
 - **유료 소스, SNS, Reddit, 검색어 트렌드는 넣지 않는다.**
-- 구현 순서: rss·뉴스 사이트맵·한국 인덱스부터 하고, 전용 어댑터(YC, PR TIMES, Devfolio, ETHGlobal, lablab, 연간 결과 페이지)는 그다음에 한다 ([PLAN.md](PLAN.md)).
+- 구현 순서: rss·뉴스 사이트맵·한국 인덱스부터 하고, 전용 어댑터(lablab, 연간 결과 페이지)는 그다음에 한다 ([PLAN.md](PLAN.md)).
+
+### 수집 허가 기준 (2026-12-10 결정)
+해커톤 출품작이라 **수집을 허가한 사이트만** 쓴다. 소스는 아래를 모두 만족해야 켠다.
+1. robots.txt가 우리 User-Agent와 실제로 요청하는 경로를 허용한다.
+2. 이용약관에 자동 수집(크롤링·스크래핑·로봇) 금지 조항이 없다.
+3. AI 이용 거부 표시가 없다. 우리는 사용자 한 명을 위해 기사를 Claude에 넣어 읽힌다 (학습은 하지 않는다).
+   - **거부로 본다**: 사용자 대신 읽는 AI 에이전트(`Claude-User`, `ChatGPT-User`, `MistralAI-User` 등)를 robots.txt에서 막음, `Content-Signal`의 `ai-input=no`, TDM 예약(`/.well-known/tdmrep.json`, `tdm-reservation`), `noai` 표시.
+   - **거부로 보지 않는다**: 학습만 막은 것(`ai-train=no`, ClaudeBot·GPTBot·CCBot·anthropic-ai·Google-Extended 차단). 대신 `use=reference`에 맞게 원문은 다시 내보내지 않고 링크와 짧은 인용만 쓴다.
+4. 키로 인증하는 공식 API(KIPRIS Plus·OpenAlex)와 공개 공식 API(arXiv)는 1~3 대신 그 API의 약관과 한도를 따른다.
+
+- 확인 결과(확인일·판정·근거 URL·메모)는 `config/sources.csv`의 `permission`·`permission_checked`·`permission_note` 열에 적는다. 근거가 없거나 애매하면 끈다.
+- 사이트 화면이 내부에서 쓰는 비공개 API(페이지에 박힌 검색 키, 내부 JSON·GraphQL)는 배포용이 아니므로 쓰지 않는다.
+- `manual` 소스(사람이 직접 옮겨 적는 것)는 쓰지 않는다.
 
 ### 수집 예절 (`egress`)
 - robots.txt를 지킨다 (호스트별로 24시간 캐시, Crawl-delay 준수). 예외는 키로 인증하는 공식 API뿐이고, 그때는 그 API의 약관과 호출 한도를 따른다.

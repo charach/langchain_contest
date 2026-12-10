@@ -1,74 +1,74 @@
-source_id,country,region,name,url,feed_url,fetch_type,signal,lang,tier,paywall,active,notes,scope,adapter
-crunchbase-news,GLOBAL,global,Crunchbase News,https://news.crunchbase.com,https://news.crunchbase.com/feed/,rss,funding_news,en,1,n,y,투자 뉴스 전문. 금액/라운드/투자사 추출 용이,,
-techcrunch-venture,GLOBAL,global,TechCrunch Venture,https://techcrunch.com/category/venture/,https://techcrunch.com/category/venture/feed/,rss,funding_news,en,1,n,y,투자 카테고리 피드만,,
-yc-companies,GLOBAL,global,Y Combinator Companies,https://www.ycombinator.com/companies,,crawl,accredited,en,1,n,n,YC가 직접 투자. 배치별 필터 가능 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,yc_companies
-yc-launches,GLOBAL,global,Y Combinator Launches,https://www.ycombinator.com/launches,,crawl,accredited,en,1,n,y,신규 배치 런칭 글,,yc_launches
-techstars-portfolio,GLOBAL,global,Techstars Portfolio,https://www.techstars.com/portfolio,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,
-500-global-portfolio,GLOBAL,global,500 Global Portfolio,https://500.co/companies,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,
-antler-portfolio,GLOBAL,global,Antler Portfolio,https://www.antler.co/portfolio,,crawl,accredited,en,2,n,n,초기 단계. 국가별 필터 있음 · 2026-11-05 사용자 결정으로 끔 (선정 문턱이 낮고 이름순이라 매주 전체 확인 필요),,list_diff_html
-sequoia-portfolio,GLOBAL,global,Sequoia Portfolio,https://www.sequoiacap.com/our-companies/,,crawl,accredited,en,2,n,n,2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html
-a16z-portfolio,GLOBAL,global,a16z Portfolio,https://a16z.com/portfolio/,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,
-tc-startup-battlefield,GLOBAL,global,TechCrunch Disrupt Startup Battlefield,https://techcrunch.com/tag/startup-battlefield/,https://techcrunch.com/tag/startup-battlefield/feed/,rss,pitch_winner,en,1,n,y,연 1회 수상작,,
-startup-world-cup,GLOBAL,global,Startup World Cup,https://www.startupworldcup.io,,crawl,pitch_winner,en,2,n,y,국가별 지역 예선 수상작 포함,,annual_winners_page
-ces-innovation-awards,GLOBAL,global,CES Innovation Awards,https://www.ces.tech/innovation-awards/,,crawl,pitch_winner,en,2,n,n,"연 1회. 하드웨어 중심 · 2026-11-07 사용자 결정으로 끔 (규모와 상관없는 제품 상, 대기업 비중 높음)",,annual_winners_page
-hult-prize,GLOBAL,global,Hult Prize,https://www.hultprize.org,,crawl,pitch_winner,en,3,n,y,소셜 임팩트,,annual_winners_page
-devpost,GLOBAL,global,Devpost (winners),https://devpost.com/hackathons,,crawl,hackathon_winner,en,1,n,n,해커톤별 project-gallery에서 Winner 배지 있는 것만 · 2026-11-05 끔: 수상작 페이지 Cloudflare 챌린지(403),,devpost
-devfolio,GLOBAL,global,Devfolio (winners),https://devfolio.co/hackathons,,crawl,hackathon_winner,en,2,n,y,수상 배지 있는 것만,,devfolio
-ethglobal-showcase,GLOBAL,global,ETHGlobal Showcase (finalists),https://ethglobal.com/showcase,,crawl,hackathon_winner,en,2,n,y,finalist/prize 필터,,ethglobal
-lablab-ai,GLOBAL,global,lablab.ai (winners),https://lablab.build/ai-hackathons,,crawl,hackathon_winner,en,2,n,y,AI 해커톤 수상작 · 2026-11-05 lablab.build로 이사,,lablab
-dorahacks,GLOBAL,global,DoraHacks (winners),https://dorahacks.io/hackathon,,crawl,hackathon_winner,en,3,n,n,2026-11-05 끔: robots.txt부터 AWS WAF CAPTCHA(405),,dorahacks
-gnews-en-global,GLOBAL,global,Google News (en) funding,https://news.google.com,https://news.google.com/rss/search?q=startup+raises+seed+OR+%22Series+A%22&hl=en-US&gl=US&ceid=US:en,gnews,funding_news,en,1,n,n,투자 키워드. 국가별 복제 · 2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-axios-pro-rata,US,north_america,Axios Pro Rata,https://www.axios.com/newsletters/axios-pro-rata,,manual,funding_news,en,2,n,y,"일간 딜 뉴스레터 · 2026-11-05 Cloudflare 챌린지, 피드는 robots 금지 → manual",,
-sxsw-pitch,US,north_america,SXSW Pitch,https://www.sxsw.com/awards/pitch/,,crawl,pitch_winner,en,2,n,n,연 1회 · 2026-11-05 끔: 결과가 PDF로만 공개,,annual_winners_page
-masschallenge,US,north_america,MassChallenge,https://masschallenge.org,,crawl,accredited,en,3,n,n,액셀러레이터 선정 기업 · 2026-11-05 끔: robots.txt부터 403 (차단),,list_diff_html
-betakit,CA,north_america,BetaKit,https://betakit.com,https://betakit.com/feed/,rss,funding_news,en,2,n,y,,,
-gnews-en-ca,CA,north_america,Google News (en-CA) funding,https://news.google.com,https://news.google.com/rss/search?q=Canadian+startup+raises&hl=en-CA&gl=CA&ceid=CA:en,gnews,funding_news,en,3,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-uktn,UK,europe,UKTN,https://www.uktech.news,https://www.uktech.news/rss,rss,funding_news,en,2,n,n,2026-11-05 끔: /rss가 robots 금지 경로(/feed)로 리다이렉트,,
-eu-startups,EU,europe,EU-Startups,https://www.eu-startups.com,https://www.eu-startups.com/feed/,rss,funding_news,en,1,n,y,,,
-eic-accelerator,EU,europe,EIC Accelerator,https://eic.ec.europa.eu/eic-funding-opportunities/eic-accelerator_en,,crawl,accredited,en,2,n,n,EU 공식 선정 기업 명단 공개 · 2026-11-05 공식 명단은 PDF → EIC Data Hub 공개 JSON · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,eic_datahub
-web-summit-pitch,EU,europe,Web Summit PITCH,https://websummit.com/pitch,,crawl,pitch_winner,en,2,n,y,연 1회 리스본,,annual_winners_page
-slush-100,EU,europe,Slush 100,https://slush.org,,crawl,pitch_winner,en,2,n,y,연 1회 헬싱키,,annual_winners_page
-deutsche-startups,DE,europe,deutsche-startups.de,https://www.deutsche-startups.de,https://www.deutsche-startups.de/feed/,rss,funding_news,de,2,n,y,,,
-t3n,DE,europe,t3n,https://t3n.de,https://t3n.de/rss.xml,rss,funding_news,de,3,n,n,2026-11-05 끔: 투자 기사 비율 5% (일반 IT 뉴스). 독일은 deutsche-startups로,,
-gnews-de-de,DE,europe,Google News (de) Finanzierungsrunde,https://news.google.com,https://news.google.com/rss/search?q=Startup+Finanzierungsrunde&hl=de&gl=DE&ceid=DE:de,gnews,funding_news,de,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-maddyness,FR,europe,Maddyness,https://www.maddyness.com,https://www.maddyness.com/feed/,rss,funding_news,fr,1,n,y,,,
-frenchweb,FR,europe,FrenchWeb,https://www.frenchweb.fr,https://www.frenchweb.fr/feed,rss,funding_news,fr,2,n,y,,,
-french-tech-next40-120,FR,europe,French Tech Next40/120,https://lafrenchtech.gouv.fr,,crawl,accredited,fr,2,n,n,정부 공인 명단. 연 1회 갱신 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html
-station-f,FR,europe,Station F,https://stationf.co,,crawl,accredited,en,3,n,n,"입주 기업 · 2026-11-05 끔: 공개 목록이 채용 게시판 회사명뿐 (설명·날짜 없음, 가치 낮음)",,list_diff_html
-gnews-fr-fr,FR,europe,Google News (fr) levée de fonds,https://news.google.com,https://news.google.com/rss/search?q=startup+%22lev%C3%A9e+de+fonds%22&hl=fr&gl=FR&ceid=FR:fr,gnews,funding_news,fr,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-arctic-startup,NORDIC,europe,Arctic Startup,https://arcticstartup.com,https://arcticstartup.com/feed/,rss,funding_news,en,2,n,n,북유럽 전체 · 2026-11-05 끔: robots.txt 응답 시간 초과 반복,,
-silicon-canals,NL,europe,Silicon Canals,https://siliconcanals.com,https://siliconcanals.com/feed/,rss,funding_news,en,2,n,y,베네룩스,,
-startupticker,CH,europe,Startupticker,https://www.startupticker.ch,https://www.startupticker.ch/en/rss,rss,funding_news,en,2,n,n,스위스. 투자 소식 꾸준 · 2026-11-05 끔: 피드 404,,
-venture-kick,CH,europe,Venture Kick,https://www.venturekick.ch,,crawl,accredited,en,3,n,n,스위스 공인 지원 프로그램 수상 기업 · 2026-11-05 끔: JS 쿠키 챌린지 (차단),,list_diff_html
-startup-estonia-database,EE,europe,Startup Estonia Database,https://startupestonia.ee/startup-database,,manual,accredited,en,2,n,y,정부 공개 DB. 투자 정보 포함 · 2026-11-05 실제 DB가 Dealroom 화이트라벨이라 크롤링 안 함,,list_diff_html
-ctech,IL,middle_east,CTech,https://www.calcalistech.com,https://www.calcalistech.com/ctech/rss,rss,funding_news,en,1,n,n,2026-11-05 끔: 피드 404,,
-geektime,IL,middle_east,Geektime,https://www.geektime.com,https://www.geektime.com/feed/,rss,funding_news,en,2,n,n,2026-11-05 끔: 피드 404,,
-nocamels,IL,middle_east,NoCamels,https://nocamels.com,https://nocamels.com/feed/,rss,funding_news,en,2,n,n,2026-11-05 끔: 접속 시간 초과,,
-startup-nation-finder,IL,middle_east,Startup Nation Finder,https://finder.startupnationcentral.org,,manual,funding_db,en,1,n,y,공개 DB. 투자 라운드 기록 · 2026-11-05 Cloudflare 챌린지(403)로 자동 수집 불가 → manual,,startup_nation_finder
-wamda,AE,middle_east,Wamda,https://www.wamda.com,https://www.wamda.com/feed,rss,funding_news,en,2,n,y,MENA,,
-e27,SG,sea,e27,https://e27.co,https://e27.co/feed/,rss,funding_news,en,1,n,y,,,
-krasia,SG,sea,KrASIA,https://kr-asia.com,https://kr-asia.com/feed,rss,funding_news,en,1,n,n,아시아 전체 · 2026-11-05 끔: 피드 404 (사이트맵에 제목 없음),,
-vulcan-post,SG,sea,Vulcan Post,https://vulcanpost.com,https://vulcanpost.com/feed/,rss,funding_news,en,3,n,y,,,
-yourstory,IN,south_asia,YourStory,https://yourstory.com,https://yourstory.com/feed,rss,funding_news,en,1,n,y,,,
-startup-india-recognised,IN,south_asia,Startup India Recognised,https://www.startupindia.gov.in,,crawl,accredited,en,3,n,n,정부 공인 등록 스타트업 · 2026-11-05 끔: 데이터 API robots 금지 + reCAPTCHA,,list_diff_html
-36kr,CN,east_asia,36Kr,https://36kr.com,https://36kr.com/feed,rss,funding_news,zh,1,n,n,2026-11-05 끔: 피드 주소가 HTML을 돌려줌,,
-technode,CN,east_asia,TechNode,https://technode.com,https://technode.com/feed/,crawl,funding_news,en,1,n,y,2026-11-05 피드가 5MB 초과 → 뉴스 사이트맵(제목·날짜만),,news_sitemap
-pandaily,CN,east_asia,Pandaily,https://pandaily.com,https://pandaily.com/feed/,rss,funding_news,en,2,n,y,,,
-gnews-zh-cn,CN,east_asia,Google News (zh-CN) 融资,https://news.google.com,https://news.google.com/rss/search?q=初创公司+完成+融资&hl=zh-CN&gl=CN&ceid=CN:zh-Hans,gnews,funding_news,zh,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-bridge,JP,east_asia,BRIDGE,https://thebridge.jp,https://thebridge.jp/feed,rss,funding_news,ja,1,n,y,일본 스타트업 투자 뉴스 대표. 영문판 thebridge.jp/en,,
-prtimes-funding,JP,east_asia,PR TIMES 資金調達,https://prtimes.jp,,crawl,funding_news,ja,1,n,y,사이트 내 검색 '資金調達' 결과만. 전체 피드는 노이즈 많음,,prtimes
-j-startup,JP,east_asia,J-Startup,https://www.j-startup.go.jp,,crawl,accredited,ja,1,n,n,경제산업성 공인 선정 기업 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html
-coral-capital-blog,JP,east_asia,Coral Capital Blog,https://coralcap.co/blog/,https://coralcap.co/feed/,rss,funding_news,ja,2,n,y,VC 포트폴리오 소식,,
-sushi-tech-tokyo-pitch,JP,east_asia,SusHi Tech Tokyo Pitch,https://sushitech-startup.metro.tokyo.lg.jp,,crawl,pitch_winner,en,2,n,y,도쿄도 주최. 연 1회,,annual_winners_page
-ivs-launchpad,JP,east_asia,IVS LaunchPad,https://www.ivs.events,,crawl,pitch_winner,ja,2,n,y,일본 최대 피칭대회,,annual_winners_page
-mashup-awards,JP,east_asia,Mashup Awards,https://mashupawards.connpass.com,,crawl,hackathon_winner,ja,3,n,n,2026-11-05 공식 도메인 주차 상태(대회 중단으로 보임) → 끔,,annual_winners_page
-kotra-jp-report,JP,east_asia,KOTRA 일본 리포트,https://dream.kotra.or.kr,,crawl,report,ko,2,n,y,국가=일본 필터,,
-gnews-ja-jp,JP,east_asia,Google News (ja) 資金調達,https://news.google.com,https://news.google.com/rss/search?q=スタートアップ+資金調達+実施&hl=ja&gl=JP&ceid=JP:ja,gnews,funding_news,ja,1,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-platum,KR,east_asia,플래텀,https://platum.kr,https://platum.kr/feed,rss,funding_news,ko,1,n,y,한국 비교 기준,,
-venturesquare,KR,east_asia,벤처스퀘어,https://www.venturesquare.net,https://www.venturesquare.net/feed,rss,funding_news,ko,1,n,y,,,
-unicornfactory,KR,east_asia,유니콘팩토리,https://www.unicornfactory.co.kr,,crawl,funding_news,ko,2,n,y,RSS 없음 → 뉴스 사이트맵,,news_sitemap
-startuprecipe,KR,east_asia,스타트업레시피,https://startuprecipe.co.kr,https://startuprecipe.co.kr/feed,rss,funding_news,ko,2,n,y,,,
-tips-kr,KR,east_asia,TIPS 선정기업,https://www.jointips.or.kr,,api,accredited,ko,2,n,y,정부 공인 프로그램 · 2026-11-05 공개 JSON으로 수집 (adapters.yaml),,
-gnews-ko-kr,KR,east_asia,Google News (ko) 투자 유치,https://news.google.com,https://news.google.com/rss/search?q=스타트업+투자+유치&hl=ko&gl=KR&ceid=KR:ko,gnews,funding_news,ko,1,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
-startup-daily,AU,oceania,Startup Daily,https://www.startupdaily.net,https://www.startupdaily.net/feed/,rss,funding_news,en,2,n,y,,,
-gnews-en-au,AU,oceania,Google News (en-AU) funding,https://news.google.com,https://news.google.com/rss/search?q=Australian+startup+raises&hl=en-AU&gl=AU&ceid=AU:en,gnews,funding_news,en,3,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,
+source_id,country,region,name,url,feed_url,fetch_type,signal,lang,tier,paywall,active,notes,scope,adapter,permission,permission_checked,permission_note
+crunchbase-news,GLOBAL,global,Crunchbase News,https://news.crunchbase.com,https://news.crunchbase.com/feed/,rss,funding_news,en,1,n,n,투자 뉴스 전문. 금액/라운드/투자사 추출 용이,,,denied,2026-12-10,"약관 (h): Crawls, scrapes, or spiders 금지 (https://about.crunchbase.com/terms-of-service/)"
+techcrunch-venture,GLOBAL,global,TechCrunch Venture,https://techcrunch.com/category/venture/,https://techcrunch.com/category/venture/feed/,rss,funding_news,en,1,n,n,투자 카테고리 피드만,,,unclear,2026-12-10,RSS 약관: 뉴스 리더에서 출처와 함께 표시하는 용도만 허용 (https://techcrunch.com/rss-terms-of-use/). 약관에 robots·spiders·scrapers 조항. robots가 anthropic-ai·ClaudeBot 차단
+yc-companies,GLOBAL,global,Y Combinator Companies,https://www.ycombinator.com/companies,,crawl,accredited,en,1,n,n,YC가 직접 투자. 배치별 필터 가능 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,yc_companies,,,
+yc-launches,GLOBAL,global,Y Combinator Launches,https://www.ycombinator.com/launches,,crawl,accredited,en,1,n,n,신규 배치 런칭 글,,yc_launches,denied,2026-12-10,/launches JSON은 화면 내부 데이터(비공개 API)
+techstars-portfolio,GLOBAL,global,Techstars Portfolio,https://www.techstars.com/portfolio,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,,,,
+500-global-portfolio,GLOBAL,global,500 Global Portfolio,https://500.co/companies,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,,,,
+antler-portfolio,GLOBAL,global,Antler Portfolio,https://www.antler.co/portfolio,,crawl,accredited,en,2,n,n,초기 단계. 국가별 필터 있음 · 2026-11-05 사용자 결정으로 끔 (선정 문턱이 낮고 이름순이라 매주 전체 확인 필요),,list_diff_html,,,
+sequoia-portfolio,GLOBAL,global,Sequoia Portfolio,https://www.sequoiacap.com/our-companies/,,crawl,accredited,en,2,n,n,2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html,,,
+a16z-portfolio,GLOBAL,global,a16z Portfolio,https://a16z.com/portfolio/,,api,accredited,en,2,n,n,2026-11-05 공개 JSON으로 수집 (adapters.yaml) · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,,,,
+tc-startup-battlefield,GLOBAL,global,TechCrunch Disrupt Startup Battlefield,https://techcrunch.com/tag/startup-battlefield/,https://techcrunch.com/tag/startup-battlefield/feed/,rss,pitch_winner,en,1,n,n,연 1회 수상작,,,unclear,2026-12-10,techcrunch-venture와 같음
+startup-world-cup,GLOBAL,global,Startup World Cup,https://www.startupworldcup.io,,crawl,pitch_winner,en,2,n,y,국가별 지역 예선 수상작 포함,,annual_winners_page,ok,2026-12-10,약관의 robotic 조항은 대회 응모 방식 한정. 연 1회 결선 페이지
+ces-innovation-awards,GLOBAL,global,CES Innovation Awards,https://www.ces.tech/innovation-awards/,,crawl,pitch_winner,en,2,n,n,"연 1회. 하드웨어 중심 · 2026-11-07 사용자 결정으로 끔 (규모와 상관없는 제품 상, 대기업 비중 높음)",,annual_winners_page,,,
+hult-prize,GLOBAL,global,Hult Prize,https://www.hultprize.org,,crawl,pitch_winner,en,3,n,y,소셜 임팩트,,annual_winners_page,ok,2026-12-10,약관(https://www.hultprize.org/terms-conditions)에 자동 수집 금지 없음. 연 1회 수상작 페이지
+devpost,GLOBAL,global,Devpost (winners),https://devpost.com/hackathons,,crawl,hackathon_winner,en,1,n,n,해커톤별 project-gallery에서 Winner 배지 있는 것만 · 2026-11-05 끔: 수상작 페이지 Cloudflare 챌린지(403),,devpost,,,
+devfolio,GLOBAL,global,Devfolio (winners),https://devfolio.co/hackathons,,crawl,hackathon_winner,en,2,n,n,수상 배지 있는 것만,,devfolio,denied,2026-12-10,api.devfolio.co GraphQL은 화면 내부 API(비공개 API)
+ethglobal-showcase,GLOBAL,global,ETHGlobal Showcase (finalists),https://ethglobal.com/showcase,,crawl,hackathon_winner,en,2,n,n,finalist/prize 필터,,ethglobal,denied,2026-12-10,robots.txt부터 봇 확인(403)이라 허가를 확인할 수 없음
+lablab-ai,GLOBAL,global,lablab.ai (winners),https://lablab.build/ai-hackathons,,crawl,hackathon_winner,en,2,n,y,AI 해커톤 수상작 · 2026-11-05 lablab.build로 이사,,lablab,ok,2026-12-10,robots 허용(/dash만 금지). 약관(https://lablab.build/terms-of-use)에 자동 수집 금지 없음. 공개 페이지 HTML만 읽음
+dorahacks,GLOBAL,global,DoraHacks (winners),https://dorahacks.io/hackathon,,crawl,hackathon_winner,en,3,n,n,2026-11-05 끔: robots.txt부터 AWS WAF CAPTCHA(405),,dorahacks,,,
+gnews-en-global,GLOBAL,global,Google News (en) funding,https://news.google.com,https://news.google.com/rss/search?q=startup+raises+seed+OR+%22Series+A%22&hl=en-US&gl=US&ceid=US:en,gnews,funding_news,en,1,n,n,투자 키워드. 국가별 복제 · 2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+axios-pro-rata,US,north_america,Axios Pro Rata,https://www.axios.com/newsletters/axios-pro-rata,,manual,funding_news,en,2,n,n,"일간 딜 뉴스레터 · 2026-11-05 Cloudflare 챌린지, 피드는 robots 금지 → manual",,,denied,2026-12-10,manual 소스는 쓰지 않는다 (사람이 옮겨 적는 수집)
+sxsw-pitch,US,north_america,SXSW Pitch,https://www.sxsw.com/awards/pitch/,,crawl,pitch_winner,en,2,n,n,연 1회 · 2026-11-05 끔: 결과가 PDF로만 공개,,annual_winners_page,,,
+masschallenge,US,north_america,MassChallenge,https://masschallenge.org,,crawl,accredited,en,3,n,n,액셀러레이터 선정 기업 · 2026-11-05 끔: robots.txt부터 403 (차단),,list_diff_html,,,
+betakit,CA,north_america,BetaKit,https://betakit.com,https://betakit.com/feed/,rss,funding_news,en,2,n,n,,,,denied,2026-12-10,"약관: data mining, robots, or similar data gathering and extraction tools 금지 (https://betakit.com/terms-of-use/)"
+gnews-en-ca,CA,north_america,Google News (en-CA) funding,https://news.google.com,https://news.google.com/rss/search?q=Canadian+startup+raises&hl=en-CA&gl=CA&ceid=CA:en,gnews,funding_news,en,3,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+uktn,UK,europe,UKTN,https://www.uktech.news,https://www.uktech.news/rss,rss,funding_news,en,2,n,n,2026-11-05 끔: /rss가 robots 금지 경로(/feed)로 리다이렉트,,,,,
+eu-startups,EU,europe,EU-Startups,https://www.eu-startups.com,https://www.eu-startups.com/feed/,rss,funding_news,en,1,n,n,,,,unclear,2026-12-10,robots 허용이지만 약관·임프린트 페이지가 403(봇 확인)이라 확인 못 함
+eic-accelerator,EU,europe,EIC Accelerator,https://eic.ec.europa.eu/eic-funding-opportunities/eic-accelerator_en,,crawl,accredited,en,2,n,n,EU 공식 선정 기업 명단 공개 · 2026-11-05 공식 명단은 PDF → EIC Data Hub 공개 JSON · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,eic_datahub,,,
+web-summit-pitch,EU,europe,Web Summit PITCH,https://websummit.com/pitch,,crawl,pitch_winner,en,2,n,n,연 1회 리스본,,annual_winners_page,unclear,2026-12-10,약관 페이지가 스크립트로 그려져 확인 못 함
+slush-100,EU,europe,Slush 100,https://slush.org,,crawl,pitch_winner,en,2,n,n,연 1회 헬싱키,,annual_winners_page,unclear,2026-12-10,약관이 PDF(https://cdn.slush.org/terms_and_conditions_v8.pdf)라 확인 못 함
+deutsche-startups,DE,europe,deutsche-startups.de,https://www.deutsche-startups.de,https://www.deutsche-startups.de/feed/,rss,funding_news,de,2,n,n,,,,denied,2026-12-10,robots가 Claude-User·MistralAI-User(사용자 대신 읽는 AI) 차단
+t3n,DE,europe,t3n,https://t3n.de,https://t3n.de/rss.xml,rss,funding_news,de,3,n,n,2026-11-05 끔: 투자 기사 비율 5% (일반 IT 뉴스). 독일은 deutsche-startups로,,,,,
+gnews-de-de,DE,europe,Google News (de) Finanzierungsrunde,https://news.google.com,https://news.google.com/rss/search?q=Startup+Finanzierungsrunde&hl=de&gl=DE&ceid=DE:de,gnews,funding_news,de,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+maddyness,FR,europe,Maddyness,https://www.maddyness.com,https://www.maddyness.com/feed/,rss,funding_news,fr,1,n,y,,,,ok,2026-12-10,mentions légales에 자동 수집 금지 없음. CGV의 추출 금지는 유료 Maddyplus 콘텐츠 대상
+frenchweb,FR,europe,FrenchWeb,https://www.frenchweb.fr,https://www.frenchweb.fr/feed,rss,funding_news,fr,2,n,n,,,,denied,2026-12-10,robots가 Claude-User·MistralAI-User(사용자 대신 읽는 AI) 차단
+french-tech-next40-120,FR,europe,French Tech Next40/120,https://lafrenchtech.gouv.fr,,crawl,accredited,fr,2,n,n,정부 공인 명단. 연 1회 갱신 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html,,,
+station-f,FR,europe,Station F,https://stationf.co,,crawl,accredited,en,3,n,n,"입주 기업 · 2026-11-05 끔: 공개 목록이 채용 게시판 회사명뿐 (설명·날짜 없음, 가치 낮음)",,list_diff_html,,,
+gnews-fr-fr,FR,europe,Google News (fr) levée de fonds,https://news.google.com,https://news.google.com/rss/search?q=startup+%22lev%C3%A9e+de+fonds%22&hl=fr&gl=FR&ceid=FR:fr,gnews,funding_news,fr,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+arctic-startup,NORDIC,europe,Arctic Startup,https://arcticstartup.com,https://arcticstartup.com/feed/,rss,funding_news,en,2,n,n,북유럽 전체 · 2026-11-05 끔: robots.txt 응답 시간 초과 반복,,,,,
+silicon-canals,NL,europe,Silicon Canals,https://siliconcanals.com,https://siliconcanals.com/feed/,rss,funding_news,en,2,n,y,베네룩스,,,ok,2026-12-10,"약관: 개인·정보 목적 이용 허용, 서비스에 부담을 주는 대량 스크래핑만 금지 (https://siliconcanals.com/terms-conditions/)"
+startupticker,CH,europe,Startupticker,https://www.startupticker.ch,https://www.startupticker.ch/en/rss,rss,funding_news,en,2,n,n,스위스. 투자 소식 꾸준 · 2026-11-05 끔: 피드 404,,,,,
+venture-kick,CH,europe,Venture Kick,https://www.venturekick.ch,,crawl,accredited,en,3,n,n,스위스 공인 지원 프로그램 수상 기업 · 2026-11-05 끔: JS 쿠키 챌린지 (차단),,list_diff_html,,,
+startup-estonia-database,EE,europe,Startup Estonia Database,https://startupestonia.ee/startup-database,,manual,accredited,en,2,n,n,정부 공개 DB. 투자 정보 포함 · 2026-11-05 실제 DB가 Dealroom 화이트라벨이라 크롤링 안 함,,list_diff_html,denied,2026-12-10,manual 소스는 쓰지 않는다 (사람이 옮겨 적는 수집)
+ctech,IL,middle_east,CTech,https://www.calcalistech.com,https://www.calcalistech.com/ctech/rss,rss,funding_news,en,1,n,n,2026-11-05 끔: 피드 404,,,,,
+geektime,IL,middle_east,Geektime,https://www.geektime.com,https://www.geektime.com/feed/,rss,funding_news,en,2,n,n,2026-11-05 끔: 피드 404,,,,,
+nocamels,IL,middle_east,NoCamels,https://nocamels.com,https://nocamels.com/feed/,rss,funding_news,en,2,n,n,2026-11-05 끔: 접속 시간 초과,,,,,
+startup-nation-finder,IL,middle_east,Startup Nation Finder,https://finder.startupnationcentral.org,,manual,funding_db,en,1,n,n,공개 DB. 투자 라운드 기록 · 2026-11-05 Cloudflare 챌린지(403)로 자동 수집 불가 → manual,,startup_nation_finder,denied,2026-12-10,manual 소스는 쓰지 않는다 (사람이 옮겨 적는 수집)
+wamda,AE,middle_east,Wamda,https://www.wamda.com,https://www.wamda.com/feed,rss,funding_news,en,2,n,y,MENA,,,ok,2026-12-10,약관(https://www.wamda.com/legal)에 자동 수집 금지 없음
+e27,SG,sea,e27,https://e27.co,https://e27.co/feed/,rss,funding_news,en,1,n,y,,,,ok,2026-12-10,robots가 Claude-User·Claude-SearchBot 명시 허용(학습 봇만 차단). 약관 4.3: 개인·비상업 조회·저장 허용 (https://e27.co/terms/)
+krasia,SG,sea,KrASIA,https://kr-asia.com,https://kr-asia.com/feed,rss,funding_news,en,1,n,n,아시아 전체 · 2026-11-05 끔: 피드 404 (사이트맵에 제목 없음),,,,,
+vulcan-post,SG,sea,Vulcan Post,https://vulcanpost.com,https://vulcanpost.com/feed/,rss,funding_news,en,3,n,y,,,,ok,2026-12-10,"robots Content-Signal ai-train=no,use=reference: 학습만 거부. 홈에 약관 링크 없음"
+yourstory,IN,south_asia,YourStory,https://yourstory.com,https://yourstory.com/feed,rss,funding_news,en,1,n,n,,,,denied,2026-12-10,약관 2.5·2.6.17: robot·spider·scraper 등 자동 수단 금지 (https://yourstory.com/terms-and-conditions)
+startup-india-recognised,IN,south_asia,Startup India Recognised,https://www.startupindia.gov.in,,crawl,accredited,en,3,n,n,정부 공인 등록 스타트업 · 2026-11-05 끔: 데이터 API robots 금지 + reCAPTCHA,,list_diff_html,,,
+36kr,CN,east_asia,36Kr,https://36kr.com,https://36kr.com/feed,rss,funding_news,zh,1,n,n,2026-11-05 끔: 피드 주소가 HTML을 돌려줌,,,,,
+technode,CN,east_asia,TechNode,https://technode.com,https://technode.com/feed/,crawl,funding_news,en,1,n,y,2026-11-05 피드가 5MB 초과 → 뉴스 사이트맵(제목·날짜만),,news_sitemap,ok,2026-12-10,robots가 뉴스 사이트맵 허용. 홈에 자체 약관 링크 없음
+pandaily,CN,east_asia,Pandaily,https://pandaily.com,https://pandaily.com/feed/,rss,funding_news,en,2,n,y,,,,ok,2026-12-10,robots가 anthropic-ai·Claude-Web을 명시 허용. 약관 링크 없음
+gnews-zh-cn,CN,east_asia,Google News (zh-CN) 融资,https://news.google.com,https://news.google.com/rss/search?q=初创公司+完成+融资&hl=zh-CN&gl=CN&ceid=CN:zh-Hans,gnews,funding_news,zh,2,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+bridge,JP,east_asia,BRIDGE,https://thebridge.jp,https://thebridge.jp/feed,rss,funding_news,ja,1,n,y,일본 스타트업 투자 뉴스 대표. 영문판 thebridge.jp/en,,,ok,2026-12-10,"robots Content-Signal search=yes,ai-train=no,use=reference: 학습만 거부. 약관(https://thebridge.jp/terms)에 자동 수집 금지 없음"
+prtimes-funding,JP,east_asia,PR TIMES 資金調達,https://prtimes.jp,,crawl,funding_news,ja,1,n,n,사이트 내 검색 '資金調達' 결과만. 전체 피드는 노이즈 많음,,prtimes,denied,2026-12-10,search_release.php JSONP는 '더 보기' 버튼용 내부 API(비공개 API)
+j-startup,JP,east_asia,J-Startup,https://www.j-startup.go.jp,,crawl,accredited,ja,1,n,n,경제산업성 공인 선정 기업 · 2026-11-07 사용자 결정으로 끔 (명단형 소스는 의미가 적음),,list_diff_html,,,
+coral-capital-blog,JP,east_asia,Coral Capital Blog,https://coralcap.co/blog/,https://coralcap.co/feed/,rss,funding_news,ja,2,n,y,VC 포트폴리오 소식,,,ok,2026-12-10,"약관(https://coralcap.co/terms/)은 구직 서비스용, 자동 수집 금지 없음"
+sushi-tech-tokyo-pitch,JP,east_asia,SusHi Tech Tokyo Pitch,https://sushitech-startup.metro.tokyo.lg.jp,,crawl,pitch_winner,en,2,n,y,도쿄도 주최. 연 1회,,annual_winners_page,ok,2026-12-10,"도쿄도 보도자료 페이지. robots 허용, 약관 링크 없음"
+ivs-launchpad,JP,east_asia,IVS LaunchPad,https://www.ivs.events,,crawl,pitch_winner,ja,2,n,y,일본 최대 피칭대회,,annual_winners_page,ok,2026-12-10,"PR TIMES 보도자료 페이지 1건. robots 허용, 약관(https://prtimes.jp/main/html/kiyaku)에 자동 수집 금지 없음"
+mashup-awards,JP,east_asia,Mashup Awards,https://mashupawards.connpass.com,,crawl,hackathon_winner,ja,3,n,n,2026-11-05 공식 도메인 주차 상태(대회 중단으로 보임) → 끔,,annual_winners_page,,,
+kotra-jp-report,JP,east_asia,KOTRA 일본 리포트,https://dream.kotra.or.kr,,crawl,report,ko,2,n,n,국가=일본 필터,,,denied,2026-12-10,robots가 우리 요청 경로 금지
+gnews-ja-jp,JP,east_asia,Google News (ja) 資金調達,https://news.google.com,https://news.google.com/rss/search?q=スタートアップ+資金調達+実施&hl=ja&gl=JP&ceid=JP:ja,gnews,funding_news,ja,1,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+platum,KR,east_asia,플래텀,https://platum.kr,https://platum.kr/feed,rss,funding_news,ko,1,n,y,한국 비교 기준,,,ok,2026-12-10,robots 허용. 찾은 약관은 지원서비스 약관뿐이고 자동 수집 금지 없음
+venturesquare,KR,east_asia,벤처스퀘어,https://www.venturesquare.net,https://www.venturesquare.net/feed,rss,funding_news,ko,1,n,y,,,,ok,2026-12-10,robots가 학습 봇(GPTBot·ClaudeBot·CCBot)만 차단. 홈에 약관 링크 없음
+unicornfactory,KR,east_asia,유니콘팩토리,https://www.unicornfactory.co.kr,,crawl,funding_news,ko,2,n,n,RSS 없음 → 뉴스 사이트맵,,news_sitemap,denied,2026-12-10,머니투데이 약관 제18조 인공지능 학습 및 크롤링 제한: 사전 협의 없는 자동 수집 금지 (https://www.mt.co.kr/company/info/tou.htm)
+startuprecipe,KR,east_asia,스타트업레시피,https://startuprecipe.co.kr,https://startuprecipe.co.kr/feed,rss,funding_news,ko,2,n,y,,,,ok,2026-12-10,robots 전부 허용. 약관(https://startuprecipe.co.kr/terms)에 자동 수집 금지 없음 (복제·제3자 제공만 금지)
+tips-kr,KR,east_asia,TIPS 선정기업,https://www.jointips.or.kr,,api,accredited,ko,2,n,n,정부 공인 프로그램 · 2026-11-05 공개 JSON으로 수집 (adapters.yaml),,,denied,2026-12-10,/api/cms/public/... 는 화면 내부 API(비공개 API)
+gnews-ko-kr,KR,east_asia,Google News (ko) 투자 유치,https://news.google.com,https://news.google.com/rss/search?q=스타트업+투자+유치&hl=ko&gl=KR&ceid=KR:ko,gnews,funding_news,ko,1,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
+startup-daily,AU,oceania,Startup Daily,https://www.startupdaily.net,https://www.startupdaily.net/feed/,rss,funding_news,en,2,n,n,,,,denied,2026-12-10,robots가 ChatGPT-User(사용자 대신 읽는 AI) 차단
+gnews-en-au,AU,oceania,Google News (en-AU) funding,https://news.google.com,https://news.google.com/rss/search?q=Australian+startup+raises&hl=en-AU&gl=AU&ceid=AU:en,gnews,funding_news,en,3,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
