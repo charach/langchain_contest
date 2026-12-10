@@ -1,0 +1,88 @@
+"""에이전트 이벤트: 감시 대상 고르기와 대기 이벤트 처리.
+
+- explore 이벤트는 파이프라인이 B단계 뒤에 만든다 (새 추천 회사).
+- validate 이벤트는 화면에서 아이디어를 등록·수정할 때, 그리고 카드 후보가 승인될 때 만든다.
+- watch 이벤트는 여기서 만든다: 검증 메모의 watch_keywords로 장부를 검색해, 최근 들어온 회사 중
+  검색어가 충분히 맞는 것만 고른다 (LLM 없이 싸게 거르고, 진짜 겹치는지는 감시 에이전트가 판단한다).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from . import ledger
+from .budget import BudgetExceeded
+
+MIN_TERM_RATIO = 0.6      # 검색어 단어 중 이 비율 이상이 맞아야 후보
+MAX_WATCH_PER_IDEA = 3    # 한 번에 아이디어 하나당 감시 이벤트 상한
+
+
+def match_watch(conn: psycopg.Connection, since_days: int = 14) -> list[tuple[int, int]]:
+    """최근 since_days 안에 처음 본 회사 × 감시 키워드가 있는 아이디어 → watch 이벤트 (이미 있으면 건너뜀)."""
+    ideas = conn.execute(
+        """SELECT i.id, i.data->'watch_keywords', e.company_id
+           FROM ideas i LEFT JOIN agent_runs r ON r.id = (i.data->>'from_run_id')::bigint
+           LEFT JOIN events e ON e.id = r.event_id
+           WHERE i.active AND jsonb_array_length(coalesce(i.data->'watch_keywords', '[]'::jsonb)) > 0"""
+    ).fetchall()
+    recent = {r[0] for r in conn.execute(
+        "SELECT id FROM companies WHERE first_seen_at > now() - make_interval(days => %s)", (since_days,))}
+    created = []
+    for idea_id, keywords, source_company in ideas:
+        scores: dict[int, float] = {}
+        for kw in keywords or []:
+            res = ledger.search_startups(conn, kw, limit=30)
+            n = max(1, len(res.get("terms") or []))
+            for r in res.get("results", []):
+                cid = r["company_id"]
+                if cid in recent and cid != source_company and r["score"] / n >= MIN_TERM_RATIO:
+                    scores[cid] = max(scores.get(cid, 0), r["score"] / n)
+        existing = {r[0] for r in conn.execute(
+            "SELECT company_id FROM events WHERE kind = 'watch' AND idea_id = %s", (idea_id,))}
+        for cid, _ in sorted(scores.items(), key=lambda x: -x[1])[:MAX_WATCH_PER_IDEA]:
+            if cid in existing:
+                continue
+            row = conn.execute(
+                "INSERT INTO events (kind, company_id, idea_id, data) VALUES ('watch', %s, %s, %s) "
+                "ON CONFLICT DO NOTHING RETURNING id",
+                (cid, idea_id, Jsonb({"score": scores[cid]})),
+            ).fetchone()
+            if row:
+                created.append((cid, idea_id))
+    return created
+
+
+@dataclass
+class RunStats:
+    done: list[int] = field(default_factory=list)
+    failed: list[tuple[int, str]] = field(default_factory=list)
+    deferred: str | None = None   # 예산 부족 등으로 남긴 이유
+
+
+def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
+                kinds: tuple[str, ...] = ("explore", "validate", "watch")) -> RunStats:
+    """대기 이벤트를 오래된 것부터 처리한다. 예산이 모자라면 멈추고 남긴다 (다음 실행에서 이어 한다)."""
+    st = RunStats()
+    rows = conn.execute(
+        "SELECT id, kind, company_id, idea_id FROM events WHERE status = 'pending' AND kind = ANY(%s) "
+        "ORDER BY created_at, id LIMIT %s", (list(kinds), limit)).fetchall()
+    for event_id, kind, company_id, idea_id in rows:
+        try:
+            if kind == "explore":
+                runner.start_explore(company_id, event_id=event_id)
+            elif kind == "validate":
+                runner.start_validate(idea_id, event_id=event_id)
+            else:
+                runner.start_watch(company_id, idea_id, event_id=event_id)
+            st.done.append(event_id)
+        except BudgetExceeded as e:
+            st.deferred = str(e)
+            break
+        except Exception as e:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않게
+            conn.execute("UPDATE events SET status = 'failed', data = data || jsonb_build_object('error', %s::text) "
+                         "WHERE id = %s", (repr(e)[:500], event_id))
+            st.failed.append((event_id, repr(e)[:200]))
+    return st

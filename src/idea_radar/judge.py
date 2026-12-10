@@ -258,6 +258,11 @@ def judge_watch(conn: psycopg.Connection, out: WatchOutput, company_id: int, ide
         res.fail(f"인용이 기사 {m.item_id} 원문에 없음")
     if not out.affected:
         res.fail("제안인데 영향받는 가설이 없음")
+    memo = conn.execute("SELECT data->'memo' FROM ideas WHERE id = %s", (idea_id,)).fetchone()
+    hyp_ids = {h.get("id") for h in ((memo[0] or {}).get("hypotheses") or [])} if memo else set()
+    for a in out.affected:
+        if hyp_ids and a.hypothesis_id not in hyp_ids:
+            res.fail(f"메모에 없는 가설 {a.hypothesis_id}")
     if not out.memo_patch:
         res.fail("제안인데 메모 변경점이 없음")
     rejected = conn.execute(
@@ -270,3 +275,223 @@ def judge_watch(conn: psycopg.Connection, out: WatchOutput, company_id: int, ide
     if rejected:
         res.fail("같은 회사×아이디어 제안을 이미 거절함")
     return res
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 판정 규칙: A단계 추출 → kept / discarded(사유) / kr_index (DESIGN §4 판정 규칙 1–8)
+# 배치 파이프라인(src/idea_radar/pipeline)이 쓴다. Go 레이더 internal/judge를 옮겼다.
+# 위에서부터 처음 걸리는 규칙 하나만 적용한다. 기준 값은 config/exclude.yaml (대기업 사전·단계 기준·잡음 제목).
+# ══════════════════════════════════════════════════════════════════════════════
+
+from functools import lru_cache as _lru_cache  # noqa: E402
+from pathlib import Path as _Path  # noqa: E402
+
+import yaml as _yaml  # noqa: E402
+
+KEPT, DISCARDED, KR_INDEX = "kept", "discarded", "kr_index"
+# 판정 4b: LLM이 판단한 회사 유형 중 폐기할 것 (unknown은 남긴다)
+NOT_STARTUP_TYPES = frozenset({"big_company", "public_company", "investor", "public_institution"})
+# 판정 4c: 라운드 순서. 순서를 매길 수 없는 라운드(bridge·grant·debt·other)는 0이라 검사하지 않는다.
+ROUND_RANK = {"pre-seed": 1, "seed": 2, "series_a": 3, "series_b": 4, "series_c": 5, "series_d": 6, "growth": 6,
+              "series_e_plus": 7}
+# 대략 환율 (USD 기준, Go 레이더 2026-11 근사값). 판정 4c·정렬용이라 정밀도는 필요 없다.
+USD_PER = {"USD": 1, "EUR": 1.08, "GBP": 1.27, "JPY": 0.0066, "CNY": 0.14, "RMB": 0.14, "KRW": 0.00072, "INR": 0.012,
+           "SGD": 0.74, "CHF": 1.12, "SEK": 0.095, "ILS": 0.27, "AED": 0.27, "CAD": 0.73, "AUD": 0.66, "HKD": 0.13,
+           "TWD": 0.031, "BRL": 0.18, "IDR": 0.000063, "VND": 0.000039, "NOK": 0.093, "DKK": 0.145, "PLN": 0.25}
+_CUR_ALIAS = {"$": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "円": "JPY", "YEN": "JPY", "元": "CNY",
+              "人民币": "CNY", "원": "KRW", "₩": "KRW", "₹": "INR", "S$": "SGD"}
+_SENTENCE = re.compile(r"(?:\. |。|! |\? |！|？)")
+
+
+@dataclass(frozen=True)
+class MentionRules:
+    big_keys: frozenset[str]          # 대기업 사전 회사명 키 (allow 제외)
+    max_round_rank: int               # 0이면 검사 안 함
+    max_amount_usd: float             # 0이면 검사 안 함
+    noise_titles: tuple[re.Pattern, ...]
+
+
+@_lru_cache(maxsize=4)
+def load_mention_rules(path: str | None = None) -> MentionRules:
+    from .companies import name_key
+    from .config import ROOT
+
+    p = _Path(path) if path else ROOT / "config" / "exclude.yaml"
+    raw = _yaml.safe_load(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    raw = raw or {}
+    allow = {name_key(a) for a in raw.get("allow") or []}
+    keys = frozenset(k for k in (name_key(c) for c in raw.get("companies") or []) if k and k not in allow)
+    noise = tuple(re.compile(e, re.IGNORECASE) for lang in sorted(raw.get("noise_titles") or {})
+                  for e in raw["noise_titles"][lang])
+    return MentionRules(big_keys=keys, max_round_rank=ROUND_RANK.get(raw.get("max_round") or "", 0),
+                        max_amount_usd=float(raw.get("max_amount_usd") or 0), noise_titles=noise)
+
+
+def to_usd(amount: float | None, currency: str | None) -> float | None:
+    if amount is None or not currency:
+        return None
+    c = currency.strip().upper()
+    c = _CUR_ALIAS.get(c, _CUR_ALIAS.get(currency.strip(), c))
+    rate = USD_PER.get(c)
+    return float(amount) * rate if rate is not None else None
+
+
+def evidence_in_text(quote: str, text: str) -> bool:
+    """판정 규칙 3: 근거 인용이 원문에 그대로 있는가 (문장 단위).
+
+    모델이 제목과 본문을 이어 붙여 인용하는 경우가 있어, 통째로 없으면 문장으로 나눠
+    각 문장(4글자 이상)이 원문에 있으면 통과한다. 지어낸 문장이 하나라도 있으면 실패다.
+    """
+    if not (quote or "").strip():
+        return False
+    if quote_in(quote, text):
+        return True
+    src = normalize(text)
+    n = 0
+    for part in _SENTENCE.split(quote):
+        p = normalize(part).strip(".。\"'")
+        if len(p) < 4:
+            continue
+        if p not in src:
+            return False
+        n += 1
+    return n > 0
+
+
+def _blank(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_event: bool,
+                  source_is_kr: bool, rules: MentionRules) -> tuple[str, str | None]:
+    """언급 1곳의 판정 (decision, discard_reason). m은 A단계 추출 필드 + amount_usd."""
+    from .companies import name_key
+
+    name = (m.get("company_name") or "").strip()
+    native = (m.get("company_name_native") or "").strip()
+    # 0b. 스타트업 소개가 아닌 기사 (LLM 전 사전 차단과 같은 패턴을 다시 적용한다)
+    if signal in ("funding_news", "pitch_winner") and any(r.search(title or "") for r in rules.noise_titles):
+        return DISCARDED, "not_startup_news"
+    # 1. 회사명이 없다
+    if not name:
+        return DISCARDED, "no_company"
+    # 2. 회사명이 원문에 없다 (모델이 지어낸 이름). 원어 이름이 원문에 있어도 통과
+    src = normalize(text)
+    if normalize(name) not in src and not (native and normalize(native) in src):
+        return DISCARDED, "name_not_in_text"
+    # 3. 근거 인용이 원문에 그대로 없다
+    if not evidence_in_text(m.get("evidence_quote") or "", text):
+        return DISCARDED, "evidence_mismatch"
+    # 4. 한국 회사이거나 한국 소스
+    if source_is_kr or (m.get("country") or "").strip().upper() == "KR":
+        return KR_INDEX, None
+    # 4a. 대기업 사전
+    if name_key(name) in rules.big_keys or (native and name_key(native) in rules.big_keys):
+        return DISCARDED, "big_company"
+    # 4b. 회사 유형 (대기업·상장사·투자사·공공기관)
+    if m.get("company_type") in NOT_STARTUP_TYPES:
+        return DISCARDED, "not_startup"
+    # 4c. 후기 단계 (시리즈 B보다 뒤, 금액 상한 초과, 인수)
+    rnd = m.get("round")
+    if rnd == "acquisition" or (rules.max_round_rank and ROUND_RANK.get(rnd or "", 0) > rules.max_round_rank):
+        return DISCARDED, "too_late_stage"
+    usd = m.get("amount_usd")
+    if usd is not None and rules.max_amount_usd and float(usd) > rules.max_amount_usd:
+        return DISCARDED, "too_late_stage"
+    if signal == "funding_news":
+        # 5. 투자 사건이 아니다
+        if not is_funding_event:
+            return DISCARDED, "not_funding_event"
+        # 6. 라운드·금액·투자사가 모두 없다
+        if _blank(rnd) and m.get("amount") is None and not any(not _blank(i) for i in m.get("investors") or []):
+            return DISCARDED, "no_funding_detail"
+    elif signal in ("pitch_winner", "hackathon_winner"):
+        # 7. 실제로 수상하지 않았다
+        if m.get("is_winner") is not True:
+            return DISCARDED, "not_winner"
+    # 8. 그 밖
+    return KEPT, None
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 수집 단계 규칙: LLM 전 사전 차단(판정 규칙 0·0b)과 해커톤 규모 기준 (DESIGN §4).
+# 수집(src/idea_radar/collect)이 쓴다. Go 레이더 internal/prefilter·exclude NoiseTitle·crawl PassesSize를 옮겼다.
+# 기준 값: config/patterns.yaml(규칙 0), config/exclude.yaml noise_titles(규칙 0b), settings.yaml hackathon.
+# ══════════════════════════════════════════════════════════════════════════════
+
+from pathlib import Path as _PfPath  # noqa: E402
+
+import yaml as _pf_yaml  # noqa: E402
+
+
+@dataclass(frozen=True)
+class PrefilterRules:
+    amount: tuple[re.Pattern, ...]
+    round: tuple[re.Pattern, ...]
+    investor: tuple[re.Pattern, ...]
+    noise_titles: tuple[re.Pattern, ...]
+
+
+def _pf_compile(groups: dict | None, flags: int) -> tuple[re.Pattern, ...]:
+    groups = groups or {}
+    return tuple(re.compile(e, flags) for lang in sorted(groups) for e in groups[lang] or [])
+
+
+def load_prefilter_rules(patterns_path: str | None = None, exclude_path: str | None = None) -> PrefilterRules:
+    """규칙 0·0b 패턴을 읽는다. 대소문자 무시.
+    규칙 0은 Go(RE2)처럼 \\b·\\d·\\s를 ASCII로 본다: 'Seedラウンド'처럼 비영어 글자와 붙어 있어도 걸리게 (보수적으로 넓게)."""
+    from .config import ROOT
+
+    pp = _PfPath(patterns_path) if patterns_path else ROOT / "config" / "patterns.yaml"
+    ep = _PfPath(exclude_path) if exclude_path else ROOT / "config" / "exclude.yaml"
+    pat = _pf_yaml.safe_load(pp.read_text(encoding="utf-8")) or {}
+    exc = _pf_yaml.safe_load(ep.read_text(encoding="utf-8")) or {}
+    f0 = re.IGNORECASE | re.ASCII
+    return PrefilterRules(
+        amount=_pf_compile(pat.get("amount"), f0),
+        round=_pf_compile(pat.get("round"), f0),
+        investor=_pf_compile(pat.get("investor"), f0),
+        # 0b는 A단계 뒤 judge_mention의 재검사와 같은 플래그로 컴파일한다
+        noise_titles=_pf_compile(exc.get("noise_titles"), re.IGNORECASE),
+    )
+
+
+def funding_hits(text: str, rules: PrefilterRules) -> dict[str, str]:
+    """규칙 0: 묶음(amount·round·investor)별로 처음 걸린 구절."""
+    out: dict[str, str] = {}
+    for name, pats in (("amount", rules.amount), ("round", rules.round), ("investor", rules.investor)):
+        for p in pats:
+            m = p.search(text or "")
+            if m:
+                out[name] = m.group(0).strip()
+                break
+    return out
+
+
+def noise_title(title: str, rules: PrefilterRules) -> str | None:
+    """규칙 0b: 제목이 스타트업 소개가 아닌 기사 패턴에 걸리면 걸린 구절."""
+    for p in rules.noise_titles:
+        m = p.search(title or "")
+        if m:
+            return m.group(0)
+    return None
+
+
+def prefilter_reason(title: str, text: str, signal: str, rules: PrefilterRules) -> str | None:
+    """LLM 전 사전 차단. 버릴 사유 코드(no_funding_detail·not_startup_news) 또는 None(LLM으로 넘김).
+    text는 요약·본문. 규칙 0은 제목+text 전체에서, 규칙 0b는 제목에서만 본다."""
+    if signal == "funding_news" and not funding_hits(f"{title}\n{text}", rules):
+        return "no_funding_detail"
+    if signal in ("funding_news", "pitch_winner") and noise_title(title, rules):
+        return "not_startup_news"
+    return None
+
+
+def hackathon_passes_size(registrants: int, prize_usd: float, prize_known: bool, rule: dict) -> bool:
+    """해커톤 규모 기준 (settings.yaml hackathon). require_prize면 상금이 알려져 있고 min_prize_usd 이상이어야 한다.
+    아니면 등록자 수나 상금 중 하나만 넘으면 된다."""
+    min_prize = float(rule.get("min_prize_usd") or 0)
+    min_reg = int(rule.get("min_registrants") or 0)
+    if rule.get("require_prize"):
+        return prize_known and prize_usd >= min_prize
+    return (min_reg > 0 and registrants >= min_reg) or (min_prize > 0 and prize_usd >= min_prize)

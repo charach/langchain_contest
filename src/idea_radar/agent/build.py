@@ -39,7 +39,7 @@ MEMORY_FILE = "/memories/preferences.md"
 FS_TOOLS = ["ls", "read_file", "write_file", "edit_file", "glob", "grep"]   # delete·execute 없음
 PINNED_SKILLS: dict[str, list[str]] = {
     "explore": ["novelty-judgment", "idea-draft"],
-    "validate": ["validation"],          # prior-art는 특허·논문 도구가 생기면 더한다
+    "validate": ["validation", "prior-art"],
     "watch": ["overlap-judgment"],
 }
 OUTPUT: dict[str, type[BaseModel]] = {
@@ -97,9 +97,10 @@ def infra(settings: Settings, setup: bool = True):
 def chat_model(settings: Settings, task: str) -> ChatAnthropic:
     """task: explore/validate/watch/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
     a = settings["agent"]
-    return ChatAnthropic(
+    from ..recording import chat_class, mode
+    return chat_class()(
         model=a["model"],
-        api_key=settings.secret("ANTHROPIC_API_KEY"),
+        api_key=settings.secret("ANTHROPIC_API_KEY") or ("replay" if mode() == "replay" else None),
         max_tokens=a["max_tokens"],
         thinking={"type": "adaptive", "display": "summarized"},
         effort=a["effort"][task],
@@ -135,8 +136,6 @@ def red_team_spec(settings: Settings, inf: Infra, backend) -> dict:
 
 
 def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
-    if task not in ("explore", "validate"):
-        raise NotImplementedError(f"{task} 그래프는 아직 없다")
     a = settings["agent"]
     _register_profile(a["model"])
     backend = CompositeBackend(default=StateBackend(), routes={
@@ -147,7 +146,7 @@ def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
         FilesystemPermission(operations=["write"], paths=["/memories/**"], mode="interrupt"),
         FilesystemPermission(operations=["write"], paths=["/skills/**"], mode="deny"),
     ]
-    tools: list[Any] = read_tools(inf.app_pool, task) + approval_tools(inf.app_pool, task)
+    tools: list[Any] = read_tools(inf.app_pool, task, settings) + approval_tools(inf.app_pool, task)
     interrupt_on = {t.name: APPROVE_EDIT_REJECT for t in approval_tools(inf.app_pool, task)}
     middleware = [
         FilesystemMiddleware(backend=backend, tools=FS_TOOLS),

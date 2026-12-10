@@ -1,0 +1,324 @@
+"""화면용 읽기 쿼리. 전부 읽기 전용이고, 결과는 템플릿에 바로 넘기는 dict·list다.
+
+DB에서 온 글(기사·에이전트 출력)은 템플릿이 이스케이프한다. 여기서는 모양만 맞춘다.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from .. import ledger
+
+ACTION_LABEL = {
+    "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
+    "memo_patch": "메모 변경", "judge_failed": "검증 실패", "error": "오류", None: "진행 중",
+}
+TASK_LABEL = {"explore": "탐색", "validate": "검증", "watch": "감시"}
+ACTION_KIND_LABEL = {"idea": "아이디어 후보", "memo": "검증 메모", "memo_patch": "메모 변경", "memory": "취향 메모"}
+STATUS_LABEL = {"proposed": "승인 대기", "approved": "승인함", "edited": "고쳐서 승인함", "rejected": "거절함",
+                "done": "반영됨"}
+IDEA_FIELDS = [("title", "제목"), ("problem", "문제"), ("customer", "고객"), ("approach", "방식"),
+               ("why_now", "왜 지금"), ("korea_diff", "한국에서의 차별점")]
+QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")
+
+
+def _cur(conn: psycopg.Connection):
+    return conn.cursor(row_factory=dict_row)
+
+
+def _decided_card(action: dict) -> dict | None:
+    """승인 대기 1건의 카드 (고쳐서 승인했으면 고친 것)."""
+    data = action["data"] or {}
+    dec = data.get("decision") or {}
+    if dec.get("type") == "edit":
+        return ((dec.get("edited_action") or {}).get("args") or {}).get("card")
+    return (data.get("args") or {}).get("card")
+
+
+# ── 공통 조회 ──
+
+def items_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
+    ids = sorted({int(i) for i in ids if str(i).isdigit()})
+    if not ids:
+        return {}
+    rows = _cur(conn).execute(
+        "SELECT id, source_id, url, title, published_at, data->>'lang' AS lang FROM items WHERE id = ANY(%s)",
+        (ids,)).fetchall()
+    return {r["id"]: {**r, "url": ledger._url(r["url"])} for r in rows}
+
+
+def companies_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
+    ids = sorted({int(i) for i in ids if i is not None})
+    if not ids:
+        return {}
+    rows = _cur(conn).execute(
+        """
+        SELECT c.id, c.display_name, c.country, c.rec, c.kr_similar, c.first_seen_at,
+               c.data->>'rec_reason' AS rec_reason, c.data->>'kr_reason' AS kr_reason,
+               c.data->'profile'->'product'->>'text' AS product, c.data->'signals' AS signals,
+               m.data AS m
+        FROM companies c
+        LEFT JOIN LATERAL (
+            SELECT data FROM mentions WHERE company_id = c.id AND decision = 'kept' ORDER BY id DESC LIMIT 1
+        ) m ON true
+        WHERE c.id = ANY(%s)
+        """, (ids,)).fetchall()
+    out = {}
+    for r in rows:
+        m = r.pop("m") or {}
+        out[r["id"]] = {
+            **r,
+            "one_liner": m.get("one_liner_ko"), "category": m.get("category"), "round": m.get("round"),
+            "amount_usd": m.get("amount_usd"), "award": m.get("award_prize"),
+            "customer": m.get("target_customer_ko"), "investors": m.get("investors") or [],
+            "signals": r["signals"] or [],
+        }
+    return out
+
+
+def ideas_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
+    ids = sorted({int(i) for i in ids if i is not None})
+    if not ids:
+        return {}
+    rows = _cur(conn).execute("SELECT id, active, data->>'title' AS title FROM ideas WHERE id = ANY(%s)",
+                              (ids,)).fetchall()
+    return {r["id"]: r for r in rows}
+
+
+def web_titles(conn: psycopg.Connection, run_ids) -> dict[str, str]:
+    run_ids = [r for r in run_ids if r is not None]
+    if not run_ids:
+        return {}
+    rows = conn.execute("SELECT DISTINCT ON (url) url, data->>'title' FROM web_evidence WHERE run_id = ANY(%s)",
+                        (list(run_ids),)).fetchall()
+    return {u: t for u, t in rows if t}
+
+
+def nav_counts(conn: psycopg.Connection) -> dict:
+    pending = conn.execute("SELECT count(*) FROM agent_actions WHERE status = 'proposed'").fetchone()[0]
+    return {"pending": pending}
+
+
+# ── 카드 ──
+
+def explore_cards(conn: psycopg.Connection) -> dict:
+    runs = _cur(conn).execute(
+        """
+        SELECT r.id, r.event_id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at, r.data,
+               e.company_id
+        FROM agent_runs r JOIN events e ON e.id = r.event_id
+        WHERE e.kind = 'explore' ORDER BY r.started_at DESC
+        """).fetchall()
+    run_ids = [r["id"] for r in runs]
+    actions: dict[int, list[dict]] = {}
+    for a in _cur(conn).execute(
+            "SELECT id, run_id, kind, status, decided_at, data FROM agent_actions "
+            "WHERE run_id = ANY(%s) AND kind = 'idea' ORDER BY id", (run_ids,)).fetchall():
+        actions.setdefault(a["run_id"], []).append(a)
+    reactions: dict[int, set[str]] = {}
+    for tid, kind in conn.execute("SELECT target_id, kind FROM decisions WHERE target = 'card'"):
+        reactions.setdefault(tid, set()).add(kind)
+    registered = {int(rid): iid for iid, rid in conn.execute(
+        "SELECT id, data->>'from_run_id' FROM ideas WHERE data ? 'from_run_id'") if str(rid).isdigit()}
+
+    cards, quiet, skipped, running = [], [], [], 0
+    for r in runs:
+        data = r["data"] or {}
+        output = data.get("output") or {}
+        acts = actions.get(r["id"], [])
+        human = [a for a in acts if not (a["data"] or {}).get("auto_decision")]
+        auto_rejected = [a for a in acts if (a["data"] or {}).get("auto_decision")]
+        last = human[-1] if human else None
+        card = output if output.get("action") == "카드" else (_decided_card(last) if last else None)
+        judge = (last["data"].get("judge") if last else None) or data.get("judge") or {}
+        item = {
+            "run_id": r["id"], "event_id": r["event_id"], "action": r["action"], "started_at": r["started_at"],
+            "cost": float(r["cost_usd"] or 0), "trace_id": r["trace_id"], "company_id": r["company_id"],
+            "card": card, "output": output, "judge": judge,
+            "pending": last if last and last["status"] == "proposed" else None,
+            "decision": last if last and last["status"] != "proposed" else None,
+            "auto_rejected": auto_rejected,
+            "idea_id": registered.get(r["id"]),
+            "reactions": reactions.get(r["id"], set()),
+            "update_of": judge.get("update_of") or (data.get("judge") or {}).get("update_of"),
+            "error": data.get("error"),
+        }
+        if card and r["action"] in ("card", "proposal"):
+            (skipped if item["reactions"] & {"skip", "known"} else cards).append(item)
+        elif r["action"] is None and not card:
+            running += 1
+        else:
+            quiet.append(item)
+
+    # 갱신 카드: 이전 카드에 "갱신됨" 표시
+    updated_by = {c["update_of"]: c["run_id"] for c in cards + skipped if c["update_of"]}
+    for c in cards + skipped + quiet:
+        c["updated_by"] = updated_by.get(c["run_id"])
+
+    all_items = cards + quiet + skipped
+    cids = {c["company_id"] for c in all_items}
+    sim_ids, item_ids, idea_ids = set(), set(), set()
+    for c in all_items:
+        src = c["card"] or c["output"] or {}
+        sim_ids |= set((src.get("novelty") or {}).get("similar_in_ledger") or [])
+        item_ids |= {i.get("item_id") for i in src.get("insights") or []}
+        idea_ids |= set(src.get("related_ideas") or [])
+    return {
+        "cards": cards, "quiet": quiet, "skipped": skipped, "running": running,
+        "companies": companies_by_id(conn, cids | sim_ids),
+        "items": items_by_id(conn, item_ids),
+        "ideas": ideas_by_id(conn, idea_ids),
+    }
+
+
+# ── 내 아이디어 ──
+
+def ideas_list(conn: psycopg.Connection) -> list[dict]:
+    rows = _cur(conn).execute(
+        """
+        SELECT i.id, i.source, i.active, i.data, i.created_at, i.updated_at,
+               (SELECT count(*) FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id
+                  JOIN events e ON e.id = r.event_id
+                WHERE e.idea_id = i.id AND a.status = 'proposed') AS pending,
+               (SELECT e.status FROM events e WHERE e.idea_id = i.id AND e.kind = 'validate'
+                ORDER BY e.id DESC LIMIT 1) AS validate_status
+        FROM ideas i ORDER BY i.active DESC, i.updated_at DESC
+        """).fetchall()
+    for r in rows:
+        d = r["data"] or {}
+        r["title"] = d.get("title") or f"아이디어 {r['id']}"
+        r["problem"] = d.get("problem")
+        r["verdict"] = (d.get("memo") or {}).get("verdict")
+        r["updates"] = len(d.get("memo_updates") or [])
+    return rows
+
+
+def validate_runs(conn: psycopg.Connection, idea_id: int) -> list[dict]:
+    return _cur(conn).execute(
+        """
+        SELECT r.id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at, r.data,
+               e.kind AS task, e.status AS event_status
+        FROM agent_runs r JOIN events e ON e.id = r.event_id
+        WHERE e.idea_id = %s AND e.kind IN ('validate', 'watch') ORDER BY r.started_at DESC
+        """, (idea_id,)).fetchall()
+
+
+def idea_detail(conn: psycopg.Connection, idea_id: int) -> dict | None:
+    idea = _cur(conn).execute("SELECT * FROM ideas WHERE id = %s", (idea_id,)).fetchone()
+    if not idea:
+        return None
+    data = idea["data"] or {}
+    runs = validate_runs(conn, idea_id)
+    proposals = _cur(conn).execute(
+        """
+        SELECT a.id, a.run_id, a.kind, a.status, a.created_at, a.decided_at, a.data
+        FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
+        WHERE e.idea_id = %s AND a.kind IN ('memo', 'memo_patch') ORDER BY a.id DESC
+        """, (idea_id,)).fetchall()
+    pending = [p for p in proposals if p["status"] == "proposed"]
+    events = _cur(conn).execute(
+        "SELECT id, kind, status, created_at, data FROM events WHERE idea_id = %s ORDER BY id DESC",
+        (idea_id,)).fetchall()
+
+    memo = data.get("memo")
+    memos = [m for m in [memo] + [(p["data"].get("args") or {}).get("memo") for p in pending
+                                  if p["kind"] == "memo"] if m]
+    item_ids, comp_ids = set(), set()
+    for m in memos:
+        for h in m.get("hypotheses") or []:
+            item_ids |= {e.get("ref_id") for e in h.get("evidence") or [] if e.get("kind") == "ledger"}
+        for ex in m.get("existing") or []:
+            item_ids.add(ex.get("item_id"))
+            comp_ids.add(ex.get("company_id"))
+    for p in pending:
+        match = ((p["data"].get("args") or {}).get("change") or {}).get("match") or {}
+        item_ids.add(match.get("item_id"))
+        comp_ids.add(match.get("company_id"))
+    for u in data.get("memo_updates") or []:
+        comp_ids.add((u.get("match") or {}).get("company_id"))
+        item_ids.add((u.get("match") or {}).get("item_id"))
+
+    from_card = None
+    if str(data.get("from_run_id", "")).isdigit():
+        from_card = _cur(conn).execute(
+            "SELECT r.id AS run_id, e.company_id, c.display_name FROM agent_runs r JOIN events e ON e.id = r.event_id "
+            "LEFT JOIN companies c ON c.id = e.company_id WHERE r.id = %s", (int(data["from_run_id"]),)).fetchone()
+
+    return {
+        "idea": idea, "data": data, "memo": memo, "runs": runs, "pending": pending,
+        "proposals": proposals, "events": events, "from_card": from_card,
+        "items": items_by_id(conn, {i for i in item_ids if i is not None}),
+        "companies": companies_by_id(conn, {c for c in comp_ids if c is not None}),
+        "web_titles": web_titles(conn, [r["id"] for r in runs]),
+    }
+
+
+# ── 승인 대기 ──
+
+def pending_actions(conn: psycopg.Connection) -> list[dict]:
+    rows = _cur(conn).execute(
+        """
+        SELECT a.id, a.run_id, a.kind, a.status, a.thread_id, a.created_at, a.data,
+               e.kind AS task, e.company_id, e.idea_id, c.display_name AS company, i.data->>'title' AS idea_title,
+               r.trace_id, r.data->'trace_ids' AS trace_ids
+        FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
+        WHERE a.status = 'proposed' ORDER BY a.id
+        """).fetchall()
+    return rows
+
+
+def action_row(conn: psycopg.Connection, action_id: int) -> dict | None:
+    return _cur(conn).execute(
+        """SELECT a.id, a.run_id, a.kind, a.status, a.data, r.trace_id, r.data->'trace_ids' AS trace_ids
+           FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id WHERE a.id = %s""",
+        (action_id,)).fetchone()
+
+
+# ── 기록 ──
+
+def runs_list(conn: psycopg.Connection, limit: int = 200) -> list[dict]:
+    rows = _cur(conn).execute(
+        """
+        SELECT r.id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at,
+               r.data->'judge' AS judge, r.data->>'error' AS error,
+               jsonb_array_length(coalesce(r.data->'tool_calls', '[]'::jsonb)) AS n_tools,
+               e.kind AS task, e.company_id, e.idea_id, c.display_name AS company, i.data->>'title' AS idea_title,
+               (SELECT count(*) FROM agent_actions a WHERE a.run_id = r.id
+                  AND a.data->>'auto_decision' IS NOT NULL) AS auto_rejects
+        FROM agent_runs r JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
+        ORDER BY r.started_at DESC LIMIT %s
+        """, (limit,)).fetchall()
+    return rows
+
+
+def run_detail(conn: psycopg.Connection, run_id: int) -> dict | None:
+    run = _cur(conn).execute(
+        """
+        SELECT r.*, e.kind AS task, e.company_id, e.idea_id, e.status AS event_status,
+               c.display_name AS company, i.data->>'title' AS idea_title
+        FROM agent_runs r JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
+        WHERE r.id = %s
+        """, (run_id,)).fetchone()
+    if not run:
+        return None
+    actions = _cur(conn).execute(
+        "SELECT id, kind, status, created_at, decided_at, data FROM agent_actions WHERE run_id = %s ORDER BY id",
+        (run_id,)).fetchall()
+    web = _cur(conn).execute(
+        "SELECT url, fetched_at, data->>'title' AS title, data->>'query' AS query FROM web_evidence "
+        "WHERE run_id = %s ORDER BY id", (run_id,)).fetchall()
+    return {"run": run, "data": run["data"] or {}, "actions": actions, "web": web}
+
+
+def coverage(conn: psycopg.Connection) -> dict:
+    return ledger.get_coverage(conn)
+
+
+def jsonable(v: Any) -> Any:
+    return ledger._jsonable(v)

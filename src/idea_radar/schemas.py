@@ -122,6 +122,9 @@ class ValidateOutput(BaseModel):
     next_experiments: list[Experiment] = Field(description="가장 약한 가설을 가장 싸게 확인하는 방법 3개")
     coverage_note: str = Field(description="장부의 범위와 한계 (나라 수·기간, 투자받은 회사만 있음 등)")
     self_check: SelfCheck
+    watch_keywords: list[str] = Field(default_factory=list, description=(
+        "감시용 영어 검색어 3~6개. 새로 들어온 해외 회사가 이 아이디어와 겹치는지 찾는 데 쓴다 "
+        "(고객·문제·방식을 나타내는 짧은 말, 예: 'motion study video', 'manual assembly time study')"))
 
 
 # ── 감시 ──

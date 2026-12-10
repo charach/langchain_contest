@@ -97,6 +97,40 @@ def cmd_validate(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_match_watch(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import events
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        made = events.match_watch(conn, since_days=args.days)
+    print(f"감시 이벤트 {len(made)}건: {made}")
+    return 0
+
+
+def cmd_run_events(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import events
+    ctx, Runner = _runner(settings)
+    with ctx as inf, db.connect(settings.dsn, autocommit=True) as conn:
+        st = events.run_pending(Runner(settings, inf), conn, limit=args.limit)
+    print(f"처리 {len(st.done)}건, 실패 {len(st.failed)}건" + (f", 미룸: {st.deferred}" if st.deferred else ""))
+    for eid, err in st.failed:
+        print(f"  event {eid}: {err}")
+    return 0
+
+
+def cmd_eval_export(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import evals
+    print(f"라벨 파일: {evals.export(settings, args.kind, n=args.n)} (label 열을 채운 뒤 eval-run)")
+    return 0
+
+
+def cmd_eval_run(settings: config.Settings, args: argparse.Namespace) -> int:
+    import json
+    from . import evals
+    out = evals.pairwise(settings, limit=args.limit or 10) if args.kind == "pairwise" \
+        else evals.run(settings, args.kind, limit=args.limit)
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+    return 0
+
+
 def cmd_pending(settings: config.Settings, args: argparse.Namespace) -> int:
     with db.connect(settings.dsn) as conn:
         rows = conn.execute(
@@ -151,16 +185,141 @@ def _print_run(inf, run_id: int) -> None:
         print("  오류:", data["error"])
 
 
+def cmd_export_examples(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import examples
+    with db.connect(settings.dsn) as conn:
+        print(f"예제 장부: {examples.export(conn, n=args.n)}")
+    return 0
+
+
+def cmd_load_examples(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import examples
+    with db.connect(settings.dsn) as conn:
+        print(f"넣음: {examples.load(conn)}")
+    return 0
+
+
+def cmd_replay(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import replay
+    replay.run(settings, Path(args.scenario) if args.scenario else None, here=args.here)
+    return 0
+
+
+
+# ── 배치 파이프라인 (A 추출 → 판정 → C 추천 → B 회사 소개·한국 비교 → explore 이벤트) ──
+
+def _pipeline(settings: config.Settings):
+    from .pipeline import llm, run
+    return llm.make_client(settings), run
+
+
+def cmd_pipeline_submit(settings: config.Settings, args: argparse.Namespace) -> int:
+    api, run = _pipeline(settings)
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        rep = run.submit(conn, settings, api, only=tuple(args.stage) if args.stage else run.ORDER)
+    print("\n".join(rep.lines) or "낼 일 없음")
+    return 0
+
+
+def cmd_pipeline_poll(settings: config.Settings, args: argparse.Namespace) -> int:
+    api, run = _pipeline(settings)
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        rep = run.poll(conn, settings, api, advance=not args.no_submit)
+    print("\n".join(rep.lines) or "열린 배치 없음")
+    return 0
+
+
+def cmd_pipeline_run(settings: config.Settings, args: argparse.Namespace) -> int:
+    api, run = _pipeline(settings)
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        rep = run.run(conn, settings, api, echo=print)
+    if not rep.lines:
+        print("낼 일 없음")
+    return 0
+
+
+def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> int:
+    """배치·대기 건수 (API를 부르지 않는다)."""
+    with db.connect(settings.dsn) as conn:
+        for r in conn.execute("SELECT batch_id, stage, status, cost_usd, submitted_at, data->'n', data->'counts' "
+                              "FROM llm_batches ORDER BY submitted_at DESC LIMIT 10"):
+            print(f"{r[0]} {r[1].upper()} {r[2]} ${float(r[3]):.4f} {r[4]:%m-%d %H:%M} n={r[5]} {r[6] or ''}")
+        print("기사:", dict(conn.execute("SELECT status, count(*) FROM items "
+                                       "GROUP BY 1 ORDER BY 1").fetchall()))
+        print("C 대기:", conn.execute("SELECT count(*) FROM companies c WHERE rec IS NULL AND EXISTS (SELECT 1 FROM "
+                                    "mentions m WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()[0],
+              " B 대기:", conn.execute("SELECT count(*) FROM companies WHERE rec = '추천' AND kr_similar IS NULL"
+                                     ).fetchone()[0],
+              " 탐색 이벤트 대기:", conn.execute("SELECT count(*) FROM events WHERE kind = 'explore' AND "
+                                         "status = 'pending'").fetchone()[0])
+    return 0
+
+
+def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
+    """수집 1회차: 허가 소스 수집 → 중복·상태 분류 → 사전 차단 → 원문 보강. 바깥 요청은 egress만 한다."""
+    from .collect import format_report, run_collect
+    from .egress import Egress
+
+    only = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
+    with db.connect(settings.dsn) as conn, Egress(settings) as eg:
+        rep = run_collect(conn, settings, eg, only=only, log=lambda s: print(s, flush=True))
+    print(format_report(rep))
+    return 0
+
+
+def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
+    """한 회차를 차례로: 수집 → 배치(A→C→B, 끝날 때까지) → 감시 매칭 → 에이전트 이벤트.
+    한 프로세스에서 순서대로 돌리므로 수집 중인 기사를 A단계가 가져가는 일이 없다. 각 단계는 주간 예산을 거친다."""
+    ns = argparse.Namespace
+    steps = []
+    if not args.skip_collect:
+        steps.append(("수집", cmd_collect, ns(only=args.only)))
+    steps.append(("배치", cmd_pipeline_run, ns()))
+    steps.append(("감시 매칭", cmd_match_watch, ns(days=14)))
+    if not args.no_agent:
+        steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
+    for name, fn, a in steps:
+        print(f"── {name} ──", flush=True)
+        rc = fn(settings, a)
+        if rc:
+            return rc
+    return 0
+
+
+def cmd_serve(settings: config.Settings, args: argparse.Namespace) -> int:
+    """웹 화면을 띄운다 (settings.yaml web.host·web.port)."""
+    import uvicorn
+
+    from .web.app import create_app
+    w = settings["web"]
+    uvicorn.run(create_app(settings), host=args.host or w["host"], port=args.port or w["port"])
+    return 0
+
+
 COMMANDS = {
+    "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B → 감시 매칭 → 에이전트 이벤트 (주간 예산 안에서)"),
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
+    "collect": (cmd_collect, "허가 소스를 한 번 수집해 중복·상태를 나누고 사전 차단까지 한다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
     "sync-sources": (cmd_sync_sources, "config/sources.csv를 DB에 맞춘다"),
     "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
     "validate": (cmd_validate, "내 아이디어 1개로 검증 에이전트를 돌린다 (주간 예산 확인 후)"),
+    "match-watch": (cmd_match_watch, "검증 메모의 감시 키워드로 최근 회사 중 감시 대상을 골라 이벤트를 만든다"),
+    "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트를 처리한다 (주간 예산 안에서)"),
+    "eval-export": (cmd_eval_export, "평가 라벨 파일(data/eval/*.csv)을 만든다"),
+    "eval-run": (cmd_eval_run, "라벨로 평가를 돌린다 (평가용 DB 사본에서, LangSmith 실험)"),
+    "pipeline-submit": (cmd_pipeline_submit, "대기 중인 A·C·B단계 일을 배치로 낸다 (주간 예산 확인 후)"),
+    "pipeline-poll": (cmd_pipeline_poll, "끝난 배치를 회수해 적용하고, 다음 단계에 생긴 일을 낸다"),
+    "pipeline-run": (cmd_pipeline_run, "제출·회수를 낼 일이 없거나 최대 대기 시간까지 반복한다"),
+    "pipeline-status": (cmd_pipeline_status, "배치·단계별 대기 건수 (API 호출 없음)"),
     "pending": (cmd_pending, "승인 대기 목록"),
     "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다"),
+    "serve": (cmd_serve, "웹 화면을 띄운다 (카드·내 아이디어·승인 대기·기록·프로필)"),
+    "export-examples": (cmd_export_examples, "공개용 예제 장부(examples/ledger.json)를 만든다 (기사 원문 없이)"),
+    "load-examples": (cmd_load_examples, "예제 장부를 빈 DB에 넣는다"),
+    "replay": (cmd_replay, "새 DB(<db>_replay)에 예제를 넣고 시나리오를 돈다 (IDEA_RADAR_LLM_MODE=record|replay)"),
 }
 
 
@@ -171,17 +330,46 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name, help=help_text)
         if name == "import-go":
             p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
+        if name == "collect":
+            p.add_argument("--only", help="이 소스만 (쉼표로 구분한 source_id)")
         if name == "set-profile":
             p.add_argument("path", nargs="?", help="프로필 YAML 경로")
         if name == "explore":
             p.add_argument("company_id", type=int)
         if name == "validate":
             p.add_argument("idea_id", type=int)
+        if name == "eval-export":
+            p.add_argument("kind", choices=["explore", "overlap", "pairwise"])
+            p.add_argument("--n", type=int, default=40)
+        if name == "eval-run":
+            p.add_argument("kind", choices=["explore", "overlap", "pairwise"])
+            p.add_argument("--limit", type=int)
+        if name == "match-watch":
+            p.add_argument("--days", type=int, default=14)
+        if name == "run-events":
+            p.add_argument("--limit", type=int, default=10)
+        if name == "cycle":
+            p.add_argument("--only", help="수집할 소스 id (쉼표)")
+            p.add_argument("--skip-collect", action="store_true")
+            p.add_argument("--no-agent", action="store_true", help="에이전트 이벤트는 돌리지 않는다")
+            p.add_argument("--limit", type=int, default=10, help="에이전트 이벤트 최대 건수")
+        if name == "export-examples":
+            p.add_argument("--n", type=int, default=50)
+        if name == "replay":
+            p.add_argument("--scenario", help="시나리오 YAML (기본 examples/scenario.yaml)")
+            p.add_argument("--here", action="store_true", help="새 DB 대신 지금 DB(비어 있어야 함)에 넣는다")
+        if name == "pipeline-submit":
+            p.add_argument("--stage", action="append", choices=["a", "c", "b"], help="이 단계만 (여러 번 줄 수 있다)")
+        if name == "pipeline-poll":
+            p.add_argument("--no-submit", action="store_true", help="회수만 하고 다음 단계는 내지 않는다")
         if name == "decide":
             p.add_argument("action_id", type=int)
             p.add_argument("decision", choices=["approve", "edit", "reject"])
             p.add_argument("--message", help="거절 사유")
             p.add_argument("--args-file", help="edit: 고친 도구 인자 JSON 파일")
+        if name == "serve":
+            p.add_argument("--host", help="기본: settings.yaml web.host")
+            p.add_argument("--port", type=int, help="기본: settings.yaml web.port")
     args = parser.parse_args(argv)
     settings = config.load()
     return COMMANDS[args.command][0](settings, args)

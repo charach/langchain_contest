@@ -31,6 +31,12 @@ sources:
   zero_item_runs_as_failure: 2
   reprobe_days: 30
 
+enrich_body:                 # A단계 전 원문 보강 (Go 레이더 llm.enrich_body). LLM 호출은 늘지 않는다
+  enabled: true
+  min_chars: 400             # 요약·본문이 이보다 짧은 피드 기사(rss·뉴스 사이트맵, scope=full)만 원문을 한 번 읽는다
+  max_chars: 6000
+  max_per_run: 200
+
 hackathon:
   require_prize: true
   min_registrants: 200
@@ -42,18 +48,28 @@ llm:
   max_attempts: 3
   batch_poll_sec: 120
   batch_max_wait_hours: 6
+  max_batch_requests: 2000   # 배치 1개에 넣는 요청 상한 (남은 것은 다음 제출)
+  # 단계별: thinking은 보내지 않는다 (기본 adaptive). effort로 깊이를 정한다. max_tokens는 생각을 포함한다
   stage_a:
     model: claude-haiku-5-5
+    effort: low
+    max_tokens: 8000
+    annual_max_tokens: 32000 # 연간 결과 페이지(수상작 수십 개)
   stage_b:
     model: claude-sonnet-5-5
+    effort: low
+    max_tokens: 8000
     kr_candidates: 8         # 한국 소스 전문 검색 후보 수
   stage_c:
     model: claude-sonnet-5-5
+    effort: low
+    max_tokens: 8000
 
 agent:
   model: claude-sonnet-5-5
   langsmith_project: idea-radar
   user_id: me                # /memories/ 구분용 (사용자 1명)
+  pre_validate: true         # 카드가 후보 초안을 달고 나가면 승인 전에 미리 검증한다 (PLAN 12-10 결정)
   effort: {explore: medium, validate: high, watch: medium, red_team: medium}
   max_tokens: 16000
   model_call_limit: {explore: 12, validate: 40, watch: 10, red_team: 12}   # thread당 모델 호출 상한
@@ -70,6 +86,7 @@ pricing:
 
 prior_art:
   cache_days: 30             # 특허·논문 검색 캐시 (KIPRIS 무료 월 1,000회)
+  kipris_monthly_limit: 900  # KIPRIS 무료 1,000회는 전 상품 합산이라 여유를 둔다 (캐시에 새로 넣은 건수로 센다)
 
 web:
   host: "127.0.0.1"          # 집 네트워크에 열려면 0.0.0.0

@@ -15,17 +15,56 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .. import ledger
-from ..schemas import ExploreOutput, ValidateOutput
+from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
-UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea"})
+UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea",
+                       "search_patents", "get_patent", "search_papers", "get_paper"})
 
 
 def _dump(v: Any) -> str:
     return json.dumps(v, ensure_ascii=False, default=str)
 
 
-def read_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
+def prior_art_tools(pool: ConnectionPool, settings) -> list[BaseTool]:
+    """특허·논문 검색 (검증에서만). 바깥 요청은 egress가 하고, 결과는 prior_art_cache에 남아 judge가 대조한다."""
+    from ..egress import Egress
+    from ..prior_art import PriorArt, safe
+
+    egress = Egress(settings)  # 같은 사이트 간격을 도구 호출 사이에도 지키도록 하나를 같이 쓴다
+
+    def call(fn):
+        with pool.connection() as c:
+            return _dump(safe(lambda: fn(PriorArt(settings, c, egress))))
+
+    @tool
+    def search_patents(query: str, limit: int = 10) -> str:
+        """KIPRIS 한국 특허·실용신안 검색 (H7). 핵심 기술 요소를 한국어 검색어로 짧게 쓴다 (예: "작업 동작 영상 분석").
+        결과: 출원번호(13자리)·발명 명칭·출원인·출원일·상태·IPC·초록. 근거로 쓸 때 ref_id는 출원번호, 인용은 초록에서 그대로.
+        참고용 선행 특허일 뿐 법률 판단이 아니다. 월 호출 한도가 있으니 기술 요소마다 1~2번만 찾는다."""
+        return call(lambda pa: pa.search_patents(query, limit))
+
+    @tool
+    def get_patent(application_number: str) -> str:
+        """특허 1건의 서지 상세 (출원인·IPC·초록·청구항 앞부분). 출원번호 13자리."""
+        return call(lambda pa: pa.get_patent(application_number))
+
+    @tool
+    def search_papers(query: str, source: str = "openalex", since_year: int | None = None, limit: int = 10) -> str:
+        """논문 검색 (H8). source="openalex"(기본, 피인용 수 있음) 또는 "arxiv"(최신 프리프린트). 영어 검색어를 쓴다.
+        since_year로 최근 논문만 볼 수 있다. 결과: paper_id(OpenAlex W숫자 또는 arxiv:번호)·제목·연도·피인용·초록.
+        근거로 쓸 때 ref_id는 paper_id, 인용은 초록에서 그대로."""
+        return call(lambda pa: pa.search_papers(query, source, since_year, limit))
+
+    @tool
+    def get_paper(paper_id: str) -> str:
+        """논문 1편 (OpenAlex W숫자 또는 arxiv:번호)."""
+        return call(lambda pa: pa.get_paper(paper_id))
+
+    return [search_patents, get_patent, search_papers, get_paper]
+
+
+def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]:
     @tool
     def get_company(company_id: int) -> str:
         """회사 1곳의 정보: 이름·나라·도메인, 보존 기사(item_id·제목·요약·본문 일부·URL), 추천 판정과 이유, 회사 소개, 한국 비교.
@@ -83,8 +122,10 @@ def read_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             return _dump(ledger.get_coverage(c))
 
     tools = [get_company, search_startups, list_startups, search_korea, get_trend, get_my_profile, get_history]
-    if task == "validate":
+    if task in ("validate", "watch"):
         tools += [get_idea, get_coverage]
+    if task == "validate" and settings is not None:
+        tools += prior_art_tools(pool, settings)
     elif task == "red_team":
         tools.append(get_idea)
     return tools
@@ -100,12 +141,32 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         if card.idea_draft is None:
             return "등록하지 않음: idea_draft가 없다"
         ctx = runtime.context
+        draft = card.idea_draft.model_dump()
         with pool.connection() as c:
+            # 미리 검증한 후보가 있으면 그것을 활성화한다 (runner._pre_validate)
+            cand = c.execute(
+                "SELECT id, data FROM ideas WHERE NOT active AND data->>'candidate' = 'true' "
+                "AND (data->>'from_run_id')::bigint = %s ORDER BY id DESC LIMIT 1", (ctx.run_id,)).fetchone()
+            if cand:
+                idea_id, old = cand
+                edited = any(old.get(k) != v for k, v in draft.items())
+                c.execute("UPDATE ideas SET active = true, data = data || %s, updated_at = now() WHERE id = %s",
+                          (Jsonb({**draft, "candidate": False, "edited_on_approve": edited}), idea_id))
+                covered = c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s "
+                                    "AND status IN ('pending', 'running', 'done') AND data->>'cancelled' IS NULL",
+                                    (idea_id,)).fetchone()
+                # 초안을 고쳤으면 다시 검증한다. 미리 검증이 실패했거나 취소됐어도 다시 넣는다.
+                if edited or not covered:
+                    c.execute("INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
+                              (idea_id, Jsonb({"trigger": "edited" if edited else "approved"})))
+                return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
             idea_id = c.execute(
                 "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
                 (Jsonb({**card.idea_draft.model_dump(), "from_run_id": ctx.run_id,
                         "from_event_id": ctx.event_id}),),
             ).fetchone()[0]
+            # 등록된 아이디어는 바로 검증 대기에 넣는다 (DESIGN §2 ③)
+            c.execute("INSERT INTO events (kind, idea_id) VALUES ('validate', %s)", (idea_id,))
         return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
 
     @tool
@@ -116,12 +177,27 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         with pool.connection() as c:
             n = c.execute(
                 """UPDATE ideas SET data = data || jsonb_build_object('memo', %s::jsonb), updated_at = now()
-                   WHERE id = %s AND active""",
+                   WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
                 (Jsonb({**memo.model_dump(), "run_id": ctx.run_id}), idea_id),
             ).rowcount
         return f"사용자가 승인해 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
 
-    return {"explore": [propose_idea], "validate": [save_memo]}.get(task, [])
+    @tool
+    def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime) -> str:
+        """새 회사 때문에 내 아이디어의 검증 메모가 바뀌어야 할 때 변경점을 제안한다 (action이 제안일 때만).
+        사용자가 승인하거나 고쳐서 승인하면 메모에 반영된다. 거절되면 그 사유를 읽고 따른다."""
+        ctx = runtime.context
+        entry = {**change.model_dump(), "run_id": ctx.run_id, "event_id": ctx.event_id}
+        with pool.connection() as c:
+            n = c.execute(
+                """UPDATE ideas SET data = jsonb_set(data, '{memo_updates}',
+                       coalesce(data->'memo_updates', '[]'::jsonb) || %s::jsonb), updated_at = now()
+                   WHERE id = %s AND active""",
+                (Jsonb([entry]), idea_id),
+            ).rowcount
+        return f"사용자가 승인해 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
+
+    return {"explore": [propose_idea], "validate": [save_memo], "watch": [propose_memo_update]}.get(task, [])
 
 
 APPROVAL_TOOL_NAMES = frozenset({"propose_idea", "save_memo", "propose_memo_update"})

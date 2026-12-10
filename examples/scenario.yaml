@@ -1,0 +1,10 @@
+# 예제 시나리오: 탐색 → 카드 승인 → 검증 → 메모 승인 → 감시 매칭 → 감시 → 갱신 승인
+# company_id는 examples/ledger.json의 id다.
+steps:
+  - explore: {company_id: 183}
+  - approve:
+  - run-events: {kinds: [validate], limit: 1}
+  - approve:
+  - match-watch: {days: 3650}
+  - run-events: {kinds: [watch], limit: 1}
+  - approve:

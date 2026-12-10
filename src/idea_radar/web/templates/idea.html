@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui with context %}
+{% block title %}{{ data.title or '아이디어' }} · 아이디어 레이더{% endblock %}
+{% block content %}
+{% set d = data %}
+<div class="crumbs"><a href="/ideas">내 아이디어</a> / {{ idea.id }}</div>
+<div class="page-head">
+  <div>
+    <h1>{{ d.title or '제목 없음' }}</h1>
+    <p class="lead small">
+      {{ ui.verdict(memo.verdict) if memo }}
+      <span class="badge src">{{ '에이전트 제안' if idea.source == 'agent' else '직접 등록' }}</span>
+      {% if not idea.active %}<span class="badge muted">보관됨</span>{% endif %}
+      {% if from_card %}<span class="dim">출처: <a href="/#run-{{ from_card.run_id }}">{{ from_card.display_name }} 카드</a></span>{% endif %}
+      <span class="dim">· 고친 시각 {{ idea.updated_at | kst }}</span>
+    </p>
+  </div>
+  <a class="btn" href="#edit">고치기</a>
+</div>
+
+<section class="panel">
+  <dl class="fields wide">
+    {% for key, label in IDEA_FIELDS if key != 'title' %}
+      {% if d[key] %}<dt>{{ label }}</dt><dd>{{ d[key] }}</dd>{% endif %}
+    {% endfor %}
+    {% if d.note %}<dt>메모</dt><dd>{{ d.note }}</dd>{% endif %}
+  </dl>
+  {% set queued = events | selectattr('kind', 'equalto', 'validate') | selectattr('status', 'in', ['pending', 'running']) | list %}
+  {% if queued %}<p class="small"><span class="badge st st-running">{{ '검증 대기' if queued[0].status == 'pending' else '검증 중' }}</span> <span class="dim">{{ queued[0].created_at | kst }}에 넣음 ({{ {'manual': '직접 등록', 'edited': '고침'}.get(queued[0].data.reason, queued[0].data.reason or '') }})</span></p>{% endif %}
+</section>
+
+{% for p in pending %}
+  <section class="panel proposal" id="action-{{ p.id }}">
+    <div class="proposal-head">
+      <span class="badge st st-proposed">승인 대기</span>
+      <h2>{{ '새 검증 메모 제안' if p.kind == 'memo' else '메모 변경 제안' }}</h2>
+      <span class="dim small">{{ p.created_at | kst }} · <a href="/runs/{{ p.run_id }}">실행 {{ p.run_id }}</a></span>
+    </div>
+    {{ ui.judge_note(p.data.judge) }}
+    {% if p.kind == 'memo' %}
+      {{ ui.memo_view(p.data.args.memo, items, companies, web_titles) }}
+    {% else %}
+      {% set ch = p.data.args.change or {} %}
+      {% set mt = ch.match or {} %}
+      <div class="patch">
+        <p>{{ ch.reason }}</p>
+        {% if mt.company_id %}{% set co = companies.get(mt.company_id) %}
+          <p><span class="lbl">겹치는 회사</span><b>{{ co.display_name if co else mt.company_id }}</b>{% if co and co.one_liner %}<span class="dim"> — {{ co.one_liner }}</span>{% endif %}</p>
+          {{ ui.source_quote(mt.evidence_quote, items.get(mt.item_id)) }}
+        {% endif %}
+        {% if ch.affected %}<ul class="plain">{% for a in ch.affected %}<li><span class="mono tag">{{ a.hypothesis_id }}</span> {{ a.change }}</li>{% endfor %}</ul>{% endif %}
+        {% if ch.memo_patch %}<div class="patch-text"><span class="lbl">메모에 반영할 변경점</span>{{ ch.memo_patch }}</div>{% endif %}
+      </div>
+    {% endif %}
+    {{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '#action-' ~ p.id, busy.get(p.run_id)) }}
+  </section>
+{% endfor %}
+
+<section class="panel">
+  <div class="sec-head">
+    <h2>검증 메모</h2>
+    {% if memo and memo.run_id %}<span class="dim small"><a href="/runs/{{ memo.run_id }}">실행 {{ memo.run_id }}</a>에서 승인됨</span>{% endif %}
+  </div>
+  {% if memo %}
+    {{ ui.memo_view(memo, items, companies, web_titles) }}
+  {% elif pending %}
+    <p class="dim">아직 승인한 메모가 없다. 위의 제안을 승인하면 여기에 저장된다.</p>
+  {% else %}
+    <p class="dim">아직 검증 메모가 없다.</p>
+  {% endif %}
+  {% if d.memo_updates %}
+    <h4>감시로 반영한 변경</h4>
+    <ul class="plain">
+      {% for u in d.memo_updates %}
+        {% set co = companies.get((u.match or {}).company_id) %}
+        <li><b>{{ co.display_name if co else '' }}</b> {{ u.memo_patch }}
+          {% for a in u.affected or [] %}<span class="chip"><span class="mono">{{ a.hypothesis_id }}</span> {{ a.change }}</span>{% endfor %}
+          {% if u.run_id %}<a class="dim small" href="/runs/{{ u.run_id }}">실행 {{ u.run_id }}</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</section>
+
+<section class="panel" id="reasoning">
+  <div class="sec-head">
+    <h2>추론 과정</h2>
+    {% if sel %}<span class="dim small">{{ TASK_LABEL.get(sel.task, sel.task) }} 실행 {{ sel.id }} · {{ sel.started_at | kst }}</span>{% endif %}
+  </div>
+  {% if runs | length > 1 %}
+    <div class="run-tabs">
+      {% for r in runs %}
+        <a class="{{ 'on' if sel and r.id == sel.id }}" href="/ideas/{{ idea.id }}?run={{ r.id }}#reasoning">{{ TASK_LABEL.get(r.task, r.task) }} {{ r.id }} {{ ui.action_badge(r.action) }}</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if sel %}
+    <p class="small dim">에이전트가 가상 파일시스템 <span class="mono">/work/</span>에 남긴 작업 노트다. 계획 → 증거 → 초안 → 반론 → 자기 점검 순서로 쌓인다.</p>
+    {{ ui.work_notes(thread) }}
+    <div class="run-facts">
+      <span>{{ ui.action_badge(sel.action) }} {{ ui.verdict(sel.verdict) }}</span>
+      <span>비용 {{ ui.cost_line(sel) }}</span>
+      <span>도구 호출 {{ (sel.data.tool_calls or []) | length }}회</span>
+      <a class="btn small" href="/runs/{{ sel.id }}#steps">판단 과정 보기 →</a>
+    </div>
+    <details class="fold inner">
+      <summary>도구 호출 기록 <span class="count">{{ (sel.data.tool_calls or []) | length }}</span></summary>
+      {{ ui.tool_log(sel.data.tool_calls) }}
+    </details>
+  {% else %}
+    <p class="dim">아직 검증을 돌리지 않았다.</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="edit">
+  <h2>고치기</h2>
+  <p class="dim small">고치면 메모는 그대로 두고 다시 검증하도록 대기에 넣는다.</p>
+  <form method="post" action="/ideas/{{ idea.id }}" class="stack form-grid">
+    {% for key, label in IDEA_FIELDS %}
+      <label class="{{ 'full' if key == 'title' }}">{{ label }}
+        {% if key == 'title' %}<input name="title" required value="{{ d.title }}">
+        {% else %}<textarea name="{{ key }}" rows="3">{{ d[key] }}</textarea>{% endif %}
+      </label>
+    {% endfor %}
+    <label class="full">메모<textarea name="note" rows="2">{{ d.note }}</textarea></label>
+    <div class="full"><button class="btn primary">저장하고 다시 검증</button></div>
+  </form>
+</section>
+{% endblock %}

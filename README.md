@@ -7,7 +7,7 @@
 
 ## 상태
 
-개발 중 (2026-12-10: 뼈대·DB 스키마·소스 허가 확인·Go 장부 가져오기).
+개발 중 (2026-12-10: 수집·배치 판정·탐색/검증/감시 에이전트·특허·논문·웹 화면·예제 재생까지 구현, 실제 데이터 검증 전).
 
 ## 실행 (개발)
 
@@ -23,8 +23,28 @@ uv run idea-radar explore <company_id>   # 탐색 에이전트 1회 (주간 예�
 uv run idea-radar validate <idea_id>     # 검증 에이전트 1회 (주간 예산 확인 후)
 uv run idea-radar pending                # 승인 대기 목록
 uv run idea-radar decide <action_id> approve|reject|edit [--message ...] [--args-file ...]
+uv run idea-radar collect [--only a,b]   # 허가 소스 수집 → 중복·상태 → 사전 차단 → 원문 보강
+uv run idea-radar pipeline-run           # A 추출 → C 추천 → B 소개·한국 비교 (배치, 예산 확인 후)
+uv run idea-radar pipeline-status        # 배치·대기 건수 (API 호출 없음)
+uv run idea-radar match-watch            # 검증 메모의 감시 키워드로 감시 이벤트
+uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감시)를 예산 안에서 처리
+uv run idea-radar cycle [--no-agent]     # 위 넷을 한 회차로 차례로
+uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090
+uv run idea-radar eval-export explore|overlap|pairwise   # 라벨 파일 → eval-run
 uv run pytest
 ```
+
+## 재현 (심사용)
+
+```sh
+make replay-recorded          # 키 없이: 예제 장부 + 녹화한 LLM 응답으로 시나리오 재생
+make replay                   # ANTHROPIC_API_KEY로 실제 실행
+make record                   # 실제 실행하며 녹화 (examples/recording.jsonl)
+docker compose up -d --build  # postgres:18 + 웹 화면 (http://localhost:8000)
+make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
+```
+
+`examples/ledger.json`은 회사 50곳의 예제 장부다. 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).
 
 키는 `~/.config/langchain-contest/secrets.env`에 `KEY=VALUE`로 둔다 (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, `KIPRIS_SERVICE_KEY`, `OPENALEX_API_KEY`).
 

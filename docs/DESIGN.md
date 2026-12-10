@@ -67,6 +67,7 @@
 - 카드가 아이디어 후보 초안을 달고 나가면 **승인을 기다리지 않고 미리 돈다.**
 - 직접 등록·수정한 아이디어도 돈다. 승인할 때 초안을 고쳤으면 다시 돈다.
 - 주간 예산을 넘으면 남은 검증은 승인된 뒤에 돈다.
+- 구현: 카드 제안(`propose_idea`)이 judge를 통과해 승인 대기에 들어가는 순간, 서버가 그 초안을 **비활성 후보 아이디어**(`ideas.active=false`, `data.candidate=true`, `from_action_id`)로 넣고 검증 이벤트(`trigger=pre_validate`)를 만든다. 후보는 내 아이디어 목록·감시·탐색 기준에 들어가지 않는다. 승인하면 그 후보를 활성화하고, 초안을 고쳤거나 미리 검증이 없었으면 검증을 다시 넣는다. 거절하면 후보에 `rejected`를 달고 대기 중 검증을 취소한다. 설정 `agent.pre_validate`로 끈다.
 
 **결과물 = 검증 메모**:
 - 판정: `해볼 만함` · `조건부`(어떤 가설이 확인되면) · `접기 권장`. 정답 데이터가 없으므로 숫자 확률은 내지 않는다.
@@ -184,6 +185,18 @@ Go 레이더에서 검증된 규칙을 그대로 옮긴다. 세부 근거는 `..
 - 같은 사이트(등록 도메인)에는 최소 3초 간격으로 요청한다. User-Agent는 설정 값을 쓴다.
 - 타임아웃은 연결 10초·읽기 20초. 5xx는 최대 2회 재시도하고, 429는 Retry-After를 따른다. 피드는 조건부 GET을 쓴다. 응답은 5MB까지만 받는다.
 - 봇 확인 차단(Cloudflare challenge)을 만나면 그 호스트는 이번 실행에서 건너뛰고, "확인 불가"로 기록한다.
+- robots.txt가 4xx면 전부 허용으로 보고(Go와 같다), 5xx·타임아웃이면 그 호스트를 이번 실행에서 건너뛴다. 리다이렉트는 단계마다 robots·간격·차단을 다시 본다. 크롤링 어댑터는 5초 간격(`net.crawl_interval_sec`)을 쓴다.
+- 특허·논문 API: KIPRIS·OpenAlex(키가 있을 때)는 키 인증 공식 API라 robots 대신 약관·한도를 따르고, arXiv·키 없는 OpenAlex는 robots도 지킨다.
+
+### 수집 회차 (`idea-radar collect`, `idea-radar cycle`)
+1. `sources.csv`를 DB에 맞추고, 허가 소스를 스레드로 수집한다 (DB 쓰기는 메인 스레드만).
+2. 같은 정규화 URL(또는 같은 소스의 같은 external_id)은 아예 넣지 않는다 (dup 행도 만들지 않고 n_new에 세지 않는다, Go와 같다). 제목 키가 같고 3일 안이면 `dup`.
+3. 규칙 0·0b로 사전 차단 (`prefiltered`), 한국 소스는 `kr_index`.
+4. 원문 보강: 남은 rss·사이트맵 기사 중 요약·본문이 모두 400자 미만인 것만 원문을 한 번 읽는다 (`settings.enrich_body`, 회차당 200건).
+5. 들어온 지 7일이 넘은 `new`는 회차마다 `archived/outside_window`로 바꾼다.
+- `fetch_log.outcome`: ok / not_modified / http_error / timeout / parse_error / robots_blocked / challenge / skipped / error. 연속 3회 실패하면 소스를 끄고 30일 뒤 다시 시험한다. 크롤링 소스가 2회 연속 0건이면 조용한 고장으로 센다. robots 금지·챌린지는 실패로 세지 않는다.
+- `cycle`은 수집 → 배치(A→C→B, 끝날 때까지) → 감시 매칭 → 에이전트 이벤트를 한 프로세스에서 차례로 돈다. 그래서 수집 중인 기사를 A단계가 가져가지 않는다 (`collect`와 `pipeline-*`를 따로 동시에 돌리지 않는다).
+- Go의 피드 검증 단계(`verify.Check`)와 요일별 처리는 옮기지 않았다. 매 회차 전부 수집한다.
 
 ### 판정 단계
 
@@ -216,7 +229,11 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 - **LLM 단계** (Message Batches API, 구조화 출력, 고정 시스템 프롬프트):
   - **A 추출** (`claude-haiku-5-5`): 기사 1건에서 회사들을 뽑는다. 회사명, 사이트, 국가, 회사 유형, 라운드·금액·투자사, 수상 여부, 근거 인용, 카테고리, 한국어 키워드를 원문에 있는 것만 채운다.
   - **C 추천** (`claude-sonnet-5-5`): 회사마다 `추천`·`보류`·`제외`를 매긴다. 기준은 **작은 팀이 만들 수 있고(필수), 사업화할 여지가 뚜렷하거나 아이템이 매우 기발한 것**이다. 출력 스키마에서 판정 칸을 이유 칸보다 앞에 둔다 (배치에서 이유가 비는 문제가 있었다).
-  - **B 회사 소개·한국 비교** (`claude-sonnet-5-5`, 추천 회사만): 사업·제품·BM·경쟁사를 정리하고, 한국 유사 서비스가 있음·비슷함·없음·모름 중 무엇인지 판단한다. 근거마다 출처(기사·홈페이지·모델 지식·추정)를 단다. 한국 후보는 한국 소스 전문 검색 상위 8개로 찾는다.
+  - **B 회사 소개·한국 비교** (`claude-sonnet-5-5`, 추천 회사만): 사업·제품·BM·경쟁사를 정리하고, 한국 유사 서비스가 있음·비슷함·없음·모름 중 무엇인지 판단한다. 근거마다 출처(기사·모델 지식·추정)를 단다. 한국 후보는 `kr_index` 기사(최근 12개월) 전문 검색 상위 8개로만 찾는다 (Go 레이더의 홈페이지·다음 웹 검색 입력은 쓰지 않는다: 이 레포에는 그 수집이 없다. 프롬프트 b-0.5).
+  - 요청 형식: `output_config={"format": json_schema, "effort": "low"}`, 시스템 프롬프트에 `cache_control`. thinking·tool_choice는 보내지 않는다. `stop_reason`이 `end_turn`이 아니면 실패로 보고 다시 낸다 (`max_attempts`).
+  - 상태: `items.llm_pending`은 "제출됨 또는 다시 낼 차례"다 (`data.llm_batch`가 열린 배치면 제출됨). 회사는 배치 중 `data.rec_batch`/`kr_batch`를 단다. C는 `rec IS NULL`일 때만 돈다 (프롬프트 버전이 바뀌어도 자동 재판정은 없다).
+  - explore 이벤트: B가 끝난 회사에 `trigger=new_company` 1번. 이미 추천·B를 마친 회사에 새 kept 기사가 오면 `trigger=new_article` (같은 회사에 대기·실행 중 이벤트가 있으면 만들지 않는다).
+  - 사유 코드: 규칙 6은 Go와 같이 `no_funding_detail`을 다시 쓰고, 규칙 7은 `not_winner`다.
 - **예산 장치**: 배치를 제출하기 전과 에이전트를 실행하기 전에 그 주 사용액을 확인한다. `weekly_budget_usd`를 넘으면 실행하지 않고 다음으로 미룬다.
 
 ---
@@ -232,7 +249,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | `items` | 기사 1건 | source_id, signal, url_hash(유일), title_key, status, published_at, fetched_at, dup_of, search_tsv |
 | `mentions` | 기사 안의 회사 1곳 | item_id, company_id, decision, discard_reason, country |
 | `companies` | 회사 1곳 | name_key, domain, display_name, country, rec, kr_similar |
-| `llm_batches` | 배치 1건 | batch_id, stage, status, cost_usd |
+| `llm_batches` | 배치 1건 | batch_id, stage, status, cost_usd (제출 때 추정값, 결과를 받으면 실제값으로 바꾼다 — 진행 중 배치도 주간 사용액에 든다) |
 | `profile` | 내 설정 (행 1개) | data: 관심 분야·고객 유형·관심 없음·기술·후보 방향 (`idea-radar set-profile`로 `data/profile.yaml`에서 넣는다) |
 | `ideas` | 내 아이디어 1개 | source(manual/agent), active, data: 노트·검증 메모 |
 | `events` | 에이전트 이벤트 1건 | kind(explore/validate/watch), company_id, idea_id, status(pending/running/done/failed) |
@@ -336,7 +353,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 - 설치된 소스 확인 + 가짜 모델: 승인·재개·메모리 파일 권한 interrupt·`/memories/` 사용자 구분(`context_schema`)·구조화 출력 파싱·키 없는 `evaluate(upload_results=False)`가 된다.
 - 실제 API: 탐색 1회 $0.04–0.06 (모델 3회, 도구 5회, 입력 대부분 캐시 읽기). 다른 프로세스에서 재개해도 thinking 블록 재전송에 문제가 없다 (재개 1회 $0.015). 추론 요약이 LangSmith trace에 보인다 (영어로 나온다). 사용자 도구 + 구조화 출력 + 웹 검색을 한 요청에 쓸 수 있다 (검색 결과를 거르는 코드 실행이 자동으로 붙는다, 1회 검색 $0.05 안팎).
 - 남은 것: 검증 1회 비용 (V1에서 잰다).
-- V1 범위 (2026-12-10): 특허·논문 도구(`search_patents` 등)와 `prior-art` 스킬은 `egress` 모듈과 KIPRIS·OpenAlex 키가 생긴 뒤에 붙인다. 그 전에는 H7·H8을 "모름"으로 두고 `prior_art.skipped_reason`에 적는다. 검증 에이전트는 아이디어 본문을 `get_idea`로 읽는다.
+- V1 범위 (2026-12-10): 검증 에이전트는 아이디어 본문을 `get_idea`로 읽는다. 특허·논문 도구는 `prior_art` 모듈(egress 경유, `prior_art_cache` 30일)로 붙였다: KIPRIS `getAdvancedSearch`·`getBibliographyDetailInfoSearch`(ServiceKey, 공식 예제대로 http), OpenAlex works(키 없이도 됨, 있으면 api_key), arXiv API(3초 간격). KIPRIS 무료 월 1,000회는 전 상품 합산이라 `prior_art.kipris_monthly_limit`(900)에서 멈춘다. 키가 없거나 호출이 실패하면 도구가 오류 문장을 돌려주고, 에이전트는 H7·H8을 "모름"으로 두고 `prior_art.skipped_reason`에 적는다.
 
 ---
 
@@ -383,5 +400,8 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 
 - `examples/`: 예제 장부 약 50곳. 회사명·한 줄 요약·링크·짧은 인용만 넣는다. 기사 원문은 넣지 않는다 (대회 저작권 조항, 일부 소스의 `ai-train=no`).
 - `docker-compose.yml`: Postgres + 앱. 키 하나(ANTHROPIC_API_KEY)로 `make replay`, 키 없이 `make replay-recorded`(녹화한 LLM 응답 재생).
+  - `idea-radar replay`: 새 DB(`<db>_replay`)를 만들어 마이그레이션 → 소스 동기화 → `examples/ledger.json` → `examples/profile.yaml`을 넣고 `examples/scenario.yaml`의 단계(탐색 → 승인 → 검증 → 승인 → 감시 매칭 → 감시 → 승인)를 돈다. 승인은 시나리오가 사람 대신 한다.
+  - 녹화·재생: `IDEA_RADAR_LLM_MODE=record|replay`, `IDEA_RADAR_RECORDING=<jsonl>`. 에이전트의 모델 응답을 순서대로 적고, 재생 때는 API를 부르지 않고 같은 순서로 돌려준다 (`make record`로 녹화). 웹 검색은 Anthropic 서버 쪽이라 응답에 같이 녹화된다. 특허·논문 결과는 녹화 때 `<녹화 파일>.prior_art.json`으로 같이 저장하고 재생 때 캐시에 넣어, 바깥 요청 없이 같은 결과와 같은 judge가 나온다.
+  - 예제 장부는 `idea-radar export-examples`로 만든다: 회사 50곳(이미 본 회사 → 추천 → 보류 순), 기사 제목·링크·요약 200자, 언급의 근거 인용 300자. 기사 본문 자리에는 그 인용만 넣어 judge 대조가 예제에서도 돈다. 홈페이지 본문은 뺀다.
 - 실행 기록 JSON (LangSmith trace 사본).
 - 설명서에 "기존 자산(Go 레이더에서 가져온 설정 값·규칙·데이터) vs 새 구현(전부)"을 적는다.

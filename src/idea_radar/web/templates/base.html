@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}아이디어 레이더{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="page-{{ page }}"{% if jobs_active %} data-refresh="4"{% endif %}>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>아이디어 레이더</a>
+    <nav class="tabs">
+      <a href="/" class="{{ 'on' if page == 'cards' }}">카드</a>
+      <a href="/ideas" class="{{ 'on' if page in ('ideas', 'idea') }}">내 아이디어</a>
+      <a href="/pending" class="{{ 'on' if page == 'pending' }}">승인 대기{% if nav.pending %}<span class="count">{{ nav.pending }}</span>{% endif %}</a>
+      <a href="/runs" class="{{ 'on' if page in ('runs', 'run') }}">기록</a>
+      <a href="/profile" class="{{ 'on' if page == 'profile' }}">프로필</a>
+    </nav>
+    {% set pct = [100, (spent / weekly * 100) if weekly else 0] | min %}
+    <a class="budget" href="/runs#budget" title="최근 7일 사용 / 주간 예산">
+      <span class="budget-label">이번 주 {{ spent | usd }} / {{ weekly | usd(0) }}</span>
+      <span class="meter"><span style="width: {{ '%.1f' | format(pct) }}%" class="{{ 'warn' if pct > 80 }}"></span></span>
+    </a>
+  </div>
+</header>
+<main class="wrap">
+  {% if jobs_active %}<div class="flash busy"><span class="spinner"></span>에이전트가 결정을 처리하는 중이다. 이 화면은 저절로 새로 고친다.</div>{% endif %}
+  {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot wrap">
+  아이디어 레이더 · 에이전트는 제안만 하고, 바꾸는 일은 승인한 뒤 서버가 한다 · 기사 원문은 데이터로만 다룬다
+</footer>
+<script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -108,6 +108,12 @@ def test_explore_judge_retry_then_approve(setup):
     assert not names & {"delete", "execute", "task", "write_todos"}
     assert PAYLOADS[0]["output_config"]["format"]["type"] == "json_schema"
     assert "tool_choice" not in PAYLOADS[0]
+    # 미리 검증: 승인 전에 비활성 후보와 검증 이벤트가 생긴다
+    with psycopg.connect(dsn) as c:
+        cand = c.execute("SELECT id, active, data->>'candidate' FROM ideas").fetchall()
+        ev = c.execute("SELECT kind, idea_id, status, data->>'trigger' FROM events WHERE kind = 'validate'").fetchall()
+    assert [(r[1], r[2]) for r in cand] == [(False, "true")]
+    assert ev == [("validate", cand[0][0], "pending", "pre_validate")]
 
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(_card("measures AI spend and outcomes"),
                                                            ensure_ascii=False)}])]
@@ -119,6 +125,9 @@ def test_explore_judge_retry_then_approve(setup):
         status = c.execute("SELECT status FROM agent_actions WHERE id = %s", (acts[1][0],)).fetchone()[0]
     assert ideas == [("agent", "AI 비용 대시보드")]
     assert status == "approved"
+    with psycopg.connect(dsn) as c:   # 후보가 활성화되고, 고치지 않았으니 검증 이벤트는 그대로 1건
+        assert c.execute("SELECT active, data->>'candidate' FROM ideas").fetchall() == [(True, "false")]
+        assert c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0] == 1
     assert action == "card" and data["judge"]["passed"]
     assert len(data["invocations"]) == 3 and float(cost) > 0
 
@@ -177,3 +186,31 @@ def test_validate_web_evidence_red_team_and_memo(setup):
         verdict = c.execute("SELECT data->'memo'->>'verdict' FROM ideas WHERE id = 1").fetchone()[0]
         action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
     assert verdict == "조건부" and action == "memo" and v == "조건부"
+
+
+def test_watch_match_and_memo_patch(setup):
+    settings, inf, dsn = setup
+    from idea_radar import events
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("UPDATE companies SET first_seen_at = now()")
+        c.execute("UPDATE items SET summary = %s WHERE id = 10", (BODY,))
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'manual', %s)", (Jsonb({
+            "title": "AI 비용", "watch_keywords": ["AI spend outcomes"],
+            "memo": {"verdict": "조건부", "hypotheses": [{"id": "H4"}]}}),))
+        assert events.match_watch(c) == [(1, 1)]
+        assert events.match_watch(c) == []          # 같은 회사×아이디어는 한 번만
+        change = {"action": "제안", "reason": "같은 고객",
+                  "match": {"company_id": 1, "idea_id": 1, "item_id": 10,
+                            "evidence_quote": "measures AI spend and outcomes"},
+                  "affected": [{"hypothesis_id": "H4", "change": "반박 추가"}], "memo_patch": "H4 반박"}
+        SCRIPT[:] = [_tool("propose_memo_update", {"idea_id": 1, "change": change})]
+        runner = Runner(settings, inf)
+        st = events.run_pending(runner, c)
+        assert st.done and not st.failed
+        act = c.execute("SELECT id, kind, status FROM agent_actions").fetchone()
+        assert act[1:] == ("memo_patch", "proposed")
+        SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(change, ensure_ascii=False)}])]
+        runner.decide(act[0], {"type": "approve"})
+        patch = c.execute("SELECT data->'memo_updates'->0->>'memo_patch' FROM ideas WHERE id = 1").fetchone()[0]
+        action = c.execute("SELECT action FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert patch == "H4 반박" and action == "memo_patch"

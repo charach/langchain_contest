@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui with context %}
+{% block title %}기록 · 아이디어 레이더{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>기록</h1>
+    <p class="lead">에이전트 실행마다 무엇을 판단했고, 서버 검증을 통과했는지, 얼마가 들었는지.</p>
+  </div>
+</div>
+
+<div class="grid2 top-panels">
+  <section class="panel" id="budget">
+    <h2>주간 예산</h2>
+    {% set pct = [100, (spent7 / weekly * 100) if weekly else 0] | min %}
+    <div class="budget-big">
+      <span class="big">{{ spent7 | usd }}</span><span class="dim"> / {{ weekly | usd(0) }} (최근 7일)</span>
+    </div>
+    <div class="meter lg"><span style="width: {{ '%.1f' | format(pct) }}%" class="{{ 'warn' if pct > 80 }}"></span></div>
+    <p class="small dim">남은 예산 {{ (weekly - spent7) | usd }}. 배치를 내기 전과 에이전트를 돌리기 전에 이 값을 확인한다.</p>
+  </section>
+  <section class="panel">
+    <h2>수집 상태</h2>
+    {% if coverage.cycle %}
+      <p>회차 <span class="mono">{{ coverage.cycle }}</span></p>
+      {% if coverage.unavailable %}
+        <p class="small">이번 회차 확인 불가 {{ coverage.unavailable | length }}곳</p>
+        <ul class="plain small">{% for u in coverage.unavailable %}<li><span class="mono">{{ u.source_id }}</span> <span class="badge muted">{{ u.outcome }}</span>{% if u.http_status %} <span class="dim">HTTP {{ u.http_status }}</span>{% endif %}</li>{% endfor %}</ul>
+      {% else %}<p class="small">모든 소스를 확인했다.</p>{% endif %}
+    {% else %}
+      <p class="small dim">{{ coverage.note }}</p>
+    {% endif %}
+    <p class="small dim">수집 허가 소스 {{ sources[0] }}곳 켬 / 전체 {{ sources[1] }}곳</p>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>에이전트 실행</h2>
+  {% if runs %}
+  <table class="list runs">
+    <thead><tr><th>시각</th><th>작업</th><th>대상</th><th>결과</th><th>서버 검증</th><th class="num">도구</th><th class="num">비용</th><th>trace</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr>
+        <td class="mono small"><a href="/runs/{{ r.id }}">{{ r.started_at | kst }}</a></td>
+        <td>{{ TASK_LABEL.get(r.task, r.task) }}</td>
+        <td>
+          {% if r.company %}{{ r.company }}{% endif %}
+          {% if r.company and r.idea_title %} × {% endif %}
+          {% if r.idea_title %}<a href="/ideas/{{ r.idea_id }}">{{ r.idea_title[:40] }}{% if r.idea_title | length > 40 %}…{% endif %}</a>{% endif %}
+        </td>
+        <td>{{ ui.action_badge(r.action) }} {{ ui.verdict(r.verdict) }}</td>
+        <td class="small">
+          {% if r.judge %}
+            {% if r.judge.passed %}<span class="ok-line">통과</span>{% else %}<span class="err-line" title="{{ (r.judge.errors or []) | join(' / ') }}">실패 {{ (r.judge.errors or []) | length }}</span>{% endif %}
+            {% if r.judge.web_evidence %}<span class="dim"> · 웹 근거 {{ r.judge.web_evidence }}</span>{% endif %}
+          {% elif r.error %}<span class="err-line" title="{{ r.error }}">오류</span>
+          {% else %}<span class="dim">—</span>{% endif %}
+          {% if r.auto_rejects %}<div class="dim">자동 반려 {{ r.auto_rejects }}회</div>{% endif %}
+        </td>
+        <td class="num mono">{{ r.n_tools }}</td>
+        <td class="num mono">{{ r.cost_usd | usd(4) }}</td>
+        <td>{{ ui.trace(r.trace_id) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="dim">아직 실행 기록이 없다.</p>{% endif %}
+</section>
+{% endblock %}

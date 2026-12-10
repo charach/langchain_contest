@@ -1,0 +1,199 @@
+"""웹 화면: 임시 DB에서 페이지가 뜨는지, 결정·반응·등록·프로필 폼이 맞게 쓰는지 (모델 호출 없음)."""
+
+import time
+import uuid
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from langchain_anthropic import ChatAnthropic
+from psycopg.types.json import Jsonb
+
+from idea_radar import config, db
+from idea_radar.agent import build
+from idea_radar.agent.runner import Runner
+from idea_radar.web.app import create_app
+from idea_radar.web.feedback import LangSmith
+
+BODY = "Larridin measures AI spend and outcomes for enterprise finance teams."
+EVIL = "<script>alert(1)</script>"
+
+
+def _card(reason="관심 분야와 맞음"):
+    return {"action": "카드", "reason": reason,
+            "novelty": {"similar_in_ledger": [2], "kr_exists": "없음", "note": "n"},
+            "insights": [{"kind": "옮기기", "text": "t", "item_id": 10,
+                          "evidence_quote": "measures AI spend and outcomes"}],
+            "related_ideas": [],
+            "idea_draft": {"title": "AI 비용 대시보드", "problem": "p", "customer": "c", "approach": "a",
+                           "why_now": "w", "korea_diff": "k"}}
+
+
+def _memo():
+    return {"verdict": "조건부", "condition": "H1이 확인되면",
+            "hypotheses": [{"id": "H1", "status": "모름", "claim": "고객이 분명하다", "evidence": []},
+                           {"id": "H4", "status": "지지", "claim": "한국에 빈자리",
+                            "evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"},
+                                         {"kind": "web", "ref_id": "javascript:alert(1)", "quote": "q"}]}],
+            "existing": [], "red_team": [{"response": "수용", "objection": "o", "evidence": "e"}],
+            "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"}, "unknowns": ["H1"],
+            "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
+            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
+
+
+@pytest.fixture
+def web(temp_dsn, monkeypatch, tmp_path):
+    monkeypatch.setenv("IDEA_RADAR_DSN", temp_dsn)
+    monkeypatch.setenv("IDEA_RADAR_SECRETS_FILE", str(tmp_path / "none.env"))
+    for k in ("LANGSMITH_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setattr(build, "chat_model", lambda s, task: ChatAnthropic(
+        model="claude-sonnet-5-5", api_key="dummy", max_tokens=1000))
+    calls: list = []
+    monkeypatch.setattr(Runner, "decide", lambda self, action_id, decision: calls.append((action_id, decision)))
+
+    with psycopg.connect(temp_dsn) as c:
+        db.migrate(c)
+        c.execute("INSERT INTO companies (id, name_key, display_name) VALUES (1, 'larridin', 'Larridin'), "
+                  "(2, 'other', %s)", (EVIL,))
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title, data) VALUES "
+                  "(10, 'bridge', 'funding_news', 'javascript:alert(1)', 'h1', %s, %s)", (EVIL, Jsonb({"body": BODY})))
+        c.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (10, 0, 1, 'kept', %s)",
+                  (Jsonb({"one_liner_ko": "AI 비용 측정"}),))
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (5, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (1, 'explore', 1, 'done'), "
+                  "(2, 'explore', 2, 'done')")
+        c.execute("INSERT INTO events (id, kind, idea_id, status) VALUES (3, 'validate', 5, 'done')")
+        trace = str(uuid.uuid4())
+        c.execute("INSERT INTO agent_runs (id, event_id, action, trace_id, cost_usd, data) VALUES "
+                  "(1, 1, 'proposal', %s, 0.05, %s), (2, 2, 'silent', NULL, 0.01, %s), (3, 3, 'proposal', NULL, 0.4, %s)",
+                  (trace, Jsonb({"thread_id": "explore-1", "task": "explore", "trace_ids": [trace],
+                                 "tool_calls": [{"name": "get_company", "args": {"company_id": 1}, "ms": 3}]}),
+                   Jsonb({"thread_id": "explore-2", "output": {"action": "침묵", "reason": f"흔함 {EVIL}",
+                                                                "novelty": _card()["novelty"]}}),
+                   Jsonb({"thread_id": "validate-3", "task": "validate"})))
+        c.execute("INSERT INTO agent_actions (id, run_id, kind, thread_id, status, data) VALUES "
+                  "(1, 1, 'idea', 'explore-1', 'proposed', %s), (2, 3, 'memo', 'validate-3', 'proposed', %s)",
+                  (Jsonb({"tool": "propose_idea", "index": 0, "interrupt_id": "i1", "args": {"card": _card(EVIL)},
+                          "judge": {"passed": True, "errors": [], "warnings": []}}),
+                   Jsonb({"tool": "save_memo", "index": 0, "interrupt_id": "i2",
+                          "args": {"idea_id": 5, "memo": _memo()},
+                          "judge": {"passed": True, "errors": [], "warnings": [], "web_evidence": 1}})))
+        for seq in ("ideas_id_seq", "events_id_seq", "agent_runs_id_seq", "agent_actions_id_seq"):
+            c.execute("SELECT setval(%s, 10)", (seq,))
+
+    app = create_app(config.load())
+    with TestClient(app) as client:
+        yield client, app, temp_dsn, calls
+
+
+def _wait(app):
+    for _ in range(100):
+        if not app.state.jobs.any_active():
+            return
+        time.sleep(0.02)
+    raise AssertionError("결정 처리가 끝나지 않음")
+
+
+def test_pages_render_and_escape(web):
+    client, _, _, _ = web
+    for path in ["/", "/ideas", "/ideas/5", "/pending", "/runs", "/runs/1", "/runs/3", "/profile"]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert EVIL not in r.text, path            # 기사·에이전트 글은 이스케이프된다
+        assert 'href="javascript:' not in r.text, path
+    home = client.get("/").text
+    assert "&lt;script&gt;" in home and "AI 비용 대시보드" in home and "침묵·보류" in home
+    idea = client.get("/ideas/5").text
+    assert "새 검증 메모 제안" in idea and "웹 근거" in idea and "조건부" in idea
+    assert client.get("/ideas/999").status_code == 404
+
+
+def test_decide_runs_in_background(web):
+    client, app, _, calls = web
+    r = client.post("/actions/1/decide", data={"type": "approve", "next": "/#run-1"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/?msg=")
+    _wait(app)
+    assert calls == [(1, {"type": "approve"})]
+    job = app.state.jobs.recent()[0]
+    assert job.status == "done" and job.trace_id and not job.feedback_sent   # 키가 없으면 피드백을 보내지 않는다
+
+    client.post("/actions/2/decide", data={"type": "reject", "message": "근거가 약함"})
+    _wait(app)
+    assert calls[-1] == (2, {"type": "reject", "message": "근거가 약함"})
+
+
+def test_decide_edit(web):
+    client, app, _, calls = web
+    # 카드 화면의 초안 고치기
+    client.post("/actions/1/decide", data={"type": "edit", "draft_title": "고친 제목", "draft_problem": "고친 문제"})
+    _wait(app)
+    action_id, decision = calls[-1]
+    assert decision["type"] == "edit"
+    assert decision["args"]["card"]["idea_draft"]["title"] == "고친 제목"
+    assert decision["args"]["card"]["idea_draft"]["customer"] == "c"
+    # JSON이 틀리면 결정하지 않고 사유를 보인다
+    n = len(calls)
+    r = client.post("/actions/2/decide", data={"type": "edit", "args": "{not json"}, follow_redirects=False)
+    assert "err=" in r.headers["location"]
+    r = client.post("/actions/2/decide", data={"type": "edit", "args": '{"idea_id": 5, "memo": {}}'},
+                    follow_redirects=False)
+    assert "err=" in r.headers["location"]
+    assert len(calls) == n
+
+
+def test_react_toggle_and_origin(web):
+    client, _, dsn, _ = web
+    client.post("/cards/1/react", data={"kind": "skip"})
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT kind FROM decisions WHERE target = 'card' AND target_id = 1").fetchall() == [("skip",)]
+    assert "넘긴 카드" in client.get("/").text
+    client.post("/cards/1/react", data={"kind": "skip"})
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT count(*) FROM decisions").fetchone()[0] == 0
+    r = client.post("/cards/1/react", data={"kind": "bookmark"}, headers={"origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert client.post("/cards/1/react", data={"kind": "nope"}).status_code == 400
+
+
+def test_manual_idea_and_edit(web):
+    client, _, dsn, _ = web
+    r = client.post("/ideas", data={"title": "직접 쓴 아이디어", "problem": "문제", "note": ""},
+                    follow_redirects=False)
+    assert r.status_code == 303
+    idea_id = int(r.headers["location"].split("?")[0].rsplit("/", 1)[1])
+    client.post(f"/ideas/{idea_id}", data={"title": "고친 아이디어", "problem": ""})
+    with psycopg.connect(dsn) as c:
+        src, data = c.execute("SELECT source, data FROM ideas WHERE id = %s", (idea_id,)).fetchone()
+        events = c.execute("SELECT kind, status, data->>'reason' FROM events WHERE idea_id = %s",
+                           (idea_id,)).fetchall()
+    assert src == "manual" and data["title"] == "고친 아이디어" and not data.get("problem")
+    assert events == [("validate", "pending", "manual")]      # 대기 중이면 다시 넣지 않는다
+    r = client.post("/ideas", data={"title": "  "}, follow_redirects=False)
+    assert "err=" in r.headers["location"]
+
+
+def test_profile_save(web):
+    client, _, dsn, _ = web
+    client.post("/profile", data={"interests": "AI 에이전트\n\n 제조 ", "skills": "백엔드"})
+    with psycopg.connect(dsn) as c:
+        data = c.execute("SELECT data FROM profile WHERE id = 1").fetchone()[0]
+    assert data["interests"] == ["AI 에이전트", "제조"] and data["skills"] == ["백엔드"]
+    assert data["not_interested"] == []
+    assert "제조" in client.get("/profile").text
+
+
+def test_langsmith_feedback_score():
+    sent = []
+
+    class Fake:
+        def create_feedback(self, **kw):
+            sent.append(kw)
+
+    ls = LangSmith("p", enabled=True)
+    ls._client = Fake()
+    assert ls.send_decision("t1", "reject", "별로") and ls.send_decision("t2", "edit")
+    assert [(s["trace_id"], s["key"], s["score"], s["comment"]) for s in sent] == \
+        [("t1", "user_decision", 0, "별로"), ("t2", "user_decision", 1, None)]
+    assert not LangSmith("p", enabled=False).send_decision("t", "approve")

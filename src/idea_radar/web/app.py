@@ -1,0 +1,426 @@
+"""웹 화면 (DESIGN §7): 카드 · 내 아이디어 · 승인 대기 · 기록 · 프로필.
+
+- 시작할 때 config.setup_tracing을 먼저 부르고, 에이전트 모듈은 lifespan 안에서 불러온다.
+- agent.build.infra를 한 번 열어 계속 쓴다 (Runner가 그래프를 캐시한다).
+- 승인 결정은 jobs.Jobs가 백그라운드에서 Runner.decide로 처리한다.
+- DB에서 온 글은 전부 Jinja 자동 이스케이프를 거친다 (기사 원문은 믿을 수 없는 데이터).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+import jinja2
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from psycopg.types.json import Jsonb
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from .. import budget, config, profile
+from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
+from . import agentstate, data
+from .feedback import LangSmith
+from .forms import check_origin, read_form, safe_next
+from .jobs import Jobs
+
+log = logging.getLogger(__name__)
+HERE = Path(__file__).parent
+KST = ZoneInfo("Asia/Seoul")
+PROFILE_LABELS = {"interests": "관심 분야", "customers": "고객 유형", "not_interested": "관심 없음",
+                  "skills": "기술", "directions": "후보 방향"}
+REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
+DECISIONS = ("approve", "edit", "reject")
+
+
+# ── 템플릿 도우미 ──
+
+def _kst(dt: Any, fmt: str = "%m-%d %H:%M") -> str:
+    if dt is None:
+        return ""
+    if isinstance(dt, str):
+        try:
+            dt = datetime.fromisoformat(dt)
+        except ValueError:
+            return dt
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(KST)
+    return dt.strftime(fmt)
+
+
+def _usd(v: Any, digits: int = 2) -> str:
+    try:
+        return f"${float(v or 0):,.{digits}f}"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _amount(v: Any) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return ""
+    if x >= 1e6:
+        return f"${x / 1e6:,.1f}M"
+    if x >= 1e3:
+        return f"${x / 1e3:,.0f}K"
+    return f"${x:,.0f}"
+
+
+def _num(v: Any) -> str:
+    try:
+        return f"{int(v or 0):,}"
+    except (TypeError, ValueError):
+        return "-"
+
+
+def _safe_url(u: Any) -> str | None:
+    """링크로 걸 수 있는 주소만 (http·https). javascript: 같은 것은 막는다."""
+    if not isinstance(u, str):
+        return None
+    try:
+        p = urlsplit(u.strip())
+    except ValueError:
+        return None
+    return u.strip() if p.scheme in ("http", "https") and p.netloc else None
+
+
+def _host(u: Any) -> str:
+    try:
+        return urlsplit(u).netloc.removeprefix("www.") if isinstance(u, str) else ""
+    except ValueError:
+        return ""
+
+
+def _pretty(v: Any) -> str:
+    return json.dumps(data.jsonable(v), ensure_ascii=False, indent=2, default=str)
+
+
+def make_templates() -> Jinja2Templates:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(HERE / "templates")), autoescape=True,
+                             trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
+    env.filters.update(kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty)
+    env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
+                       ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
+                       IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS)
+    return Jinja2Templates(env=env)
+
+
+def _redirect(path: str, msg: str | None = None, err: str | None = None) -> RedirectResponse:
+    base, _, frag = path.partition("#")
+    q = urlencode({k: v for k, v in (("msg", msg), ("err", err)) if v})
+    if q:
+        base += ("&" if "?" in base else "?") + q
+    return RedirectResponse(base + (f"#{frag}" if frag else ""), status_code=303)
+
+
+# ── 앱 ──
+
+def create_app(settings: config.Settings | None = None, open_infra: bool = True) -> FastAPI:
+    settings = settings or config.load()
+    tracing = config.setup_tracing(settings)          # langsmith가 환경 변수를 읽기 전에
+    templates = make_templates()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        from ..agent.build import infra           # setup_tracing 뒤에 불러온다
+        from ..agent.runner import Runner
+        ls = LangSmith(settings["agent"]["langsmith_project"], tracing)
+        ls.resolve_async()
+        with infra(settings) as inf:
+            runner = Runner(settings, inf)
+            app.state.inf = inf
+            app.state.runner = runner
+            app.state.ls = ls
+            app.state.jobs = Jobs(runner.decide, ls.send_decision)
+            try:
+                yield
+            finally:
+                app.state.jobs.shutdown()
+
+    app = FastAPI(title="아이디어 레이더", lifespan=lifespan if open_infra else None,
+                  docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=str(HERE / "static")), name="static")
+    app.state.settings = settings
+    app.state.tracing = tracing
+
+    def conn():
+        return app.state.inf.app_pool.connection()
+
+    def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
+        with conn() as c:
+            counts = data.nav_counts(c)
+            spent = budget.spent_last_7_days(c)
+        jobs: Jobs = app.state.jobs
+        ls: LangSmith = app.state.ls
+        base = {
+            "nav": counts, "page": name.split(".")[0],
+            "spent": spent, "weekly": float(settings["llm"]["weekly_budget_usd"]),
+            "jobs_active": jobs.any_active(), "msg": request.query_params.get("msg"),
+            "err": request.query_params.get("err"), "trace_url": ls.trace_url, "tracing": tracing,
+        }
+        return templates.TemplateResponse(request, name, {**base, **ctx}, status_code=status)
+
+    def graph_for(task: str):
+        return app.state.runner.graph(task)
+
+    def thread_info(task: str | None, thread_id: str | None, steps: bool = False) -> dict:
+        """그래프 상태 (작업 노트·판단 과정). 실패해도 화면은 뜬다."""
+        out: dict[str, Any] = {"state": None, "steps": None, "error": None}
+        if not task or not thread_id:
+            return out
+        try:
+            g = graph_for(task)
+            out["state"] = agentstate.thread_state(g, thread_id)
+            if steps:
+                out["steps"] = agentstate.thread_steps(g, thread_id)
+        except Exception as e:  # noqa: BLE001
+            log.exception("thread 상태 읽기 실패: %s", thread_id)
+            out["error"] = f"{type(e).__name__}: {e}"[:300]
+        return out
+
+    # ── 카드 ──
+
+    @app.get("/", response_class=HTMLResponse)
+    def cards(request: Request):
+        with conn() as c:
+            d = data.explore_cards(c)
+        return render(request, "cards.html", {**d, "busy": app.state.jobs.active_for_runs()})
+
+    @app.post("/cards/{run_id}/react")
+    async def react(run_id: int, request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        kind = form.get("kind")
+        if kind not in REACTIONS:
+            raise HTTPException(400, "kind는 skip/known/bookmark")
+
+        def work():
+            with conn() as c:
+                ok = c.execute("SELECT 1 FROM agent_runs r JOIN events e ON e.id = r.event_id "
+                               "WHERE r.id = %s AND e.kind = 'explore'", (run_id,)).fetchone()
+                if not ok:
+                    raise HTTPException(404, "탐색 카드 없음")
+                gone = c.execute("DELETE FROM decisions WHERE target = 'card' AND target_id = %s AND kind = %s",
+                                 (run_id, kind)).rowcount
+                if not gone:
+                    c.execute("INSERT INTO decisions (target, target_id, kind, data) VALUES ('card', %s, %s, %s) "
+                              "ON CONFLICT DO NOTHING", (run_id, kind, Jsonb({"note": form.get("note") or None})))
+                return not gone
+        added = await run_in_threadpool(work)
+        label = REACTIONS[kind]
+        return _redirect(safe_next(form.get("next"), f"/#run-{run_id}"),
+                         msg=f"{label} 표시함" if added else f"{label} 표시를 지움")
+
+    # ── 승인 결정 ──
+
+    def _edit_args(action: dict, form: dict) -> dict:
+        args = (action["data"] or {}).get("args") or {}
+        if form.get("args", "").strip():
+            try:
+                new = json.loads(form["args"])
+            except json.JSONDecodeError as e:
+                raise ValueError(f"JSON 형식 오류: {e}") from e
+            if not isinstance(new, dict):
+                raise ValueError("인자는 JSON 객체여야 한다")
+        elif action["kind"] == "idea":
+            new = copy.deepcopy(args)
+            draft = (new.get("card") or {}).get("idea_draft")
+            if draft is None:
+                raise ValueError("고칠 아이디어 초안이 없다")
+            for key, _ in data.IDEA_FIELDS:
+                if f"draft_{key}" in form:
+                    draft[key] = form[f"draft_{key}"].strip()
+        else:
+            raise ValueError("고친 인자가 비어 있다")
+        try:
+            if action["kind"] == "idea":
+                ExploreOutput.model_validate(new.get("card"))
+            elif action["kind"] == "memo":
+                ValidateOutput.model_validate(new.get("memo"))
+                if not isinstance(new.get("idea_id"), int):
+                    raise ValueError("idea_id(정수)가 필요하다")
+            elif action["kind"] == "memo_patch":
+                WatchOutput.model_validate(new.get("change"))
+            elif action["kind"] == "memory" and not isinstance(new.get("file_path"), str):
+                raise ValueError("file_path가 필요하다")
+        except ValidationError as e:
+            errs = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()[:3])
+            raise ValueError(f"형식 오류: {errs}") from e
+        return new
+
+    @app.post("/actions/{action_id}/decide")
+    async def decide(action_id: int, request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        nxt = safe_next(form.get("next"), "/pending")
+        kind = form.get("type")
+        if kind not in DECISIONS:
+            return _redirect(nxt, err="결정은 승인·고쳐서 승인·거절 중 하나")
+        with conn() as c:
+            action = data.action_row(c, action_id)
+        if not action:
+            return _redirect(nxt, err=f"승인 대기 {action_id} 없음")
+        if action["status"] != "proposed":
+            return _redirect(nxt, err=f"이미 결정됨 ({data.STATUS_LABEL.get(action['status'], action['status'])})")
+        decision: dict[str, Any] = {"type": kind}
+        if kind == "reject":
+            decision["message"] = form.get("message", "").strip() or "사용자가 거절함"
+        elif kind == "edit":
+            try:
+                decision["args"] = _edit_args(action, form)
+            except ValueError as e:
+                return _redirect(nxt, err=f"고쳐서 승인 실패: {e}")
+            if form.get("message", "").strip():
+                decision["message"] = form["message"].strip()
+        trace_ids = action["trace_ids"] or []
+        trace_id = trace_ids[-1] if trace_ids else action["trace_id"]
+        try:
+            app.state.jobs.submit(action_id, action["run_id"], action["kind"], decision, trace_id)
+        except ValueError as e:
+            return _redirect(nxt, err=str(e))
+        label = {"approve": "승인", "edit": "고쳐서 승인", "reject": "거절"}[kind]
+        return _redirect(nxt, msg=f"{label}을 기록하고 에이전트를 재개하는 중")
+
+    # ── 내 아이디어 ──
+
+    @app.get("/ideas", response_class=HTMLResponse)
+    def ideas(request: Request):
+        with conn() as c:
+            rows = data.ideas_list(c)
+        return render(request, "ideas.html", {"ideas": rows})
+
+    def _idea_fields(form: dict) -> dict:
+        out = {k: form.get(k, "").strip() for k, _ in data.IDEA_FIELDS}
+        out["note"] = form.get("note", "").strip()
+        return {k: v for k, v in out.items() if v}
+
+    @app.post("/ideas")
+    async def idea_create(request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        fields = _idea_fields(form)
+        if not fields.get("title"):
+            return _redirect("/ideas#new", err="제목은 꼭 적어야 한다")
+
+        def work():
+            with conn() as c:
+                idea_id = c.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
+                                    (Jsonb(fields),)).fetchone()[0]
+                c.execute("INSERT INTO events (kind, idea_id, status, data) VALUES ('validate', %s, 'pending', %s)",
+                          (idea_id, Jsonb({"reason": "manual"})))
+                return idea_id
+        idea_id = await run_in_threadpool(work)
+        return _redirect(f"/ideas/{idea_id}", msg="등록함. 검증 대기에 넣었다")
+
+    @app.get("/ideas/{idea_id}", response_class=HTMLResponse)
+    def idea_page(idea_id: int, request: Request, run: int | None = None):
+        with conn() as c:
+            d = data.idea_detail(c, idea_id)
+        if d is None:
+            raise HTTPException(404, "아이디어 없음")
+        runs = d["runs"]
+        sel = next((r for r in runs if r["id"] == run), None) if run else None
+        sel = sel or next((r for r in runs if r["task"] == "validate"), None) or (runs[0] if runs else None)
+        info = thread_info(sel["task"], (sel["data"] or {}).get("thread_id")) if sel else thread_info(None, None)
+        busy = app.state.jobs.active_for_runs()
+        return render(request, "idea.html", {**d, "sel": sel, "thread": info, "busy": busy})
+
+    @app.post("/ideas/{idea_id}")
+    async def idea_edit(idea_id: int, request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        fields = _idea_fields(form)
+        if not fields.get("title"):
+            return _redirect(f"/ideas/{idea_id}#edit", err="제목은 꼭 적어야 한다")
+
+        def work():
+            with conn() as c:
+                n = c.execute("UPDATE ideas SET data = data || %s, updated_at = now() WHERE id = %s",
+                              (Jsonb({**{k: "" for k, _ in data.IDEA_FIELDS}, "note": "", **fields}), idea_id)
+                              ).rowcount
+                if not n:
+                    raise HTTPException(404, "아이디어 없음")
+                queued = c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s "
+                                   "AND status IN ('pending', 'running')", (idea_id,)).fetchone()
+                if not queued:
+                    c.execute("INSERT INTO events (kind, idea_id, status, data) VALUES ('validate', %s, 'pending', %s)",
+                              (idea_id, Jsonb({"reason": "edited"})))
+                return not queued
+        added = await run_in_threadpool(work)
+        return _redirect(f"/ideas/{idea_id}",
+                         msg="고침. 다시 검증하도록 대기에 넣었다" if added else "고침. 이미 검증 대기 중이다")
+
+    # ── 승인 대기 ──
+
+    @app.get("/pending", response_class=HTMLResponse)
+    def pending(request: Request):
+        with conn() as c:
+            rows = data.pending_actions(c)
+            jobs = app.state.jobs.recent()
+            results = {}
+            for j in jobs:
+                r = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (j.run_id,)).fetchone()
+                results[j.id] = r
+        return render(request, "pending.html", {"actions": rows, "jobs": jobs, "job_results": results})
+
+    # ── 기록 ──
+
+    @app.get("/runs", response_class=HTMLResponse)
+    def runs(request: Request):
+        with conn() as c:
+            rows = data.runs_list(c)
+            cov = data.coverage(c)
+            spent = budget.spent_last_7_days(c)
+            sources = c.execute("SELECT count(*) FILTER (WHERE active), count(*) FROM sources").fetchone()
+        return render(request, "runs.html", {"runs": rows, "coverage": cov, "spent7": spent, "sources": sources})
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def run_page(run_id: int, request: Request):
+        with conn() as c:
+            d = data.run_detail(c, run_id)
+        if d is None:
+            raise HTTPException(404, "실행 기록 없음")
+        info = thread_info(d["run"]["task"], d["data"].get("thread_id"), steps=True)
+        return render(request, "run.html", {**d, "thread": info})
+
+    # ── 프로필 ──
+
+    @app.get("/profile", response_class=HTMLResponse)
+    def profile_page(request: Request):
+        with conn() as c:
+            row = c.execute("SELECT data, updated_at FROM profile WHERE id = 1").fetchone()
+            memory_actions = [a for a in data.pending_actions(c) if a["kind"] == "memory"]
+        memory, mem_error = None, None
+        try:
+            memory = agentstate.read_memory(app.state.inf.store, settings["agent"]["user_id"])
+        except Exception as e:  # noqa: BLE001
+            mem_error = f"{type(e).__name__}: {e}"[:300]
+        return render(request, "profile.html", {
+            "profile": (row[0] if row else {}) or {}, "updated_at": row[1] if row else None,
+            "fields": profile.FIELDS, "memory": memory, "mem_error": mem_error, "memory_actions": memory_actions,
+        })
+
+    @app.post("/profile")
+    async def profile_save(request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        new = {k: [ln.strip() for ln in form.get(k, "").splitlines() if ln.strip()] for k in profile.FIELDS}
+
+        def work():
+            with conn() as c:
+                profile.save(c, new)
+        await run_in_threadpool(work)
+        return _redirect("/profile", msg="프로필을 저장했다. 다음 탐색부터 반영된다")
+
+    return app

@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui with context %}
+{% block title %}카드 · 아이디어 레이더{% endblock %}
+
+{% macro company_head(co, run) %}
+  <div class="card-head">
+    <div>
+      <h2 class="co-name">{{ co.display_name if co else '회사 ' ~ run.company_id }}</h2>
+      <div class="chips">
+        {% if co.country %}<span class="chip">{{ co.country }}</span>{% endif %}
+        {% if co.category %}<span class="chip">{{ co.category }}</span>{% endif %}
+        {% if co.round %}<span class="chip">{{ co.round }}</span>{% endif %}
+        {% if co.amount_usd %}<span class="chip">{{ co.amount_usd | amount }}</span>{% endif %}
+        {% if co.award %}<span class="chip award">수상 · {{ co.award }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="card-meta">
+      <span class="dim">{{ run.started_at | kst }}</span>
+      {{ ui.trace(run.trace_id) }}
+      <a class="dim" href="/runs/{{ run.run_id }}">실행 {{ run.run_id }}</a>
+    </div>
+  </div>
+  {% if co.one_liner %}<p class="one-liner">{{ co.one_liner }}</p>{% endif %}
+{% endmacro %}
+
+{% macro reactions(run) %}
+  <div class="react">
+    {% for k, label in REACTIONS.items() %}
+      <form method="post" action="/cards/{{ run.run_id }}/react" class="inline">
+        <input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="next" value="/#run-{{ run.run_id }}">
+        <button class="btn ghost small {{ 'on' if k in run.reactions }}" title="{{ '다시 누르면 지운다' if k in run.reactions }}">{% if k == 'bookmark' %}{{ '★' if k in run.reactions else '☆' }} {% endif %}{{ label }}</button>
+      </form>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
+{% macro card_view(run) %}
+  {% set c = run.card %}
+  {% set co = companies.get(run.company_id) %}
+  <article class="card{{ ' is-pending' if run.pending }}{{ ' is-bookmark' if 'bookmark' in run.reactions }}" id="run-{{ run.run_id }}">
+    {% if run.update_of %}<div class="ribbon">갱신 · <a href="#run-{{ run.update_of }}">이전 카드 {{ run.update_of }}</a>를 새 기사로 고친 것</div>{% endif %}
+    {% if run.updated_by %}<div class="ribbon muted">이 카드는 <a href="#run-{{ run.updated_by }}">카드 {{ run.updated_by }}</a>로 갱신됐다</div>{% endif %}
+    {{ company_head(co, run) }}
+
+    <section class="why">
+      <h3>왜 신박한가</h3>
+      <p>{{ c.reason }}</p>
+    </section>
+
+    <section class="insights">
+      <h3>가져올 인사이트</h3>
+      {% for ins in c.insights or [] %}
+        <div class="insight">
+          <div class="ins-text">{{ ui.kind(ins.kind) }} {{ ins.text }}</div>
+          {{ ui.source_quote(ins.evidence_quote, items.get(ins.item_id), '근거') }}
+        </div>
+      {% endfor %}
+    </section>
+
+    {% set nv = c.novelty or {} %}
+    <section class="novelty">
+      <div class="nv-stat">
+        <span class="big">{{ (nv.similar_in_ledger or []) | length }}</span><span class="lbl">장부 안 비슷한 회사</span>
+        {% if nv.similar_in_ledger %}<div class="small">{% for sid in nv.similar_in_ledger %}{% set s = companies.get(sid) %}<span class="chip" title="{{ s.one_liner if s }}">{{ s.display_name if s else sid }}</span>{% endfor %}</div>{% endif %}
+      </div>
+      <div class="nv-kr">
+        {{ ui.kr(nv.kr_exists) }}
+        <p class="small">{{ nv.note }}</p>
+      </div>
+    </section>
+
+    {% if c.related_ideas %}
+      <p class="related"><span class="lbl">이어지는 내 아이디어</span>
+        {% for iid in c.related_ideas %}{% set i = ideas.get(iid) %}<a class="chip link" href="/ideas/{{ iid }}">{{ i.title if i else '아이디어 ' ~ iid }}</a>{% endfor %}</p>
+    {% endif %}
+
+    {% if c.idea_draft %}
+      {% set d = c.idea_draft %}
+      <section class="draft">
+        <h3>내 아이디어 후보 <span class="dim small">초안</span></h3>
+        <h4 class="draft-title">{{ d.title }}</h4>
+        <dl class="fields">
+          {% for key, label in IDEA_FIELDS if key != 'title' %}
+            {% if d[key] %}<dt>{{ label }}</dt><dd>{{ d[key] }}</dd>{% endif %}
+          {% endfor %}
+        </dl>
+      </section>
+    {% endif %}
+
+    {% if run.auto_rejected %}
+      <details class="retry">
+        <summary>서버 검증에 걸려 고쳐 다시 낸 제안 {{ run.auto_rejected | length }}건</summary>
+        {% for a in run.auto_rejected %}<div class="err-line small">{{ a.data.auto_decision.message }}</div>{% endfor %}
+      </details>
+    {% endif %}
+    {{ ui.judge_note({'warnings': run.judge.warnings}) }}
+
+    <footer class="card-foot">
+      {% if run.pending %}
+        {{ ui.decide_forms(run.pending, '/#run-' ~ run.run_id, busy.get(run.run_id), draft=(run.pending.data.args.card.idea_draft if run.pending.data.args and run.pending.data.args.card else None)) }}
+      {% elif run.decision %}
+        <div class="decided">
+          {{ ui.status_badge(run.decision.status) }}
+          {% if run.decision.status == 'rejected' %}<span class="small">{{ run.decision.data.decision.message }}</span>{% endif %}
+          {% if run.idea_id %}<a class="btn small" href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a>{% endif %}
+          {% if busy.get(run.run_id) %}<span class="busy-note"><span class="spinner"></span>에이전트 재개 중</span>{% endif %}
+        </div>
+      {% else %}<div></div>{% endif %}
+      {{ reactions(run) }}
+    </footer>
+  </article>
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>인사이트 카드</h1>
+    <p class="lead">갓 투자받은 해외 회사 중 나에게 신박한 것만. 근거 인용은 서버가 기사 원문과 대조했다.</p>
+  </div>
+  <div class="stats">
+    <span><b>{{ cards | length }}</b> 카드</span>
+    <span><b>{{ quiet | length }}</b> 침묵·보류</span>
+    {% if running %}<span><b>{{ running }}</b> 진행 중</span>{% endif %}
+  </div>
+</div>
+
+{% if not cards %}
+  <div class="empty">아직 카드가 없다. 새 회차가 돌면 여기에 뜬다.</div>
+{% endif %}
+{% for run in cards %}{{ card_view(run) }}{% endfor %}
+
+{% if quiet %}
+<details class="fold" id="quiet">
+  <summary>침묵·보류 <span class="count">{{ quiet | length }}</span> <span class="dim small">카드로 내지 않은 회사와 그 이유</span></summary>
+  <ul class="quiet-list">
+    {% for r in quiet %}
+      {% set co = companies.get(r.company_id) %}
+      <li id="run-{{ r.run_id }}">
+        <div class="q-head">
+          {{ ui.action_badge(r.action) }}
+          <b>{{ co.display_name if co else '회사 ' ~ r.company_id }}</b>
+          {% if co and co.one_liner %}<span class="dim">— {{ co.one_liner }}</span>{% endif %}
+          <span class="spacer"></span>
+          <span class="dim small">{{ r.started_at | kst }}</span>
+          <a class="dim small" href="/runs/{{ r.run_id }}">실행 {{ r.run_id }}</a>
+        </div>
+        {% if r.output.reason %}<p class="small">{{ r.output.reason }}</p>{% endif %}
+        {% if r.output.novelty %}<p class="small dim">비슷한 회사 {{ (r.output.novelty.similar_in_ledger or []) | length }}곳 · {{ ui.kr(r.output.novelty.kr_exists) }}</p>{% endif %}
+        {% if r.error %}<p class="err-line small">{{ r.error }}</p>{% endif %}
+        {% if r.action == 'judge_failed' %}{{ ui.judge_note(r.judge) }}{% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+
+{% if skipped %}
+<details class="fold">
+  <summary>넘긴 카드·이미 앎 <span class="count">{{ skipped | length }}</span> <span class="dim small">비슷한 것은 다음부터 침묵한다</span></summary>
+  {% for run in skipped %}{{ card_view(run) }}{% endfor %}
+</details>
+{% endif %}
+{% endblock %}

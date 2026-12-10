@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui with context %}
+{% block title %}내 아이디어 · 아이디어 레이더{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>내 아이디어</h1>
+    <p class="lead">카드에서 승인했거나 직접 적은 아이디어. 등록하거나 고치면 검증 에이전트가 가설·근거·반론·다음 실험을 담은 메모를 만든다.</p>
+  </div>
+  <a class="btn primary" href="#new">직접 등록</a>
+</div>
+
+{% if ideas %}
+<div class="idea-list">
+  {% for i in ideas %}
+    <a class="idea-row{{ ' inactive' if not i.active }}" href="/ideas/{{ i.id }}">
+      <div class="idea-main">
+        <div class="idea-title">{{ i.title }}</div>
+        {% if i.problem %}<div class="dim small clamp">{{ i.problem }}</div>{% endif %}
+      </div>
+      <div class="idea-side">
+        {% if i.verdict %}{{ ui.verdict(i.verdict) }}{% else %}<span class="badge muted">메모 없음</span>{% endif %}
+        {% if i.pending %}<span class="badge st st-proposed">승인 대기 {{ i.pending }}</span>{% endif %}
+        {% if i.validate_status in ('pending', 'running') %}<span class="badge st st-running">{{ '검증 대기' if i.validate_status == 'pending' else '검증 중' }}</span>{% endif %}
+        {% if i.updates %}<span class="badge muted">변경 {{ i.updates }}</span>{% endif %}
+        <span class="badge src">{{ '에이전트' if i.source == 'agent' else '직접' }}</span>
+        <span class="dim small">{{ i.updated_at | kst }}</span>
+      </div>
+    </a>
+  {% endfor %}
+</div>
+{% else %}
+  <div class="empty">아직 아이디어가 없다. 카드의 후보를 승인하거나 아래에서 직접 적는다.</div>
+{% endif %}
+
+<section class="panel" id="new">
+  <h2>직접 등록</h2>
+  <p class="dim small">저장하면 검증 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다).</p>
+  <form method="post" action="/ideas" class="stack form-grid">
+    {% for key, label in IDEA_FIELDS %}
+      <label class="{{ 'full' if key == 'title' }}">{{ label }}{% if key == 'title' %} <span class="req">필수</span>{% endif %}
+        {% if key == 'title' %}<input name="title" required placeholder="한 줄로">
+        {% else %}<textarea name="{{ key }}" rows="3"></textarea>{% endif %}
+      </label>
+    {% endfor %}
+    <label class="full">메모 <span class="dim">(선택)</span><textarea name="note" rows="2"></textarea></label>
+    <div class="full"><button class="btn primary">등록하고 검증 대기에 넣기</button></div>
+  </form>
+</section>
+{% endblock %}

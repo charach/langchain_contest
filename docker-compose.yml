@@ -1,0 +1,28 @@
+# 심사·재현용: postgres:18 + 앱. 키는 secrets.env(선택)로, 없으면 replay-recorded만 된다.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: radar
+      POSTGRES_PASSWORD: radar
+      POSTGRES_DB: idea_radar
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radar -d idea_radar"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql
+  app:
+    build: .
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      IDEA_RADAR_DSN: postgresql://radar:radar@db:5432/idea_radar
+      IDEA_RADAR_SECRETS_FILE: /run/secrets.env
+    volumes:
+      - ${IDEA_RADAR_SECRETS_FILE:-./config/no-secrets.env}:/run/secrets.env:ro
+      - ./data:/app/data
+    ports:
+      - "8000:8000"
+volumes:
+  pgdata:
