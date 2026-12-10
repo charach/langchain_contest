@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .. import ledger
-from ..schemas import ExploreOutput
+from ..schemas import ExploreOutput, ValidateOutput
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
 UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea"})
@@ -71,6 +71,12 @@ def read_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             return _dump(ledger.get_history(c))
 
     @tool
+    def get_idea(idea_id: int) -> str:
+        """내 아이디어 1개의 본문, 출처 카드(회사·인사이트·비슷한 회사), 기존 검증 메모."""
+        with pool.connection() as c:
+            return _dump(ledger.get_idea(c, idea_id))
+
+    @tool
     def get_coverage() -> str:
         """가장 최근 수집 회차에서 실패·확인 불가였던 소스."""
         with pool.connection() as c:
@@ -78,7 +84,9 @@ def read_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
 
     tools = [get_company, search_startups, list_startups, search_korea, get_trend, get_my_profile, get_history]
     if task == "validate":
-        tools.append(get_coverage)
+        tools += [get_idea, get_coverage]
+    elif task == "red_team":
+        tools.append(get_idea)
     return tools
 
 
@@ -100,7 +108,20 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             ).fetchone()[0]
         return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
 
-    return [propose_idea] if task == "explore" else []
+    @tool
+    def save_memo(idea_id: int, memo: ValidateOutput, runtime: ToolRuntime) -> str:
+        """검증 메모를 내 아이디어에 저장하자고 제안한다 (검증 작업의 마지막 단계, 자기 점검을 마친 뒤).
+        사용자가 승인하거나 고쳐서 승인하면 저장된다. 거절되면 그 사유를 읽고 따른다."""
+        ctx = runtime.context
+        with pool.connection() as c:
+            n = c.execute(
+                """UPDATE ideas SET data = data || jsonb_build_object('memo', %s::jsonb), updated_at = now()
+                   WHERE id = %s AND active""",
+                (Jsonb({**memo.model_dump(), "run_id": ctx.run_id}), idea_id),
+            ).rowcount
+        return f"사용자가 승인해 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
+
+    return {"explore": [propose_idea], "validate": [save_memo]}.get(task, [])
 
 
 APPROVAL_TOOL_NAMES = frozenset({"propose_idea", "save_memo", "propose_memo_update"})

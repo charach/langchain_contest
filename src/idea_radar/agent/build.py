@@ -17,8 +17,9 @@ from typing import Any
 from deepagents import (FilesystemMiddleware, FilesystemPermission, GeneralPurposeSubagentProfile,
                         HarnessProfile, MemoryMiddleware, create_deep_agent, register_harness_profile)
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend, StoreBackend
-from langchain.agents.middleware import ModelCallLimitMiddleware
+from langchain.agents.middleware import ModelCallLimitMiddleware, TodoListMiddleware
 from langchain_anthropic import ChatAnthropic
+from langchain_anthropic.middleware import AnthropicPauseTurnMiddleware
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.store.postgres import PostgresStore
@@ -30,7 +31,7 @@ from .. import schemas
 from ..config import ROOT, Settings
 from . import prompts
 from .context import Ctx, Task
-from .middleware import ToolLogMiddleware, UntrustedSourceMiddleware
+from .middleware import ToolLogMiddleware, UntrustedSourceMiddleware, WebEvidenceMiddleware
 from .tools import UNTRUSTED, approval_tools, read_tools
 
 SKILLS_DIR = ROOT / "agent" / "skills"
@@ -38,7 +39,7 @@ MEMORY_FILE = "/memories/preferences.md"
 FS_TOOLS = ["ls", "read_file", "write_file", "edit_file", "glob", "grep"]   # delete·execute 없음
 PINNED_SKILLS: dict[str, list[str]] = {
     "explore": ["novelty-judgment", "idea-draft"],
-    "validate": ["validation", "prior-art"],
+    "validate": ["validation"],          # prior-art는 특허·논문 도구가 생기면 더한다
     "watch": ["overlap-judgment"],
 }
 OUTPUT: dict[str, type[BaseModel]] = {
@@ -93,7 +94,8 @@ def infra(settings: Settings, setup: bool = True):
         app_pool.close()
 
 
-def chat_model(settings: Settings, task: Task) -> ChatAnthropic:
+def chat_model(settings: Settings, task: str) -> ChatAnthropic:
+    """task: explore/validate/watch/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
     a = settings["agent"]
     return ChatAnthropic(
         model=a["model"],
@@ -101,11 +103,39 @@ def chat_model(settings: Settings, task: Task) -> ChatAnthropic:
         max_tokens=a["max_tokens"],
         thinking={"type": "adaptive", "display": "summarized"},
         effort=a["effort"][task],
+        reuse_last_container=True if task in ("validate", "red_team") else None,
     )
 
 
+def web_search(max_uses: int) -> dict:
+    return {"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}
+
+
+def red_team_spec(settings: Settings, inf: Infra, backend) -> dict:
+    """반론 서브에이전트 (검증 4단계). 초안만 받아 따로 반대 근거를 찾는다."""
+    a = settings["agent"]
+    ro = [t for t in read_tools(inf.app_pool, "red_team")
+          if t.name in ("get_company", "search_startups", "search_korea", "get_trend", "get_idea")]
+    return {
+        "name": "red-team",
+        "description": "검증 초안의 판정을 뒤집을 가장 강한 반대 근거를 따로 찾는다. 아이디어 본문과 판정 초안만 넘긴다.",
+        "system_prompt": prompts.RED_TEAM,
+        "tools": ro + [web_search(a["red_team_web_search_max_uses"])],
+        "model": chat_model(settings, "red_team"),
+        "middleware": [
+            FilesystemMiddleware(backend=backend, tools=["ls", "read_file"]),
+            ModelCallLimitMiddleware(thread_limit=a["model_call_limit"]["red_team"], exit_behavior="end"),
+            AnthropicPauseTurnMiddleware(),
+            WebEvidenceMiddleware(inf.app_pool),
+            ToolLogMiddleware(inf.app_pool),
+            UntrustedSourceMiddleware(UNTRUSTED),
+        ],
+        "response_format": schemas.RedTeamFindings,
+    }
+
+
 def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
-    if task != "explore":
+    if task not in ("explore", "validate"):
         raise NotImplementedError(f"{task} 그래프는 아직 없다")
     a = settings["agent"]
     _register_profile(a["model"])
@@ -127,11 +157,17 @@ def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
         ToolLogMiddleware(inf.app_pool),
         UntrustedSourceMiddleware(UNTRUSTED),
     ]
+    subagents = []
+    if task == "validate":
+        tools.append(web_search(a["web_search_max_uses"]))
+        middleware += [TodoListMiddleware(), AnthropicPauseTurnMiddleware(), WebEvidenceMiddleware(inf.app_pool)]
+        subagents.append(red_team_spec(settings, inf, backend))
     return create_deep_agent(
         model=chat_model(settings, task),
         tools=tools,
         system_prompt=prompts.SYSTEM,
         middleware=middleware,
+        subagents=subagents,
         skills=["/skills/"],
         memory=[MEMORY_FILE],
         permissions=permissions,

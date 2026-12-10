@@ -298,3 +298,26 @@ def get_coverage(conn: psycopg.Connection) -> dict:
         (cyc[0],),
     ).fetchall()
     return {"cycle": cyc[0], "unavailable": [dict(r) for r in rows]}
+
+
+def get_idea(conn: psycopg.Connection, idea_id: int) -> dict:
+    """내 아이디어 1개: 본문(문제·고객·방식·왜 지금·한국 차별점), 출처 카드(인사이트·비슷한 회사), 기존 검증 메모."""
+    r = _cur(conn).execute("SELECT id, source, active, data, created_at, updated_at FROM ideas WHERE id = %s",
+                           (idea_id,)).fetchone()
+    if not r:
+        return {"error": f"idea_id {idea_id} 없음"}
+    data = dict(r["data"])
+    out = {"idea_id": r["id"], "source": r["source"], "active": r["active"],
+           **{k: data.get(k) for k in ("title", "problem", "customer", "approach", "why_now", "korea_diff", "note")
+              if data.get(k)},
+           "memo": data.get("memo")}
+    if data.get("from_run_id"):
+        card = _cur(conn).execute(
+            """SELECT e.company_id, c.display_name, r.data->'output' AS output
+               FROM agent_runs r JOIN events e ON e.id = r.event_id LEFT JOIN companies c ON c.id = e.company_id
+               WHERE r.id = %s""", (data["from_run_id"],)).fetchone()
+        if card:
+            o = card["output"] or {}
+            out["from_card"] = {"company_id": card["company_id"], "company": card["display_name"],
+                                "insights": o.get("insights"), "novelty": o.get("novelty")}
+    return _jsonable(out)

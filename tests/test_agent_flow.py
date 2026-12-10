@@ -59,6 +59,8 @@ def _card(quote):
 
 @pytest.fixture
 def setup(temp_dsn, monkeypatch):
+    PAYLOADS.clear()
+    SCRIPT.clear()
     monkeypatch.setenv("IDEA_RADAR_DSN", temp_dsn)
     monkeypatch.setenv("LANGSMITH_TRACING", "false")
     monkeypatch.setattr(build, "chat_model", lambda s, task: FakeAnthropic(
@@ -119,3 +121,59 @@ def test_explore_judge_retry_then_approve(setup):
     assert status == "approved"
     assert action == "card" and data["judge"]["passed"]
     assert len(data["invocations"]) == 3 and float(cost) > 0
+
+
+def _memo(url="https://example.com/a"):
+    return {"verdict": "조건부", "condition": "H1이 확인되면",
+            "hypotheses": [{"id": "H1", "status": "모름", "claim": "고객이 분명하다", "evidence": []},
+                           {"id": "H4", "status": "지지", "claim": "한국에 빈자리",
+                            "evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend and outcomes"},
+                                         {"kind": "web", "ref_id": url, "quote": "아무 문장"}]}],
+            "existing": [], "red_team": [{"response": "수용", "objection": "o", "evidence": "e"}],
+            "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"},
+            "unknowns": ["H1"],
+            "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
+            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
+
+
+def test_validate_web_evidence_red_team_and_memo(setup):
+    settings, inf, dsn = setup
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
+    web_msg = _msg([
+        {"type": "thinking", "thinking": "요약", "signature": "sig"},
+        {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "ai spend"}},
+        {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+         "content": [{"type": "web_search_result", "url": "https://example.com/a", "title": "A",
+                      "encrypted_content": "x", "page_age": None}]},
+        {"type": "tool_use", "id": "toolu_g", "name": "get_idea", "input": {"idea_id": 1}}], "tool_use")
+    SCRIPT[:] = [
+        web_msg,
+        _tool("task", {"description": "아이디어 1, 초안 조건부", "subagent_type": "red-team"}),
+        _msg([{"type": "text", "text": json.dumps({"objections": [
+            {"strength": "중", "target_hypothesis": "H4", "objection": "o", "evidence_kind": "none"}]},
+            ensure_ascii=False)}]),                                       # 반론 서브에이전트
+        _tool("save_memo", {"idea_id": 1, "memo": _memo("https://nowhere.example")}),   # 저장 안 된 URL
+        _tool("save_memo", {"idea_id": 1, "memo": _memo()}),
+    ]
+    runner = Runner(settings, inf)
+    run_id = runner.start_validate(1)
+    with psycopg.connect(dsn) as c:
+        web = c.execute("SELECT url, data->>'query' FROM web_evidence WHERE run_id = %s", (run_id,)).fetchall()
+        acts = c.execute("SELECT id, kind, status, data FROM agent_actions WHERE run_id = %s ORDER BY id",
+                         (run_id,)).fetchall()
+    assert web == [("https://example.com/a", "ai spend")]
+    assert [(a[1], a[2]) for a in acts] == [("memo", "rejected"), ("memo", "proposed")]
+    assert "저장된 웹 검색 결과" in acts[0][3]["auto_decision"]["message"]
+    assert acts[1][3]["judge"]["web_evidence"] == 1
+    # 반론 결과가 task ToolMessage로 부모에게 돌아갔다
+    assert "objections" in json.dumps(PAYLOADS[3]["messages"], ensure_ascii=False)
+    names = {t.get("name") for t in PAYLOADS[0]["tools"]}
+    assert {"task", "write_todos", "web_search", "get_idea", "save_memo"} <= names
+
+    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(_memo(), ensure_ascii=False)}])]
+    runner.decide(acts[1][0], {"type": "approve"})
+    with psycopg.connect(dsn) as c:
+        verdict = c.execute("SELECT data->'memo'->>'verdict' FROM ideas WHERE id = 1").fetchone()[0]
+        action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
+    assert verdict == "조건부" and action == "memo" and v == "조건부"

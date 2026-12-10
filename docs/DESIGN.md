@@ -277,7 +277,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | 도구 | 승인되면 서버가 하는 일 |
 |---|---|
 | `propose_idea(card)` | 내 아이디어로 등록한다. 인자는 카드 전체(인사이트·근거·초안)다 |
-| `save_memo(idea_id, memo)` | 검증 메모를 저장한다 |
+| `save_memo(idea_id, memo)` | 검증 메모를 저장한다. 탐색 카드와 같이 interrupt 시점에 `judge`가 검사하고, 실패하면 사유를 담아 돌려보낸다 |
 | `propose_memo_update(idea_id, patch)` | 메모에 변경점을 반영한다 (어느 가설의 근거가 바뀌는지 표시) |
 | 취향 메모 쓰기 (`/memories/**` 파일 권한 interrupt) | 에이전트가 배운 취향 규칙을 저장한다 |
 
@@ -321,7 +321,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 | 직접 만든 미들웨어: 로컬 기록 | 모든 도구 호출을 `agent_runs`에 남긴다 (LangSmith 무료 trace는 14일 뒤 사라진다) | 통제 |
 | 계획 도구 (`TodoListMiddleware`) | 검증에서만 쓴다 | 완수·통제 |
 | 가상 파일시스템 | 검증 작업 노트 → 화면의 "추론 과정" | 완수·통제 |
-| 반론 서브에이전트 1개 | 검증 4단계 | 정확성 |
+| 반론 서브에이전트 1개 | 검증 4단계. 아이디어 본문과 판정 초안만 받고, 장부·한국 뉴스·웹 검색(최대 2회)으로 반대 근거를 찾아 구조화된 반론(최대 5개)을 돌려준다 | 정확성 |
 | 웹 검색 서버 도구 (`web_search_20260318`) | 검증에서만. `max_uses` 상한, 긴 검색의 `pause_turn`을 이어 받는 미들웨어를 붙인다. 결과는 `web_evidence`에 저장한다 | 정확성 |
 | 구조화 출력 | 탐색·검증·감시 판단. Sonnet 5.5는 강제 도구 호출을 받지 않아 `ProviderStrategy`(API의 `output_config.format`)만 쓴다. 체크포인트에 저장되도록 출력 모델을 직렬화 허용 목록에 넣는다 | 정확성 |
 | 자기 점검 (스킬 지시 + `judge` 재시도) | 검증 스킬의 점검표로 스스로 고친다 (최대 2회, `self_check`에 기록). `judge`가 통과시키지 않으면 실패 사유를 주고 한 번 더 고치게 한다 | 정확성 |
@@ -336,6 +336,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 - 설치된 소스 확인 + 가짜 모델: 승인·재개·메모리 파일 권한 interrupt·`/memories/` 사용자 구분(`context_schema`)·구조화 출력 파싱·키 없는 `evaluate(upload_results=False)`가 된다.
 - 실제 API: 탐색 1회 $0.04–0.06 (모델 3회, 도구 5회, 입력 대부분 캐시 읽기). 다른 프로세스에서 재개해도 thinking 블록 재전송에 문제가 없다 (재개 1회 $0.015). 추론 요약이 LangSmith trace에 보인다 (영어로 나온다). 사용자 도구 + 구조화 출력 + 웹 검색을 한 요청에 쓸 수 있다 (검색 결과를 거르는 코드 실행이 자동으로 붙는다, 1회 검색 $0.05 안팎).
 - 남은 것: 검증 1회 비용 (V1에서 잰다).
+- V1 범위 (2026-12-10): 특허·논문 도구(`search_patents` 등)와 `prior-art` 스킬은 `egress` 모듈과 KIPRIS·OpenAlex 키가 생긴 뒤에 붙인다. 그 전에는 H7·H8을 "모름"으로 두고 `prior_art.skipped_reason`에 적는다. 검증 에이전트는 아이디어 본문을 `get_idea`로 읽는다.
 
 ---
 

@@ -89,6 +89,14 @@ def cmd_explore(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate(settings: config.Settings, args: argparse.Namespace) -> int:
+    ctx, Runner = _runner(settings)
+    with ctx as inf:
+        run_id = Runner(settings, inf).start_validate(args.idea_id)
+        _print_run(inf, run_id)
+    return 0
+
+
 def cmd_pending(settings: config.Settings, args: argparse.Namespace) -> int:
     with db.connect(settings.dsn) as conn:
         rows = conn.execute(
@@ -150,6 +158,7 @@ COMMANDS = {
     "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
+    "validate": (cmd_validate, "내 아이디어 1개로 검증 에이전트를 돌린다 (주간 예산 확인 후)"),
     "pending": (cmd_pending, "승인 대기 목록"),
     "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다"),
 }
@@ -166,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("path", nargs="?", help="프로필 YAML 경로")
         if name == "explore":
             p.add_argument("company_id", type=int)
+        if name == "validate":
+            p.add_argument("idea_id", type=int)
         if name == "decide":
             p.add_argument("action_id", type=int)
             p.add_argument("decision", choices=["approve", "edit", "reject"])

@@ -78,6 +78,20 @@ class RedTeam(BaseModel):
     note: str = ""
 
 
+class Objection(BaseModel):
+    strength: Literal["강", "중", "약"] = Field(description="이 반론이 판정을 뒤집을 만한 정도")
+    target_hypothesis: str = Field(description="반박하는 가설 id (H1...). 전체에 대한 반론이면 ALL")
+    objection: str = Field(description="반론 한두 문장 (한국어)")
+    evidence_kind: Literal["ledger", "web", "none"]
+    ref_id: str = Field(default="", description="ledger: item_id, web: URL, none: 빈칸")
+    quote: str = Field(default="", description="그 출처 원문에 그대로 있는 짧은 인용")
+
+
+class RedTeamFindings(BaseModel):
+    """반론 서브에이전트의 출력."""
+    objections: list[Objection] = Field(description="가장 강한 것부터 최대 5개")
+
+
 class PriorArt(BaseModel):
     tech_startup: bool
     skipped_reason: str = ""

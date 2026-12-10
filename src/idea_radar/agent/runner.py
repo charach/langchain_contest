@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from .. import budget, judge
 from ..config import Settings
-from ..schemas import ExploreOutput
+from ..schemas import ExploreOutput, ValidateOutput
 from . import prompts
 from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent
 from .context import Ctx, Task
@@ -80,6 +80,21 @@ class Runner:
         self._invoke("explore", inp, event_id, run_id, thread_id)
         return run_id
 
+    def start_validate(self, idea_id: int) -> int:
+        self._require_budget("validate")
+        row = _q(self.inf, "SELECT data->>'title' FROM ideas WHERE id = %s AND active", (idea_id,))
+        if not row:
+            raise ValueError(f"idea_id {idea_id} 없음")
+        event_id = _q(self.inf, "INSERT INTO events (kind, idea_id, status) VALUES ('validate', %s, 'running') "
+                                "RETURNING id", (idea_id,))[0][0]
+        thread_id = f"validate-{event_id}"
+        run_id = _q(self.inf, "INSERT INTO agent_runs (event_id, data) VALUES (%s, %s) RETURNING id",
+                    (event_id, Jsonb({"thread_id": thread_id, "task": "validate"})))[0][0]
+        msg = prompts.TASK_MESSAGE["validate"].format(event_id=event_id, idea_id=idea_id, title=row[0][0])
+        inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["validate"]}
+        self._invoke("validate", inp, event_id, run_id, thread_id)
+        return run_id
+
     # ── 실행 한 번 + 정리 ──
     def _invoke(self, task: Task, inp: Any, event_id: int, run_id: int, thread_id: str, auto_rejects: int = 0):
         ctx = Ctx(user_id=self.user_id, task=task, event_id=event_id, run_id=run_id)
@@ -116,7 +131,7 @@ class Runner:
 
     # ── interrupt: 승인 도구·파일 권한 ──
     def _on_interrupt(self, task: Task, intr, event_id: int, run_id: int, thread_id: str, auto_rejects: int):
-        company_id = _q(self.inf, "SELECT company_id FROM events WHERE id = %s", (event_id,))[0][0]
+        company_id, idea_id = _q(self.inf, "SELECT company_id, idea_id FROM events WHERE id = %s", (event_id,))[0]
         requests = intr.value["action_requests"]
         pending: list[dict] = []
         any_human = False
@@ -140,6 +155,23 @@ class Runner:
                 elif not res.passed:
                     entry["auto_decision"] = {"type": "reject", "message": res.summary()
                                               + " — 다시 제안하지 말고 최종 출력을 보류로 내라."}
+            elif name == "save_memo":
+                entry["kind"] = "memo"
+                try:
+                    memo = ValidateOutput.model_validate(args.get("memo"))
+                    with self.inf.app_pool.connection() as c:
+                        res = judge.judge_validate(c, memo, run_id)
+                    if args.get("idea_id") != idea_id:
+                        res.fail(f"이 검증의 아이디어는 idea_id={idea_id}다 ({args.get('idea_id')}가 아님)")
+                except ValidationError as e:
+                    res = judge.JudgeResult()
+                    res.fail(f"메모 형식 오류: {e.errors()[:3]}")
+                entry["judge"] = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
+                                  "web_evidence": res.web_evidence}
+                if not res.passed:
+                    tail = "" if auto_rejects < MAX_AUTO_REJECTS else \
+                        " — 다시 제안하지 말고, 고칠 수 없는 근거를 뺀 메모를 최종 출력으로 내라."
+                    entry["auto_decision"] = {"type": "reject", "message": res.summary() + tail}
             elif name in ("write_file", "edit_file"):
                 entry["kind"] = "memory"
             else:
@@ -156,8 +188,7 @@ class Runner:
                (run_id, e["kind"], thread_id, status, status, Jsonb(e)))
 
         if any_human:
-            proposed_card = any(e["kind"] == "idea" and "auto_decision" not in e for e in pending)
-            if proposed_card:
+            if any(e["kind"] in ("idea", "memo") and "auto_decision" not in e for e in pending):
                 _q(self.inf, "UPDATE agent_runs SET action = 'proposal' WHERE id = %s", (run_id,))
             _q(self.inf, "UPDATE events SET status = 'done' WHERE id = %s", (event_id,))
             return
@@ -178,18 +209,24 @@ class Runner:
         if not isinstance(out, OUTPUT[task]):
             out = OUTPUT[task].model_validate(out)
         company_id = _q(self.inf, "SELECT company_id FROM events WHERE id = %s", (event_id,))[0][0]
-        with self.inf.app_pool.connection() as c:
-            res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
-        # 사용자에게 보인 제안(서버가 자동 거절하지 않은 것)이 있으면 이 실행은 카드다
-        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind = 'idea' "
+        # 사용자에게 보인 제안(서버가 자동 거절하지 않은 것)이 있었는가
+        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind IN ('idea', 'memo') "
                                          "AND data->>'auto_decision' IS NULL", (run_id,)))
-        action = "card" if had_proposal else ACTION_OF[out.action]
+        with self.inf.app_pool.connection() as c:
+            if task == "explore":
+                res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
+                action = "card" if had_proposal else ACTION_OF[out.action]
+            else:
+                res = judge.judge_validate(c, out, run_id)
+                action = "memo"
         if not res.passed and not had_proposal:
             action = "judge_failed"
+        verdict = getattr(out, "verdict", None)
+        _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (verdict, run_id))
         self._finish(run_id, event_id, action, {
             "output": out.model_dump(),
             "judge": {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
-                      "update_of": res.update_of},
+                      "update_of": res.update_of, "web_evidence": res.web_evidence},
         })
 
     def _finish(self, run_id: int, event_id: int, action: str, data: dict, failed: bool = False) -> None:

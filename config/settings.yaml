@@ -54,10 +54,11 @@ agent:
   model: claude-sonnet-5-5
   langsmith_project: idea-radar
   user_id: me                # /memories/ 구분용 (사용자 1명)
-  effort: {explore: medium, validate: high, watch: medium}
+  effort: {explore: medium, validate: high, watch: medium, red_team: medium}
   max_tokens: 16000
-  model_call_limit: {explore: 12, validate: 40, watch: 10}   # thread당 모델 호출 상한
-  web_search_max_uses: 5     # 검증 1회당
+  model_call_limit: {explore: 12, validate: 40, watch: 10, red_team: 12}   # thread당 모델 호출 상한
+  web_search_max_uses: 5     # 검증 1회당 (메인)
+  red_team_web_search_max_uses: 2
   estimate_usd: {explore: 0.5, validate: 4.0, watch: 0.5}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치
 
 # 단가 (USD / 100만 토큰, 2026-12-10 claude-api 스킬 기준). 캐시 쓰기는 5분 1.25배·1시간 2배, 읽기는 아래 값
