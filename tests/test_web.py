@@ -98,14 +98,14 @@ def _wait(app):
 
 def test_pages_render_and_escape(web):
     client, _, _, _ = web
-    for path in ["/", "/ideas", "/ideas/5", "/pending", "/runs", "/runs/1", "/runs/3", "/profile"]:
+    for path in ["/", "/ideas", "/ideas/5", "/ideas/5?view=memo", "/pending", "/runs", "/runs/1", "/runs/3", "/profile"]:
         r = client.get(path)
         assert r.status_code == 200, path
         assert EVIL not in r.text, path            # 기사·에이전트 글은 이스케이프된다
         assert 'href="javascript:' not in r.text, path
     home = client.get("/").text
     assert "&lt;script&gt;" in home and "AI 비용 대시보드" in home and "침묵·보류" in home
-    idea = client.get("/ideas/5").text
+    idea = client.get("/ideas/5?view=memo").text
     assert "새 검증 메모 제안" in idea and "웹 근거" in idea and "조건부" in idea
     assert client.get("/ideas/999").status_code == 404
 
@@ -264,3 +264,33 @@ def test_memo_tab_skips_checkpoint_history(web, monkeypatch):
     client, _, _, _ = web
     assert client.get("/ideas/5").status_code == 200 and calls == []
     assert client.get("/ideas/5?view=trace").status_code == 200 and calls == ["validate-3"]
+
+
+def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
+    """분석 탭: 줄글의 [C숫자]가 각주가 되고 회사 표에 링크(http만)로 나온다. 보관 토글. 자동 승인 모드 메뉴."""
+    from idea_radar import analysis as an
+    client, app, dsn, _ = web
+    with psycopg.connect(dsn) as c:
+        data = c.execute("SELECT data FROM ideas WHERE id = 5").fetchone()[0]
+        a = {"similar": f"Larridin[C1]은 비슷하다 {EVIL}.", "strengths": "좋다[C1].", "recommend": "볼 것: Other[C2].",
+             "fields_hash": an.fields_hash(data), "model": "claude-sonnet-5-5", "companies": 2, "cost_usd": 0.05,
+             "warnings": [], "at": "2026-12-11T00:00:00+00:00"}
+        c.execute("UPDATE ideas SET data = data || jsonb_build_object('analysis', %s::jsonb) WHERE id = 5", (Jsonb(a),))
+    page = client.get("/ideas/5").text                       # 기본 탭 = 분석
+    assert "이미 있거나 비슷한 서비스" in page and EVIL not in page and "&lt;script&gt;" in page
+    assert 'href="#an-ref-1"' in page and 'href="#an-ref-2"' in page and "[C1]" not in page
+    assert page.count('id="an-ref-') == 2                    # 같은 회사는 각주 하나
+    assert 'href="javascript:' not in page                   # 기사 링크는 http만
+    # 고치면 낡음 표시 (분석 실행은 막아 둔다)
+    monkeypatch.setattr(an, "analyze", lambda *a, **k: None)
+    client.post("/ideas/5", data={"title": "고친 제목"})
+    assert "낡음" in client.get("/ideas/5").text
+    # 보관 ↔ 되살리기
+    r = client.post("/ideas/5/archive", follow_redirects=False)
+    assert r.status_code == 303
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is False
+    assert "되살리기" in client.get("/ideas/5").text and "보관됨" in client.get("/ideas").text
+    client.post("/ideas/5/archive")
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is True

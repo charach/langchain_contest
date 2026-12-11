@@ -1,6 +1,7 @@
 """탐색 에이전트 흐름을 가짜 모델로 돌린다 (네트워크·키 없음).
 
 서버 검증 실패 → 자동 거절 → 다시 제안 → 승인 대기 → 승인 → 아이디어 등록 → 최종 출력·judge·비용 기록.
+기본(자동 승인) 모드는 test_explore_auto_approve가 본다.
 """
 
 import json
@@ -74,6 +75,7 @@ def setup(temp_dsn, monkeypatch):
                   "(10, 'bridge', 'funding_news', 'u1', 'h1', 'Larridin raises', %s)", (Jsonb({"body": BODY}),))
         c.execute("INSERT INTO mentions (item_id, idx, company_id, decision) VALUES (10, 0, 1, 'kept')")
     settings = config.load()
+    settings["agent"]["auto_approve"] = False   # 아래 테스트는 사람 승인 모드. 자동 승인은 따로 본다
     with infra(settings) as inf:
         yield settings, inf, temp_dsn
 
@@ -130,6 +132,30 @@ def test_explore_judge_retry_then_approve(setup):
         assert c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0] == 1
     assert action == "card" and data["judge"]["passed"]
     assert len(data["invocations"]) == 3 and float(cost) > 0
+
+
+def test_explore_auto_approve(setup):
+    """기본 모드: judge를 통과한 제안은 서버가 자동 승인하고 같은 실행에서 끝까지 간다."""
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    SCRIPT[:] = [
+        _tool("propose_idea", {"card": _card("Sequoia led the round for Larridin")}),   # 원문에 없는 인용 → 자동 거절
+        _tool("propose_idea", {"card": _card("measures AI spend and outcomes")}),      # 통과 → 자동 승인
+        _msg([{"type": "text", "text": json.dumps(_card("measures AI spend and outcomes"), ensure_ascii=False)}]),
+    ]
+    run_id = Runner(settings, inf).start_explore(1)
+    with psycopg.connect(dsn) as c:
+        acts = c.execute("SELECT kind, status, data->'auto_decision'->>'type' FROM agent_actions "
+                         "WHERE run_id = %s ORDER BY id", (run_id,)).fetchall()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+        ideas = c.execute("SELECT source, active, data->>'candidate', data->>'title' FROM ideas").fetchall()
+        ev = c.execute("SELECT count(*) FROM events WHERE kind = 'validate' AND status = 'pending'").fetchone()[0]
+        proposed = c.execute("SELECT count(*) FROM agent_actions WHERE status = 'proposed'").fetchone()[0]
+    assert acts == [("idea", "rejected", "reject"), ("idea", "approved", "approve")]
+    assert action == "card" and proposed == 0
+    assert ideas == [("agent", True, "false", "AI 비용 대시보드")]   # 바로 내 아이디어가 된다
+    assert ev == 1                                                    # 검증은 한 번만 대기에 들어간다
+    assert "승인되어 내 아이디어로 등록됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
 
 
 def _memo(url="https://example.com/a"):

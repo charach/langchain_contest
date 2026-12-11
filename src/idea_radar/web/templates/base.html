@@ -29,14 +29,16 @@
 
   <nav class="menu">
     <a href="/"{% if page == 'cards' %} aria-current="page"{% endif %}>
-      <span>카드함</span>{% if nav.cards %}<span class="pill" title="승인 대기 중인 카드 후보">{{ nav.cards }}</span>{% endif %}<span class="hint">g c</span>
+      <span>카드함</span>{% if manual_approval and nav.cards %}<span class="pill" title="승인 대기 중인 카드 후보">{{ nav.cards }}</span>{% endif %}<span class="hint">g c</span>
     </a>
     <a href="/ideas"{% if page == 'ideas' %} aria-current="page"{% endif %}>
       <span>내 아이디어</span>{% if nav.ideas %}<span class="pill" title="내 아이디어 목록">{{ nav.ideas }}</span>{% endif %}<span class="hint">g i</span>
     </a>
+    {% if manual_approval or nav.pending %}
     <a href="/pending"{% if page == 'pending' %} aria-current="page"{% endif %}>
       <span>승인 대기</span>{% if nav.pending %}<span class="pill">{{ nav.pending }}</span>{% endif %}<span class="hint">g p</span>
     </a>
+    {% endif %}
     <a href="/runs"{% if page in ('runs', 'run') %} aria-current="page"{% endif %}>
       <span>기록</span><span class="hint">g r</span>
     </a>
@@ -59,9 +61,11 @@
     <span class="cap">단축키</span>
     <dl class="keys">
       <dt>j / k</dt><dd>다음 · 이전</dd>
+      {% if manual_approval %}
       <dt>a</dt><dd>승인</dd>
       <dt>e</dt><dd>고쳐서 승인</dd>
       <dt>r</dt><dd>거절</dd>
+      {% endif %}
       <dt>b</dt><dd>북마크</dd>
       <dt>s</dt><dd>넘기기</dd>
       <dt>/</dt><dd>검색</dd>

@@ -77,12 +77,22 @@ agent:
   langsmith_project: idea-radar
   user_id: me                # /memories/ 구분용 (사용자 1명)
   pre_validate: true         # 카드가 후보 초안을 달고 나가면 승인 전에 미리 검증한다 (PLAN 12-10 결정)
+  auto_approve: true         # judge를 통과한 제안을 서버가 사람 대신 승인한다 (PLAN 12-11 결정). false면 승인 대기 화면에서 사람이 결정
   effort: {explore: medium, validate: high, watch: medium, red_team: medium}
   max_tokens: 16000
   model_call_limit: {explore: 12, validate: 40, watch: 10, red_team: 12}   # thread당 모델 호출 상한
   web_search_max_uses: 5     # 검증 1회당 (메인)
   red_team_web_search_max_uses: 2
   estimate_usd: {explore: 0.5, validate: 4.0, watch: 0.5}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치
+
+# 아이디어 분석 (DESIGN §2 ②-1): 내 DB만 보고 쓰는 줄글. Messages API 1회
+analysis:
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 8000
+  max_companies: 600         # 판정 통과 회사, 최근 순
+  estimate_usd: 0.15         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
+  cycle_limit: 10            # 회차마다 채우는 최대 건수
 
 # 단가 (USD / 100만 토큰, 2026-12-10 claude-api 스킬 기준). 캐시 쓰기는 5분 1.25배·1시간 2배, 읽기는 아래 값
 pricing:

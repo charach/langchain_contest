@@ -42,12 +42,12 @@
 {# 제안 상태: 내 결정은 채움, 서버가 자동으로 한 것은 점선 #}
 {% macro status_badge(s, auto=False) -%}
   {% if auto %}<span class="b bold b-drop-dash">자동 거절</span>
-  {% else %}{% set m = {'proposed': ('b-support', '승인 대기'), 'approved': ('b-go', '승인'), 'edited': ('b-go-o', '고쳐서 승인'), 'rejected': ('b-drop', '거절'), 'done': ('b-go', '반영됨')}.get(s, ('', s)) %}<span class="b bold {{ m[0] }}">{{ m[1] }}</span>{% endif %}
+  {% else %}{% set m = {'proposed': ('b-support', '승인 대기'), 'approved': ('b-go', '승인' if manual_approval else '자동 등록'), 'edited': ('b-go-o', '고쳐서 승인'), 'rejected': ('b-drop', '거절'), 'done': ('b-go', '반영됨')}.get(s, ('', s)) %}<span class="b bold {{ m[0] }}">{{ m[1] }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro card_state(st) -%}
   {% if st == 'pending' %}<span class="b b-accent">승인 대기</span>
-  {% elif st == 'approved' %}<span class="b b-go">승인</span>
+  {% elif st == 'approved' %}<span class="b b-go">{{ '승인' if manual_approval else '내 아이디어로 등록' }}</span>
   {% elif st == 'rejected' %}<span class="b b-drop">거절</span>{% endif %}
 {%- endmacro %}
 

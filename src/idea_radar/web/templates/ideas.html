@@ -15,17 +15,101 @@
   </form>
 {% endmacro %}
 
+{% macro idea_tabs(cur) %}
+  <nav class="utabs" aria-label="보기">
+    <a href="/ideas/{{ idea.id }}"{% if cur == 'analysis' %} aria-selected="true"{% endif %}>분석</a>
+    <a href="/ideas/{{ idea.id }}?view=memo"{% if cur == 'memo' %} aria-selected="true"{% endif %}>검증 메모</a>
+    <a href="/ideas/{{ idea.id }}?view=trace"{% if cur == 'trace' %} aria-selected="true"{% endif %}>추론 과정 <span class="mono">{{ runs | length }}회 실행</span></a>
+  </nav>
+{% endmacro %}
+
+{# 아이디어 상세 머리 (분석·검증 메모 탭 공통) #}
+{% macro idea_head(cur) %}
+  {% set d = data %}
+  <div class="dhead loose">
+    <div class="dtitle-row">
+      <h2>{{ d.title or '제목 없음' }}</h2>
+      <a class="btn sm" href="#edit">고치기</a>
+      {% if not d.candidate or idea.active %}
+      <form method="post" action="/ideas/{{ idea.id }}/archive" class="inline">
+        <button class="btn sm ghost" title="{{ '감시·탐색 기준에서 뺀다' if idea.active else '다시 감시·탐색 기준에 넣는다' }}">{{ '보관' if idea.active else '되살리기' }}</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="dtop">
+      {% if from_card %}<span>출처 카드 <a href="/?run={{ from_card.run_id }}">{{ from_card.display_name }}</a></span> ·{% endif %}
+      <span>{{ '에이전트 제안' if idea.source == 'agent' else '직접 등록' }}</span>
+      {% if not idea.active and d.candidate %}<span class="b b-dash">{{ '거절한 후보' if d.rejected else '카드 후보 · 승인 전 미리 검증' }}</span>
+      {% elif not idea.active %}<span class="b b-line">보관됨</span>{% endif %}
+      <span>· 고치면 다시 분석·검증한다</span>
+      <span class="push mono xs">아이디어 {{ idea.id }} · {{ idea.updated_at | kst('%m.%d %H:%M') }}</span>
+    </div>
+    {{ idea_tabs(cur) }}
+  </div>
+  <details class="more" id="edit">
+    <summary>고치기 <span class="muted">· 고치면 분석을 다시 쓰고 다시 검증하도록 대기에 넣는다</span></summary>
+    {{ idea_form('/ideas/' ~ idea.id, d, '저장하고 다시 분석·검증') }}
+  </details>
+{% endmacro %}
+
+{# 내 아이디어 · 분석 (줄글, 기본 탭) #}
+{% macro analysis_view() %}
+  {% set a = analysis %}
+  <article class="detail roomy" data-scope id="analysis">
+    {{ idea_head('analysis') }}
+    {% if analyzing %}
+      <div class="status-bar" role="status"><span class="spinner" aria-hidden="true"></span><strong>분석 중</strong>
+        <span>내 DB의 회사 목록과 비교해 줄글을 쓰고 있다 (몇십 초). 새로고침하면 보인다.</span></div>
+    {% elif a and a.stale %}
+      <div class="status-bar" role="status"><span class="b b-line">낡음</span><span>아이디어를 고친 뒤의 분석이 아니다. 다음 회차에 다시 쓴다.</span></div>
+    {% elif data.analysis_error and not a %}
+      <div class="status-bar" role="status"><span class="b b-drop-dash">분석 실패</span><span class="small">{{ data.analysis_error }}</span></div>
+    {% endif %}
+
+    {% if a %}
+      {% for sec in a.sections %}
+        <section class="sec an-sec">
+          <h3 class="sec-h">{{ sec.label }}</h3>
+          <p class="prose">{% for pt in sec.parts %}{% if pt.ref %}<a class="fn" href="#an-ref-{{ pt.ref }}" title="{{ (a.refs[pt.ref - 1].display_name) }}">{{ pt.ref }}</a>{% else %}{{ pt.text }}{% endif %}{% endfor %}</p>
+        </section>
+      {% endfor %}
+      {% if a.refs %}
+      <section class="sec tight">
+        <h3 class="sec-h">언급한 회사 <span class="muted">{{ a.refs | length }}</span></h3>
+        <div class="tbl">
+          <table class="an-refs">
+            <thead><tr><th scope="col">#</th><th scope="col">회사</th><th scope="col">주제</th><th scope="col">나라</th><th scope="col">한 줄 아이템</th></tr></thead>
+            <tbody>
+              {% for r in a.refs %}
+                <tr id="an-ref-{{ r.n }}"><td class="mono">{{ r.n }}</td>
+                  <td>{% set u = r.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ r.display_name }}</a>{% else %}{{ r.display_name }}{% endif %}</td>
+                  <td class="small">{{ r.theme or '' }}</td><td class="mono small">{{ r.country or '' }}</td><td class="small">{{ r.one_liner or '' }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+      <footer class="dfoot">
+        <span class="mono small">{{ a.model }} · 회사 {{ a.companies }}곳과 비교 · {{ a.cost_usd | usd(3) }}{% if a.at %} · {{ a.at[:16] | replace('T', ' ') }} UTC{% endif %}</span>
+        {% if a.warnings %}<span class="small muted" title="{{ a.warnings | join(' / ') }}">서버 검사 경고 {{ a.warnings | length }}</span>{% endif %}
+        <form method="post" action="/ideas/{{ idea.id }}/analyze" class="inline"><button class="btn sm"{% if analyzing %} disabled{% endif %}>다시 분석</button></form>
+      </footer>
+    {% elif not analyzing %}
+      {{ ui.empty('아직 분석이 없다', '내 DB의 회사들과 비교해 비슷한 서비스·좋은 점·추천을 줄글로 쓴다.') }}
+      <form method="post" action="/ideas/{{ idea.id }}/analyze" class="inline"><button class="btn ink">지금 분석</button></form>
+    {% endif %}
+  </article>
+{% endmacro %}
+
 {# 내 아이디어 · 추론 과정 (전체 폭) #}
 {% macro trace_view() %}
   {% set d = data %}
-  <a class="back" href="/ideas/{{ idea.id }}">← 내 아이디어</a>
+  <a class="back" href="/ideas/{{ idea.id }}?view=memo">← 검증 메모</a>
   <article class="detail roomy" data-scope>
     <div class="dhead loose">
       <div class="dtitle-row"><h2>{{ d.title or '제목 없음' }}</h2></div>
-      <nav class="utabs" aria-label="보기">
-        <a href="/ideas/{{ idea.id }}">검증 메모</a>
-        <a href="/ideas/{{ idea.id }}?view=trace" aria-selected="true">추론 과정 <span class="mono">{{ runs | length }}회 실행</span></a>
-      </nav>
+      {{ idea_tabs('trace') }}
     </div>
 
     {% if sel %}
@@ -67,24 +151,7 @@
   {% set memo_props = pending | selectattr('kind', 'equalto', 'memo') | list %}
   {% set shown_memo = memo or (memo_props[0].data.args.memo if memo_props else None) %}
   <article class="detail roomy" data-scope id="memo">
-    <div class="dhead loose">
-      <div class="dtitle-row">
-        <h2>{{ d.title or '제목 없음' }}</h2>
-        <a class="btn sm" href="#edit">고치기</a>
-      </div>
-      <div class="dtop">
-        {% if from_card %}<span>출처 카드 <a href="/?run={{ from_card.run_id }}">{{ from_card.display_name }}</a></span> ·{% endif %}
-        <span>{{ '에이전트 제안' if idea.source == 'agent' else '직접 등록' }}</span>
-        {% if not idea.active and d.candidate %}<span class="b b-dash">{{ '거절한 후보' if d.rejected else '카드 후보 · 승인 전 미리 검증' }}</span>
-        {% elif not idea.active %}<span class="b b-line">보관됨</span>{% endif %}
-        <span>· 고치면 다시 검증한다</span>
-        <span class="push mono xs">아이디어 {{ idea.id }} · {{ idea.updated_at | kst('%m.%d %H:%M') }}</span>
-      </div>
-      <nav class="utabs" aria-label="보기">
-        <a href="/ideas/{{ idea.id }}" aria-selected="true">검증 메모</a>
-        <a href="/ideas/{{ idea.id }}?view=trace">추론 과정 <span class="mono">{{ runs | length }}회 실행</span></a>
-      </nav>
-    </div>
+    {{ idea_head('memo') }}
 
     {% set queued = events | selectattr('kind', 'equalto', 'validate') | selectattr('status', 'in', ['pending', 'running']) | list %}
     {% if queued %}
@@ -92,10 +159,6 @@
         <span>{{ queued[0].created_at | kst('%m.%d %H:%M') }}에 넣음 ({{ {'manual': '직접 등록', 'edited': '고침'}.get(queued[0].data.reason, queued[0].data.reason or '') }}). 다음 에이전트 실행에서 주간 예산 안에서 돈다.</span></div>
     {% endif %}
 
-    <details class="more" id="edit">
-      <summary>고치기 <span class="muted">· 고치면 메모는 그대로 두고 다시 검증하도록 대기에 넣는다</span></summary>
-      {{ idea_form('/ideas/' ~ idea.id, d, '저장하고 다시 검증') }}
-    </details>
 
     {% for p in pending %}
       <section class="proposal" id="action-{{ p.id }}" aria-label="승인 대기 제안">
@@ -127,7 +190,7 @@
             <div class="stack">{{ ui.memo_verdict(pm, anchor='p' ~ p.id) }}{{ ui.memo_body(pm, items, companies, web_titles, anchor='p' ~ p.id) }}</div>
           </details>
         {% endif %}
-        {{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '#action-' ~ p.id, busy.get(p.run_id)) }}
+        {{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '?view=memo#action-' ~ p.id, busy.get(p.run_id)) }}
       </section>
     {% endfor %}
 
@@ -182,7 +245,7 @@
   <div class="ph-text">
     <h1>내 아이디어</h1>
     <p class="sub">아이디어 <strong>{{ ideas | length }}</strong>
-      · 승인 대기 <strong>{{ ideas | sum(attribute='pending') }}</strong>
+      {% if manual_approval %}· 승인 대기 <strong>{{ ideas | sum(attribute='pending') }}</strong>{% endif %}
       · 검증 대기·중 <strong>{{ ideas | selectattr('validate_status', 'in', ['pending', 'running']) | list | length }}</strong></p>
   </div>
   <label class="search">
@@ -194,8 +257,8 @@
 </header>
 
 <details class="more" id="new">
-  <summary>직접 등록 <span class="muted">· 저장하면 검증 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다)</span></summary>
-  {{ idea_form('/ideas', None, '등록하고 검증 대기에 넣기') }}
+  <summary>직접 등록 <span class="muted">· 저장하면 바로 분석(줄글, 몇십 초)을 쓰고, 검증은 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다)</span></summary>
+  {{ idea_form('/ideas', None, '등록하고 분석하기') }}
 </details>
 
 <div class="split">
@@ -223,8 +286,10 @@
     {% endif %}
   </section>
 
-  {% if detail %}
+  {% if detail and view == 'memo' %}
     {{ memo_view() }}
+  {% elif detail %}
+    {{ analysis_view() }}
   {% else %}
     <div class="detail">{{ ui.empty('고른 아이디어가 없다', '왼쪽 목록에서 고르거나 직접 등록한다.') }}</div>
   {% endif %}

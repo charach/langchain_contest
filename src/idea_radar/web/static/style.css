@@ -666,3 +666,13 @@ table.heat tfoot td, table.heat tfoot th { color: var(--ink-muted); font-size: 1
 table.an-list { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.an-list th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.an-list td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; line-height: 1.45; }
+
+/* ── 아이디어 분석 탭 (줄글 + 각주 회사) ── */
+.an-sec .prose { font-size: 15.5px; line-height: 1.8; color: var(--ink); white-space: pre-line; }
+a.fn { display: inline-block; min-width: 1.4em; margin: 0 1px; padding: 0 3px; font-size: 11px; line-height: 1.5; vertical-align: super;
+  text-align: center; text-decoration: none; color: var(--ink-2); background: var(--line-soft); border-radius: 4px; font-family: var(--mono, monospace); }
+a.fn:hover, a.fn:focus-visible { color: #fff; background: var(--ink); }
+table.an-refs { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.an-refs th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.an-refs td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; line-height: 1.45; }
+table.an-refs tr:target td { background: var(--line-soft); }

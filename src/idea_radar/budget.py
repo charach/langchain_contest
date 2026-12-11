@@ -1,7 +1,7 @@
 """주간 예산 장치와 비용 계산.
 
 배치를 제출하기 전과 에이전트를 실행하기 전에 반드시 `require()`를 거친다 (CLAUDE.md).
-주간 = 최근 7일 (배치 제출 시각, 에이전트 실행 시작 시각 기준).
+주간 = 최근 7일 (배치 제출 시각, 에이전트 실행 시작 시각, 단건 호출 시각 기준).
 """
 
 from __future__ import annotations
@@ -82,6 +82,7 @@ def spent_last_7_days(conn: psycopg.Connection) -> float:
         """
         SELECT coalesce((SELECT sum(cost_usd) FROM llm_batches WHERE submitted_at > now() - interval '7 days'), 0)
              + coalesce((SELECT sum(cost_usd) FROM agent_runs WHERE started_at > now() - interval '7 days'), 0)
+             + coalesce((SELECT sum(cost_usd) FROM llm_calls WHERE created_at > now() - interval '7 days'), 0)
         """
     ).fetchone()
     return float(row[0])

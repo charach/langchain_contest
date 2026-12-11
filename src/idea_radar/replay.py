@@ -6,7 +6,7 @@ examples/scenario.yaml의 단계를 차례로 돈다. LLM 호출은 환경 변�
 - IDEA_RADAR_LLM_MODE=record: 실제 API를 부르며 응답을 녹화
 - IDEA_RADAR_LLM_MODE=replay: 녹화 파일만으로 재생 (키 없이)
 
-승인은 시나리오의 approve 단계가 사람 대신 한다 (마지막 run의 대기 제안을 모두 승인).
+승인은 기본이 judge 통과 시 자동이다. 사람 승인 모드(agent.auto_approve: false)에서는 시나리오의 approve 단계가 사람 대신 한다.
 """
 
 from __future__ import annotations

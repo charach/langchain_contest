@@ -174,7 +174,7 @@
       {% set vk = {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(pv.memo.verdict) if pv.memo else None %}
       <section class="prebox{{ ' v-' ~ vk if vk }}">
         <div class="pb-main">
-          <div class="pb-head"><span class="pb-label">{{ '검증 결과' if pv.active else '미리 검증 결과' }}</span>
+          <div class="pb-head"><span class="pb-label">{{ '검증 결과' if pv.active or not manual_approval else '미리 검증 결과' }}</span>
             {% if pv.memo %}<span class="pb-verdict v-{{ vk }}"><span class="vdot" aria-hidden="true"></span>{{ pv.memo.verdict }}</span>
               {% if pv.memo_pending %}<span class="b b-accent">메모 승인 대기</span>{% endif %}
             {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>검증 중…</span>
@@ -185,7 +185,7 @@
           {% if pv.memo and pv.memo.condition %}<span class="pb-text">{{ pv.memo.condition }}</span>
           {% elif pv.state == 'pending' and not pv.memo %}<span class="pb-text small">다음 회차에 주간 예산 안에서 돈다.</span>{% endif %}
         </div>
-        <a class="btn" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a>
+        <a class="btn" href="/ideas/{{ pv.idea_id }}?view=memo">메모 보기 →</a>
       </section>
     {% endif %}
 
@@ -207,7 +207,7 @@
 <header class="ph">
   <div class="ph-text">
     <h1>카드함</h1>
-    <p class="sub">카드 <strong>{{ cards | length }}</strong> · 침묵·보류 <strong>{{ quiet | length }}</strong> · 승인 대기 <strong>{{ tab_counts.pending }}</strong>{% if skipped %} · 넘김 <strong>{{ skipped | length }}</strong>{% endif %}{% if running %} · 진행 중 <strong>{{ running }}</strong>{% endif %}</p>
+    <p class="sub">카드 <strong>{{ cards | length }}</strong> · 침묵·보류 <strong>{{ quiet | length }}</strong>{% if manual_approval %} · 승인 대기 <strong>{{ tab_counts.pending }}</strong>{% endif %}{% if skipped %} · 넘김 <strong>{{ skipped | length }}</strong>{% endif %}{% if running %} · 진행 중 <strong>{{ running }}</strong>{% endif %}</p>
   </div>
   <label class="search">
     <span>검색</span>
@@ -218,7 +218,7 @@
 
 <div class="toolbar ruled">
   <nav class="seg" aria-label="상태">
-    {% for k, label in CARD_STATUS.items() %}
+    {% for k, label in CARD_STATUS.items() if manual_approval or k == 'all' %}
       <a href="/{{ qs(filters, status=('' if k == 'all' else k), run=None) }}"{% if status == k %} aria-selected="true"{% endif %}>{{ label }} {{ tab_counts[k] }}</a>
     {% endfor %}
     <a href="/{{ qs(filters, status='skipped', run=None) }}"{% if status == 'skipped' %} aria-selected="true"{% endif %} title="넘기기·이미 앎으로 치운 카드. 비슷한 것은 다음부터 침묵한다">넘긴 카드·이미 앎 {{ tab_counts.skipped }}</a>

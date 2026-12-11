@@ -3,7 +3,7 @@
 갓 투자받은 해외 스타트업에서 내 창업 아이템을 찾아 주는 개인 에이전트.
 2026 LangChain Personal Agent Hackathon 출품작.
 
-수집을 허가한 해외 현지 매체(일본·중국·싱가포르·프랑스·네덜란드·중동 등)의 투자 소식과 피칭·해커톤 수상작을 모은다. 그중 작은 팀이 만들 수 있고 나에게 신박한 아이템만 골라 **인사이트 카드**와 **내 아이디어 후보**로 만든다. 그 아이디어를 Deep Agent가 가설·증거·반론·자기 점검 순서로 **검증 메모**까지 쓰고, 이후 들어오는 회사가 어느 가설을 흔드는지 지켜본다. 내 아이디어 목록이나 메모를 바꾸는 일은 모두 사람이 승인한 뒤에만 한다.
+수집을 허가한 해외 현지 매체(일본·중국·싱가포르·프랑스·네덜란드·중동 등)의 투자 소식과 피칭·해커톤 수상작을 모은다. 그중 작은 팀이 만들 수 있고 나에게 신박한 아이템만 골라 **인사이트 카드**와 **내 아이디어**로 만든다. 아이디어마다 내 DB의 회사들과 비교한 **분석**(비슷한 서비스·좋은 점·추천, 줄글)을 바로 쓰고, Deep Agent가 가설·증거·반론·자기 점검 순서로 **검증 메모**까지 쓴 뒤, 이후 들어오는 회사가 어느 가설을 흔드는지 지켜본다. 에이전트가 내 아이디어 목록이나 메모를 바꾸려면 서버 검사(judge)를 통과해야 하고, 통과하면 자동으로 반영된다 (`agent.auto_approve: false`면 사람이 승인).
 
 ## 상태
 
@@ -21,7 +21,8 @@ uv run idea-radar import-go      # Go 장부 사본(go_ledger DB)에서 허가 �
 uv run idea-radar set-profile    # data/profile.yaml(예시: config/profile.example.yaml)을 DB에 넣기
 uv run idea-radar explore <company_id>   # 탐색 에이전트 1회 (주간 예산 확인 후)
 uv run idea-radar validate <idea_id>     # 검증 에이전트 1회 (주간 예산 확인 후)
-uv run idea-radar pending                # 승인 대기 목록
+uv run idea-radar analyze [<idea_id>]    # 아이디어 분석(줄글, 내 DB만). 기본은 분석이 없거나 낡은 것
+uv run idea-radar pending                # 승인 대기 목록 (사람 승인 모드)
 uv run idea-radar decide <action_id> approve|reject|edit [--message ...] [--args-file ...]
 uv run idea-radar collect [--only a,b]   # 허가 소스 수집 → 중복·상태 → 사전 차단 → 원문 보강
 uv run idea-radar pipeline-run           # A 추출 → C 추천 → B 소개·한국 비교 (배치, 예산 확인 후)
@@ -29,7 +30,7 @@ uv run idea-radar pipeline-status        # 배치·대기 건수 (API 호출 없
 uv run idea-radar themes [--rebuild]     # 판정 통과 회사의 한 줄 요약을 아이템 주제로 묶기 (분석 화면용, 배치)
 uv run idea-radar match-watch            # 검증 메모의 감시 키워드로 감시 이벤트
 uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감시)를 예산 안에서 처리
-uv run idea-radar cycle [--no-agent]     # 위 넷을 한 회차로 차례로
+uv run idea-radar cycle [--no-agent]     # 수집 → 배치 → 감시 매칭 → 이벤트 → 분석을 한 회차로 차례로
 uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090 (분석: /analysis)
 uv run idea-radar eval-export explore|overlap|pairwise   # 라벨 파일 → eval-run
 uv run idea-radar export-runs            # 실행 기록 JSON (DB + LangSmith trace 사본)

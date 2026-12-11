@@ -13,6 +13,7 @@ import json
 import logging
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -29,7 +30,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import budget, config, profile
+from .. import analysis, budget, config, profile
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import agentstate, data
 from .feedback import LangSmith
@@ -173,6 +174,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     settings = settings or config.load()
     tracing = config.setup_tracing(settings)          # langsmith가 환경 변수를 읽기 전에
     templates = make_templates()
+    # 자동 승인 모드(기본)에서는 승인 대기 메뉴·승인 버튼·승인 상태 필터를 그리지 않는다 (DESIGN §2 공통 규칙)
+    templates.env.globals["manual_approval"] = not settings["agent"].get("auto_approve", True)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -186,10 +189,12 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             app.state.runner = runner
             app.state.ls = ls
             app.state.jobs = Jobs(runner.decide, ls.send_decision)
+            app.state.analyzer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analyze")
             try:
                 yield
             finally:
                 app.state.jobs.shutdown()
+                app.state.analyzer.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="아이디어 레이더", lifespan=lifespan if open_infra else None,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -199,6 +204,28 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     def conn():
         return app.state.inf.app_pool.connection()
+
+    # ── 아이디어 분석: 등록·수정 직후 백그라운드로 한 건씩 (DESIGN §2 ②-1) ──
+    analyzing: set[int] = set()
+    analyzing_lock = threading.Lock()
+
+    def queue_analysis(idea_id: int) -> bool:
+        with analyzing_lock:
+            if idea_id in analyzing:
+                return False
+            analyzing.add(idea_id)
+
+        def work():
+            try:
+                with conn() as c:
+                    analysis.analyze(c, settings, idea_id)
+            except Exception:  # noqa: BLE001 — 사유는 ideas.data.analysis_error에 남는다
+                log.exception("아이디어 %s 분석 실패", idea_id)
+            finally:
+                with analyzing_lock:
+                    analyzing.discard(idea_id)
+        app.state.analyzer.submit(work)
+        return True
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
         with conn() as c:
@@ -384,7 +411,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         if idea_id is not None and d is None:
             raise HTTPException(404, "아이디어 없음")
         ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None,
-                               "view": "trace" if view == "trace" and d is not None else "memo"}
+                               "view": view if view in ("memo", "trace") and d is not None else "analysis"}
         if d is not None:
             runs = d["runs"]
             sel = next((r for r in runs if r["id"] == run), None) if run else None
@@ -392,7 +419,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             # 판단 단계(체크포인트 이력)는 추론 과정 탭에서만 읽는다. 메모 탭은 쓰지 않는데 무겁다.
             info = (thread_info(sel["task"], (sel["data"] or {}).get("thread_id"), steps=True)
                     if sel and ctx["view"] == "trace" else thread_info(None, None))
-            ctx.update(d, sel=sel, thread=info, busy=app.state.jobs.active_for_runs())
+            ctx.update(d, sel=sel, thread=info, busy=app.state.jobs.active_for_runs(),
+                       analyzing=idea_id in analyzing)
         return render(request, "ideas.html", ctx)
 
     @app.get("/ideas", response_class=HTMLResponse)
@@ -420,7 +448,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                           (idea_id, Jsonb({"reason": "manual"})))
                 return idea_id
         idea_id = await run_in_threadpool(work)
-        return _redirect(f"/ideas/{idea_id}", msg="등록함. 검증 대기에 넣었다")
+        queue_analysis(idea_id)
+        return _redirect(f"/ideas/{idea_id}", msg="등록함. 분석을 쓰는 중이고, 검증 대기에 넣었다")
 
     @app.get("/ideas/{idea_id}", response_class=HTMLResponse)
     def idea_page(idea_id: int, request: Request, run: int | None = None, view: str = ""):
@@ -448,8 +477,32 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                               (idea_id, Jsonb({"reason": "edited"})))
                 return not queued
         added = await run_in_threadpool(work)
+        queue_analysis(idea_id)
         return _redirect(f"/ideas/{idea_id}",
-                         msg="고침. 다시 검증하도록 대기에 넣었다" if added else "고침. 이미 검증 대기 중이다")
+                         msg="고침. 분석을 다시 쓰고, 다시 검증하도록 대기에 넣었다" if added
+                         else "고침. 분석을 다시 쓴다. 검증은 이미 대기 중이다")
+
+    @app.post("/ideas/{idea_id}/analyze")
+    async def idea_analyze(idea_id: int, request: Request):
+        check_origin(request)
+        queued = queue_analysis(idea_id)
+        return _redirect(f"/ideas/{idea_id}", msg="분석을 쓰는 중이다 (몇십 초)" if queued else "이미 분석 중이다")
+
+    @app.post("/ideas/{idea_id}/archive")
+    async def idea_archive(idea_id: int, request: Request):
+        """보관 ↔ 되살리기. 보관하면 감시·탐색 기준에서 빠진다 (DESIGN §2 ②)."""
+        check_origin(request)
+
+        def work():
+            with conn() as c:
+                row = c.execute("UPDATE ideas SET active = NOT active, updated_at = now() WHERE id = %s "
+                                "AND coalesce((data->>'candidate')::boolean, false) = false RETURNING active",
+                                (idea_id,)).fetchone()
+                if row is None:
+                    raise HTTPException(404, "아이디어 없음")
+                return row[0]
+        active = await run_in_threadpool(work)
+        return _redirect(f"/ideas/{idea_id}", msg="되살림" if active else "보관함. 감시·탐색 기준에서 빠진다")
 
     # ── 승인 대기 ──
 

@@ -290,6 +290,29 @@ def judge_watch(conn: psycopg.Connection, out: WatchOutput, company_id: int, ide
     return res
 
 
+# ── 아이디어 분석 (DESIGN §2 ②-1) ──
+
+ANALYSIS_FIELDS = ("similar", "strengths", "recommend")
+CITE = re.compile(r"\[C(\d+)\]")
+
+
+def check_analysis(out: dict, known_ids: set[int]) -> tuple[dict, JudgeResult]:
+    """분석 줄글의 회사 인용 [C숫자]가 입력으로 준 회사 목록에 있는지 본다.
+    없는 id는 글에서 지우고 경고로 남긴다 (글은 살린다). 단락이 비면 실패."""
+    res = JudgeResult()
+    clean: dict = {}
+    for f in ANALYSIS_FIELDS:
+        text = (out.get(f) or "").strip()
+        if not text:
+            res.fail(f"{f} 단락이 비어 있음")
+        unknown = sorted({int(n) for n in CITE.findall(text)} - known_ids)
+        if unknown:
+            res.warnings.append(f"{f}: 장부 목록에 없는 회사 id {unknown}를 지움")
+            text = CITE.sub(lambda m: m.group(0) if int(m.group(1)) in known_ids else "", text)
+        clean[f] = text
+    return clean, res
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # 판정 규칙: A단계 추출 → kept / discarded(사유) / kr_index (DESIGN §4 판정 규칙 1–8)
 # 배치 파이프라인(src/idea_radar/pipeline)이 쓴다. Go 레이더 internal/judge를 옮겼다.

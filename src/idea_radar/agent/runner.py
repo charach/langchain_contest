@@ -167,6 +167,7 @@ class Runner:
         requests = intr.value["action_requests"]
         pending: list[dict] = []
         any_human = False
+        auto_approve = self.s["agent"].get("auto_approve", True)
         for idx, req in enumerate(requests):
             name, args = req["name"], req["args"]
             entry: dict[str, Any] = {"index": idx, "tool": name, "args": _jsonable(args),
@@ -224,16 +225,21 @@ class Runner:
             else:
                 entry["kind"] = "memory"
                 entry["auto_decision"] = {"type": "reject", "message": f"{name}은(는) 이 작업에서 승인하지 않는다."}
+            if "auto_decision" not in entry and auto_approve:
+                # 서버 검사를 통과한 제안은 사람 대신 승인한다 (DESIGN §2 공통 규칙, 2026-12-11)
+                entry["auto_decision"] = {"type": "approve"}
+                entry["auto_approved"] = True
             any_human = any_human or "auto_decision" not in entry
             pending.append(entry)
 
         for e in pending:
-            status = "rejected" if "auto_decision" in e else "proposed"
+            auto = e.get("auto_decision")
+            status = "proposed" if auto is None else ("approved" if auto["type"] == "approve" else "rejected")
             action_id = _q(self.inf,
                            "INSERT INTO agent_actions (run_id, kind, thread_id, status, decided_at, data) "
-                           "VALUES (%s, %s, %s, %s, CASE WHEN %s = 'rejected' THEN now() END, %s) RETURNING id",
+                           "VALUES (%s, %s, %s, %s, CASE WHEN %s <> 'proposed' THEN now() END, %s) RETURNING id",
                            (run_id, e["kind"], thread_id, status, status, Jsonb(e)))[0][0]
-            if e["kind"] == "idea" and status == "proposed":
+            if e["kind"] == "idea" and status != "rejected":
                 self._pre_validate(run_id, event_id, action_id, e["args"])
 
         if any_human:
@@ -241,8 +247,11 @@ class Runner:
                 _q(self.inf, "UPDATE agent_runs SET action = 'proposal' WHERE id = %s", (run_id,))
             _q(self.inf, "UPDATE events SET status = 'done' WHERE id = %s", (event_id,))
             return
+        if any(e.get("auto_approved") and e["kind"] in PROPOSAL_KINDS for e in pending):
+            _q(self.inf, "UPDATE agent_runs SET action = 'proposal' WHERE id = %s", (run_id,))
         decisions = [e["auto_decision"] for e in pending]
-        self._resume(task, event_id, run_id, thread_id, decisions, auto_rejects + 1)
+        rejected = any(d["type"] == "reject" for d in decisions)
+        self._resume(task, event_id, run_id, thread_id, decisions, auto_rejects + (1 if rejected else 0))
 
     def _pre_validate(self, run_id: int, event_id: int, action_id: int, args: dict) -> None:
         """카드가 후보 초안을 달고 나가면 승인을 기다리지 않고 검증 대기에 넣는다 (DESIGN §2 ③).
@@ -281,9 +290,9 @@ class Runner:
         if not isinstance(out, OUTPUT[task]):
             out = OUTPUT[task].model_validate(out)
         company_id, idea_id = _q(self.inf, "SELECT company_id, idea_id FROM events WHERE id = %s", (event_id,))[0]
-        # 사용자에게 보인 제안(서버가 자동 거절하지 않은 것)이 있었는가
+        # 서버가 자동 거절하지 않은 제안(자동 승인 포함)이 있었는가
         had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind IN ('idea', 'memo', 'memo_patch') "
-                                         "AND data->>'auto_decision' IS NULL", (run_id,)))
+                                         "AND (data->>'auto_decision' IS NULL OR data->'auto_decision'->>'type' = 'approve')", (run_id,)))
         with self.inf.app_pool.connection() as c:
             if task == "explore":
                 res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)

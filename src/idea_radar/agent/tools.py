@@ -133,7 +133,8 @@ def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]
 
 
 def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
-    """승인 도구. interrupt_on으로 묶여 있어 사람이 approve/edit 한 뒤에만 이 함수가 실행된다."""
+    """승인 도구. interrupt_on으로 묶여 있어 approve/edit 뒤에만 이 함수가 실행된다.
+    기본은 서버가 judge로 검사해 자동 승인한다 (agent.auto_approve). false면 사람이 결정한다."""
 
     @tool
     def propose_idea(card: ExploreOutput, runtime: ToolRuntime[Ctx]) -> str:
@@ -160,7 +161,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                 if edited or not covered:
                     c.execute("INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
                               (idea_id, Jsonb({"trigger": "edited" if edited else "approved"})))
-                return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
+                return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
             idea_id = c.execute(
                 "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
                 (Jsonb({**card.idea_draft.model_dump(), "from_run_id": ctx.run_id,
@@ -168,7 +169,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             ).fetchone()[0]
             # 등록된 아이디어는 바로 검증 대기에 넣는다 (DESIGN §2 ③)
             c.execute("INSERT INTO events (kind, idea_id) VALUES ('validate', %s)", (idea_id,))
-        return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
+        return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
 
     @tool
     def save_memo(idea_id: int, memo: ValidateOutput, runtime: ToolRuntime[Ctx]) -> str:
@@ -181,7 +182,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                    WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
                 (Jsonb({**memo.model_dump(), "run_id": ctx.run_id}), idea_id),
             ).rowcount
-        return f"사용자가 승인해 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
+        return f"승인되어 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
 
     @tool
     def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime[Ctx]) -> str:
@@ -196,7 +197,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                    WHERE id = %s AND active""",
                 (Jsonb([entry]), idea_id),
             ).rowcount
-        return f"사용자가 승인해 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
+        return f"승인되어 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
 
     return {"explore": [propose_idea], "validate": [save_memo], "watch": [propose_memo_update]}.get(task, [])
 

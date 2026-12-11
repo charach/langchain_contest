@@ -1,10 +1,8 @@
-# 예제 시나리오: 탐색 → 카드 승인 → 검증 → 메모 승인 → 감시 매칭 → 감시 → 갱신 승인
+# 예제 시나리오: 탐색(카드 → 자동 등록) → 검증(메모 자동 저장) → 감시 매칭 → 감시(변경 자동 반영)
+# 제안은 judge를 통과하면 서버가 자동 승인한다 (agent.auto_approve). 사람 승인 모드에서는 각 실행 뒤에 approve 단계를 넣는다.
 # company_id는 examples/ledger.json의 id다.
 steps:
   - explore: {company_id: 183}
-  - approve:
   - run-events: {kinds: [validate], limit: 1}
-  - approve:
   - match-watch: {days: 3650}
   - run-events: {kinds: [watch], limit: 1}
-  - approve:

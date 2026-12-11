@@ -5,6 +5,7 @@ DB에서 온 글(기사·에이전트 출력)은 템플릿이 이스케이프한
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import psycopg
@@ -329,12 +330,62 @@ def idea_detail(conn: psycopg.Connection, idea_id: int) -> dict | None:
             "LEFT JOIN companies c ON c.id = e.company_id WHERE r.id = %s", (int(data["from_run_id"]),)).fetchone()
 
     return {
+        "analysis": idea_analysis(conn, data),
         "idea": idea, "data": data, "memo": memo, "runs": runs, "pending": pending,
         "proposals": proposals, "events": events, "from_card": from_card,
         "items": items_by_id(conn, {i for i in item_ids if i is not None}),
         "companies": companies_by_id(conn, {c for c in comp_ids if c is not None}),
         "web_titles": web_titles(conn, [r["id"] for r in runs]),
     }
+
+
+# ── 아이디어 분석 (DESIGN §2 ②-1) ──
+
+ANALYSIS_SECTIONS = (("similar", "이미 있거나 비슷한 서비스"), ("strengths", "좋은 점"),
+                     ("recommend", "비슷한 아이디어·참고할 회사 추천"))
+_CITE = re.compile(r"\[C(\d+)\]")
+
+
+def idea_analysis(conn: psycopg.Connection, data: dict) -> dict | None:
+    """분석 줄글을 단락별 조각으로 나눈다. [C숫자]는 각주 번호(처음 나온 순서)로 바꾸고, 각주 회사 표를 만든다.
+    조각: {"text": str} 또는 {"ref": n, "company_id": id}."""
+    from .. import analysis as an
+    a = data.get("analysis")
+    if not a:
+        return None
+    order: list[int] = []
+    sections = []
+    for key, label in ANALYSIS_SECTIONS:
+        text = a.get(key) or ""
+        parts: list[dict] = []
+        pos = 0
+        for m in _CITE.finditer(text):
+            if m.start() > pos:
+                parts.append({"text": text[pos:m.start()]})
+            cid = int(m.group(1))
+            if cid not in order:
+                order.append(cid)
+            parts.append({"ref": order.index(cid) + 1, "company_id": cid})
+            pos = m.end()
+        if pos < len(text):
+            parts.append({"text": text[pos:]})
+        sections.append({"key": key, "label": label, "parts": parts})
+    rows = {r["id"]: r for r in _cur(conn).execute(
+        """
+        SELECT c.id, c.display_name, t.name AS theme, upper(coalesce(c.country, m.country, '')) AS country,
+               m.data->>'one_liner_ko' AS one_liner, i.url
+        FROM companies c
+        LEFT JOIN LATERAL (SELECT item_id, country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
+                           ORDER BY id DESC LIMIT 1) m ON true
+        LEFT JOIN items i ON i.id = m.item_id
+        LEFT JOIN themes t ON t.id = c.theme_id
+        WHERE c.id = ANY(%s)
+        """, (order,)).fetchall()} if order else {}
+    refs = []
+    for n, cid in enumerate(order, 1):
+        r = rows.get(cid) or {"id": cid, "display_name": f"회사 {cid}"}
+        refs.append({**r, "n": n, "url": ledger._url(r.get("url")) if r.get("url") else None})
+    return {**a, "sections": sections, "refs": refs, "stale": an.is_stale(data)}
 
 
 # ── 승인 대기 ──

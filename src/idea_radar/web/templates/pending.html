@@ -101,7 +101,7 @@
       {% set m = a.data.args.memo or {} %}
       {{ ui.memo_verdict(m, anchor='a' ~ a.id) }}
       <p class="counts">가설 {{ (m.hypotheses or []) | length }}개 · 반론 {{ (m.red_team or []) | length }}개 ({{ (m.red_team or []) | selectattr('response', 'equalto', '수용') | list | length }}개 수용) · 다음 실험 {{ (m.next_experiments or []) | length }}개 · 웹 근거 {{ a.data.judge.web_evidence or 0 }}건</p>
-      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}#action-{{ a.id }}">메모 전체 보기 →</a></p>{% endif %}
+      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}?view=memo#action-{{ a.id }}">메모 전체 보기 →</a></p>{% endif %}
     {% elif a.kind == 'memo_patch' %}
       {% set ch = a.data.args.change or {} %}
       {% set mt = ch.match or {} %}
@@ -124,7 +124,7 @@
         {{ ui.source_quote(mt.evidence_quote, items.get(mt.item_id)) }}
       </section>
       {% endif %}
-      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}#action-{{ a.id }}">아이디어에서 보기 →</a></p>{% endif %}
+      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}?view=memo#action-{{ a.id }}">아이디어에서 보기 →</a></p>{% endif %}
     {% else %}
       <section class="sec tight">
         <h3 class="sec-hl">에이전트의 요약</h3>
