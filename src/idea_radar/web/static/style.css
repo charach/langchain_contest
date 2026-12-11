@@ -681,3 +681,48 @@ table.an-refs tr:target td { background: var(--line-soft); }
 .more-link { display: block; padding: 12px 0; text-align: center; font-size: 13px; color: var(--ink-muted); text-decoration: none; }
 .more-link:hover { color: var(--ink); text-decoration: underline; }
 tr.more-row td { border-bottom: 0; }
+.pane { display: contents; }
+
+/* 분석 차트: 뜨는 주제(덤벨) · 금액 분포(로그 점 그림) · 투자 단계(100% 누적 막대) */
+:root { --st-1: #9DAEF5; --st-2: #6A82EC; --st-3: #3D55CE; --st-4: #1F2F8A; --st-other: #C3C8D2; }
+.db-legend, .stk-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-muted); margin: 6px 0 8px; }
+.db-legend span, .stk-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dbell, .strip, .stk { display: flex; flex-direction: column; gap: 2px; }
+.db-row, .stk-row { display: grid; grid-template-columns: minmax(120px, 30%) 1fr 64px; align-items: center; gap: 10px; padding: 4px 8px; margin: 0 -8px; border-radius: var(--r-sm); color: var(--ink); text-decoration: none; }
+.stk-row { grid-template-columns: minmax(110px, 32%) 1fr; }
+.db-row:hover, .stk-row:hover { background: var(--surface-2); color: var(--ink); }
+.db-row.on, .stk-row.on { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }
+.db-l, .stk-l { display: flex; flex-direction: column; min-width: 0; font-size: 14px; line-height: 1.35; }
+.db-row.sig .db-l, .db-row.sig .db-v { font-weight: 700; color: var(--ink); }
+.db-v { font-family: var(--mono); font-size: 12px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.db-t { position: relative; height: 20px; margin: 0 8px; background: linear-gradient(var(--line-soft), var(--line-soft)) 0 50% / 100% 1px no-repeat; }
+.db-seg { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: var(--st-3); }
+.db-seg.down { background: var(--st-other); }
+.db-dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.db-legend .db-dot { position: static; margin: 0; display: inline-block; }
+.db-dot.prior { background: var(--st-1); }
+.db-dot.recent { background: var(--st-3); }
+.st-row { display: grid; grid-template-columns: minmax(110px, 32%) 1fr; align-items: center; gap: 10px; }
+.st-l { display: flex; flex-direction: column; min-width: 0; padding: 4px 0; font-size: 14px; line-height: 1.35; color: var(--ink); text-decoration: none; }
+.st-l:hover { text-decoration: underline; color: var(--ink); }
+.st-l.on { color: var(--accent); font-weight: 700; }
+.st-t { position: relative; height: 30px; margin: 0 6px; background: var(--surface-2); border-radius: var(--r-xs); }
+.st-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--st-2); box-shadow: 0 0 0 1.5px var(--surface); opacity: .85; }
+.st-dot:hover { background: var(--st-4); opacity: 1; z-index: 2; }
+.st-med { position: absolute; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; z-index: 1; }
+.st-axis .st-t, .db-axis .db-t { height: 18px; background: none; }
+.db-axis:hover { background: none; }
+.st-tick { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
+.st-tick:first-child { transform: none; }
+.st-tick:last-child { transform: translateX(-100%); }
+.stk-bar { display: flex; gap: 2px; height: 20px; min-width: 0; }
+.stk-seg { flex: 1 1 0; min-width: 3px; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 11px; overflow: hidden; color: var(--ink); }
+.stk-seg:first-child { border-radius: 4px 0 0 4px; }
+.stk-seg:last-child { border-radius: 0 4px 4px 0; }
+.stk-seg:only-child { border-radius: 4px; }
+.stk-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.s-pre-seed { background: var(--st-1); }
+.s-seed { background: var(--st-2); }
+.s-series_a { background: var(--st-3); color: var(--on-dark); }
+.s-b_plus { background: var(--st-4); color: var(--on-dark); }
+.s-other { background: var(--st-other); }

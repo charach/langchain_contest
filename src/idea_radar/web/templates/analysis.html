@@ -16,7 +16,7 @@
   <div class="tbl">
     <table class="heat">
       <caption class="sr">{{ caption }}</caption>
-      <thead><tr><th scope="col">산업</th>{% for col in x.cols %}<th scope="col"><a href="{{ link(**{col_key: col}) }}" class="{{ 'on' if sel[col_key] == col }}">{{ col }}</a></th>{% endfor %}</tr></thead>
+      <thead><tr><th scope="col">산업</th>{% for col in x.cols %}<th scope="col"><a href="{{ link(**{col_key: col}) }}" class="{{ 'on' if sel[col_key] == col }}"{% if col_key == 'country' %} title="{{ col }}"{% endif %}>{{ (col | country) if col_key == 'country' else col }}</a></th>{% endfor %}</tr></thead>
       <tbody>
         {% for row in x.rows %}
           <tr>
@@ -24,7 +24,7 @@
             {% for col in x.cols %}
               {% set cell = x.cells.get(row ~ '|' ~ col) %}
               {% if cell %}
-                <td class="hm h{{ cell.heat }}{{ ' on' if sel.category == row and sel[col_key] == col }}"><a href="{{ link(category=row, **{col_key: col}) }}" title="{{ row }} × {{ col }} · {{ cell.n }}곳">{{ cell.n }}</a></td>
+                <td class="hm h{{ cell.heat }}{{ ' on' if sel.category == row and sel[col_key] == col }}"><a href="{{ link(category=row, **{col_key: col}) }}" title="{{ row }} × {{ (col | country) if col_key == 'country' else col }} · {{ cell.n }}곳">{{ cell.n }}</a></td>
               {% else %}
                 <td class="hm h0"><span aria-label="0곳"></span></td>
               {% endif %}
@@ -96,6 +96,103 @@
   </section>
 </div>
 
+{% set mo = momentum %}
+<section class="panel pad">
+  <div class="sec-head"><h2 class="sec-h">뜨는 주제</h2>
+    <span class="muted">주제별 회사 비율 — 최근 {{ mo.days }}일 ({{ mo.n_recent }}곳) vs 그 전 ({{ mo.n_prior }}곳)</span></div>
+  {% if not mo.rows %}
+    <div class="empty"><b>비교할 회사가 모자라다</b><span>최근 {{ mo.days }}일과 그 전에 각각 5곳 이상이 있어야 한다. 기간을 '전체'로 두거나 주제를 먼저 만든다.</span></div>
+  {% else %}
+    <div class="db-legend small" aria-hidden="true">
+      <span><i class="db-dot prior"></i>그 전</span><span><i class="db-dot recent"></i>최근 {{ mo.days }}일</span>
+      <span><b>굵은 글씨</b> = 우연으로 보기 어려운 변화 (|z| ≥ 1.96)</span>
+    </div>
+    <div class="dbell" role="img" aria-label="주제별 회사 비율 변화. 표로 보기에 같은 값이 있다.">
+      {% for r in mo.rows %}
+        {% set lo = [r.prior, r.recent] | min %}{% set hi = [r.prior, r.recent] | max %}
+        <a class="db-row{{ ' sig' if r.sig }}{{ ' on' if sel.theme == r.id }}" href="{{ link(theme=r.id) }}"
+           title="{{ r.name }} · 그 전 {{ '%.1f' | format(r.prior) }}% ({{ r.k_prior }}곳) → 최근 {{ '%.1f' | format(r.recent) }}% ({{ r.k_recent }}곳) · {{ '%+.1f' | format(r.delta) }}%p · z={{ '%.2f' | format(r.z) }}">
+          <span class="db-l">{{ r.name }}</span>
+          <span class="db-t">
+            <span class="db-seg {{ 'up' if r.delta >= 0 else 'down' }}" style="left: {{ '%.2f' | format(lo / mo.peak * 100) }}%; width: {{ '%.2f' | format((hi - lo) / mo.peak * 100) }}%"></span>
+            <span class="db-dot prior" style="left: {{ '%.2f' | format(r.prior / mo.peak * 100) }}%"></span>
+            <span class="db-dot recent" style="left: {{ '%.2f' | format(r.recent / mo.peak * 100) }}%"></span>
+          </span>
+          <span class="db-v">{{ '%+.1f' | format(r.delta) }}%p</span>
+        </a>
+      {% endfor %}
+      <div class="db-row db-axis" aria-hidden="true"><span></span>
+        <span class="db-t">{% for f in (0, 0.5, 1) %}<span class="st-tick" style="left: {{ f * 100 }}%">{{ '%.0f' | format(mo.peak * f) }}%</span>{% endfor %}</span><span></span>
+      </div>
+    </div>
+    <p class="small muted">변화 폭이 큰 주제 {{ mo.rows | length }}개. 점 사이 선은 늘면 진한 파랑, 줄면 회색. 두 기간 비율의 차이를 합동 비율 z검정으로 본다 — 회사 수가 적어 참고용이다.</p>
+    <details class="fold small"><summary>표로 보기</summary>
+      <div class="tbl"><table class="an-list">
+        <thead><tr><th>주제</th><th>그 전</th><th>최근</th><th>변화</th><th>z</th></tr></thead>
+        <tbody>{% for r in mo.rows %}<tr><td>{{ r.name }}</td><td class="mono">{{ '%.1f' | format(r.prior) }}% ({{ r.k_prior }})</td><td class="mono">{{ '%.1f' | format(r.recent) }}% ({{ r.k_recent }})</td><td class="mono">{{ '%+.1f' | format(r.delta) }}%p</td><td class="mono">{{ '%.2f' | format(r.z) }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  {% endif %}
+</section>
+
+<div class="cols">
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">투자 금액 분포</h2>
+      <span class="muted">{% if amounts %}금액이 알려진 {{ amounts.n }}곳 · 로그 축{% else %}금액 정보 없음{% endif %}</span></div>
+    {% if not amounts %}
+      <div class="empty"><b>금액이 3곳 이상 알려진 산업이 없다</b></div>
+    {% else %}
+      <div class="strip" role="img" aria-label="산업별 투자 금액 점 그림. 세로 막대가 중앙값. 표로 보기에 같은 값이 있다.">
+        {% for c in amounts.cats %}
+          <div class="st-row">
+            <a class="st-l{{ ' on' if sel.category == c.category }}" href="{{ link(category=c.category) }}">{{ c.category }}<span class="hbar-note">중앙값 {{ c.median | amount }} · {{ c.n }}곳</span></a>
+            <span class="st-t">
+              {% for p in c.points %}<span class="st-dot" style="left: {{ '%.2f' | format(p.f * 100) }}%; top: {{ '%.1f' | format(50 + p.jitter * 60) }}%" title="{{ p.name }} · {{ p.amount | amount }}{{ ' · ' ~ p.round if p.round }}"></span>{% endfor %}
+              <span class="st-med" style="left: {{ '%.2f' | format(c.mf * 100) }}%" title="{{ c.category }} 중앙값 {{ c.median | amount }}"></span>
+            </span>
+          </div>
+        {% endfor %}
+        <div class="st-row st-axis" aria-hidden="true"><span></span>
+          <span class="st-t">{% for t in amounts.ticks %}<span class="st-tick" style="left: {{ '%.2f' | format(t.f * 100) }}%">{{ t.v }}</span>{% endfor %}</span>
+        </div>
+      </div>
+      <p class="small muted">점 하나가 회사 하나, 세로 막대가 중앙값. 평균 대신 중앙값을 쓰는 건 큰 라운드 몇 건이 평균을 끌어올리기 때문이다. 금액이 3곳 이상 알려진 산업만.</p>
+      <details class="fold small"><summary>표로 보기</summary>
+        <div class="tbl"><table class="an-list">
+          <thead><tr><th>산업</th><th>회사</th><th>중앙값</th><th>최소</th><th>최대</th></tr></thead>
+          <tbody>{% for c in amounts.cats %}{% set am = c.points | map(attribute='amount') | list %}<tr><td>{{ c.category }}</td><td class="mono">{{ c.n }}</td><td class="mono">{{ c.median | amount }}</td><td class="mono">{{ am | min | amount }}</td><td class="mono">{{ am | max | amount }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+    {% endif %}
+  </section>
+
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">투자 단계 구성</h2><span class="muted">산업마다 100% · 회사 3곳 이상</span></div>
+    {% if not stages.rows %}
+      <div class="empty"><b>회사가 3곳 이상인 산업이 없다</b></div>
+    {% else %}
+      <div class="stk-legend small">
+        {% for k, lab in stages.order %}<span><i class="stk-sw s-{{ k }}"></i>{{ lab }}</span>{% endfor %}
+      </div>
+      <div class="stk" role="img" aria-label="산업별 투자 단계 비율. 표로 보기에 같은 값이 있다.">
+        {% for r in stages.rows %}
+          <a class="stk-row{{ ' on' if sel.category == r.category }}" href="{{ link(category=r.category) }}">
+            <span class="stk-l">{{ r.category }}<span class="hbar-note">{{ r.n }}곳</span></span>
+            <span class="stk-bar">{% for p in r.parts %}<span class="stk-seg s-{{ p.key }}" style="flex-grow: {{ '%.3f' | format(p.pct) }}" title="{{ r.category }} · {{ p.label }} {{ p.n }}곳 ({{ '%.0f' | format(p.pct) }}%)">{% if p.pct >= 14 %}{{ '%.0f' | format(p.pct) }}%{% endif %}</span>{% endfor %}</span>
+          </a>
+        {% endfor %}
+      </div>
+      <p class="small muted">A단계가 기사에서 읽은 라운드로 나눈다. 시리즈 B·C·D 이후와 그로스는 '시리즈 B 이상'으로 묶는다.</p>
+      <details class="fold small"><summary>표로 보기</summary>
+        <div class="tbl"><table class="an-list">
+          <thead><tr><th>산업</th>{% for k, lab in stages.order %}<th>{{ lab }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for r in stages.rows %}{% set by = {} %}{% for p in r.parts %}{% set _ = by.update({p.key: p}) %}{% endfor %}<tr><td>{{ r.category }}</td>{% for k, lab in stages.order %}<td class="mono">{% if by[k] %}{{ by[k].n }} ({{ '%.0f' | format(by[k].pct) }}%){% else %}·{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+    {% endif %}
+  </section>
+</div>
+
 <section class="panel pad" id="companies">
   <div class="sec-head">
     <h2 class="sec-h">회사 <span class="mono">{{ companies | length }}</span></h2>
@@ -104,7 +201,7 @@
         {% if sel.category %}<a class="chip sm sel" href="{{ link(category=sel.category) }}" title="조건 풀기">{{ sel.category }} ✕</a>{% endif %}
         {% if sel.theme %}<a class="chip sm sel" href="{{ link(theme=sel.theme) }}" title="조건 풀기">{{ sel.theme_name or '주제' }} ✕</a>{% endif %}
         {% if sel.customer %}<a class="chip sm sel" href="{{ link(customer=sel.customer) }}" title="조건 풀기">{{ sel.customer }} ✕</a>{% endif %}
-        {% if sel.country %}<a class="chip sm sel" href="{{ link(country=sel.country) }}" title="조건 풀기">{{ sel.country }} ✕</a>{% endif %}
+        {% if sel.country %}<a class="chip sm sel" href="{{ link(country=sel.country) }}" title="조건 풀기">{{ sel.country | country }} ✕</a>{% endif %}
       </span>
     {% else %}<span class="muted">산업·주제·표의 칸을 누르면 좁혀진다</span>{% endif %}
   </div>

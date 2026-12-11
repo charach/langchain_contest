@@ -30,7 +30,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import analysis, budget, config, profile
+from .. import analysis, budget, config, countries, profile
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import agentstate, data
 from .feedback import LangSmith
@@ -144,7 +144,7 @@ def _pretty(v: Any) -> str:
 def make_templates() -> Jinja2Templates:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(HERE / "templates")), autoescape=True,
                              trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
-    env.filters.update(kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty,
+    env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty,
                        elapsed=_elapsed, kfmt=_kfmt)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,

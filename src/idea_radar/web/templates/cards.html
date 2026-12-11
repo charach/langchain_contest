@@ -25,7 +25,7 @@
     <div class="dhead">
       <div class="dtop">{{ ui.action_badge(r.action) }}<span>카드로 내지 않은 실행</span></div>
       <div class="dtitle"><h2>{{ co.display_name if co else '회사 ' ~ r.company_id }}</h2>
-        <span class="muted">{{ [co.country if co else None, co.category if co else None] | select | join(' · ') }}</span></div>
+        <span class="muted">{{ [(co.country | country) if co else None, co.category if co else None] | select | join(' · ') }}</span></div>
       {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
     </div>
     <section class="sec tight">
@@ -60,7 +60,7 @@
       {% endif %}
       <div class="dtitle">
         <h2>{{ co.display_name if co else '회사 ' ~ run.company_id }}</h2>
-        <span class="muted">{{ [co.country if co else None, co.category if co else None] | select | join(' · ') }}</span>
+        <span class="muted">{{ [(co.country | country) if co else None, co.category if co else None] | select | join(' · ') }}</span>
       </div>
       <dl class="kv-inline">
         {% if co and (co.round or co.amount_usd or co.investors) %}
@@ -112,7 +112,7 @@
         <h3 class="sec-h">신박함 근거</h3>
         <p>장부 안 비슷한 회사 <strong>{{ (nv.similar_in_ledger or []) | length }}곳</strong></p>
         {% if nv.similar_in_ledger %}
-          <div class="chips">{% for sid in nv.similar_in_ledger %}{% set s = companies.get(sid) %}<span class="chip" title="{{ s.one_liner if s and s.one_liner }}">{{ s.display_name if s else sid }}{% if s and s.country %} · {{ s.country }}{% endif %}</span>{% endfor %}</div>
+          <div class="chips">{% for sid in nv.similar_in_ledger %}{% set s = companies.get(sid) %}<span class="chip" title="{{ s.one_liner if s and s.one_liner }}">{{ s.display_name if s else sid }}{% if s and s.country %} · {{ s.country | country }}{% endif %}</span>{% endfor %}</div>
         {% endif %}
         {% if c.related_ideas %}
           <h4 class="sec-hl mt-8">이어지는 내 아이디어</h4>
@@ -230,10 +230,12 @@
     {% endif %}
   </section>
 
+  <div class="pane" data-pane>
   {% if sel %}
     {% if quiet_sel %}{{ quiet_view(sel) }}{% else %}{{ card_view(sel) }}{% endif %}
   {% else %}
     <div class="detail">{{ ui.empty('고른 카드가 없다', '왼쪽 목록에서 고른다 (j/k).') }}</div>
   {% endif %}
+  </div>
 </div>
 {% endblock %}

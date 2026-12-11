@@ -68,10 +68,18 @@
   // ── 목록: 고른 줄 · 검색 거르기 ──
   function items() { return $$("[data-item]").filter(function (el) { return !el.hidden && el.offsetParent !== null; }); }
   function current() { return $("[data-item][aria-current=true]") || $("[data-item].is-sel"); }
+  // 고른 줄이 목록 칸 밖이면 목록 칸만 굴린다 (창 전체는 움직이지 않는다).
+  function keepInList(el) {
+    var box = el && el.closest(".list-col");
+    if (!box) return;
+    var b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+    if (r.top < b.top) box.scrollTop -= (b.top - r.top) + 8;
+    else if (r.bottom > b.bottom) box.scrollTop += (r.bottom - b.bottom) + 8;
+  }
   function select(el, scroll) {
     $$("[data-item].is-sel").forEach(function (o) { o.classList.remove("is-sel"); });
     el.classList.add("is-sel");
-    if (scroll !== false) el.scrollIntoView({ block: "nearest" });
+    if (scroll !== false) keepInList(el);
   }
   // 승인 대기처럼 한 화면에 여러 건이 있는 곳은 첫 건을 고른 상태로 시작한다.
   if (!$("[data-item][aria-current=true]")) {
@@ -79,7 +87,60 @@
     if (firstScope) firstScope.classList.add("is-sel");
   }
   var cur = $("[data-item][aria-current=true]");
-  if (cur) cur.scrollIntoView({ block: "nearest" });
+  if (cur) keepInList(cur);
+
+  // ── 목록/상세 두 칸: 왼쪽을 눌러도 페이지를 다시 읽지 않고 오른쪽 칸([data-pane])만 바꾼다 ──
+  // 왼쪽 목록의 스크롤·펼침·불러온 줄은 그대로 둔다. 응답에 [data-pane]이 없으면 그냥 이동한다.
+  function paneKey(u) { return u.pathname.indexOf("/ideas") === 0 ? "/ideas" : u.pathname; }
+  function rowFor(url) {
+    var abs = new URL(url, location.href).href;
+    return $$("[data-item]").filter(function (el) {
+      var a = el.matches("a") ? el : el.querySelector("a[href]");
+      return a && a.href === abs;
+    })[0] || null;
+  }
+  function swapTo(url, push, row) {
+    var pane = $("[data-pane]");
+    if (!pane) { location.href = url; return; }
+    pane.setAttribute("aria-busy", "true");
+    fetch(url, { headers: { "Accept": "text/html" } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var next = doc.querySelector("[data-pane]");
+        if (!next) { location.href = url; return; }
+        pane.replaceWith(document.importNode(next, true));
+        document.title = doc.title;
+        if (push) history.pushState({ pane: true }, "", url);
+        $$("[data-item][aria-current=true]").forEach(function (o) { o.removeAttribute("aria-current"); });
+        $$("[data-item].is-sel").forEach(function (o) { o.classList.remove("is-sel"); });
+        var target = row || rowFor(url);
+        if (target) { target.setAttribute("aria-current", "true"); keepInList(target); }
+        var head = $("[data-pane]").firstElementChild;
+        if (head) { var top = head.getBoundingClientRect().top; if (top < 0) window.scrollBy(0, top - 16); }
+      })
+      .catch(function () { location.href = url; });
+  }
+  function swappable(a) {
+    if (!a || a.target || !$("[data-pane]")) return null;
+    var inList = a.closest("[data-item]") && !a.closest("[data-pane]");
+    var inTabs = a.closest(".utabs") && a.closest("[data-pane]");
+    if (!inList && !inTabs) return null;
+    var u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || u.hash || paneKey(u) !== paneKey(location)) return null;
+    return u.pathname + u.search;
+  }
+  document.addEventListener("click", function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target.closest && e.target.closest("a[href]");
+    var url = swappable(a);
+    if (!url) return;
+    e.preventDefault();
+    swapTo(url, true, a.closest("[data-item]") && !a.closest("[data-pane]") ? a.closest("[data-item]") : null);
+  });
+  window.addEventListener("popstate", function () {
+    if ($("[data-pane]")) swapTo(location.pathname + location.search, false);
+  });
 
   function move(step) {
     var list = items();
@@ -89,6 +150,9 @@
     var n = list[Math.max(0, Math.min(list.length - 1, i + step))];
     if (i < 0) n = list[0];
     if (!n || n === c) return;
+    var link = n.matches("a[href]") ? n : n.querySelector("a[href]");
+    var url = swappable(link);
+    if (url) { swapTo(url, true, n); return; }
     if (n.tagName === "A" && n.href) { location.href = n.href; return; }
     select(n);
   }

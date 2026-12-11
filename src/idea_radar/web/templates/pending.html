@@ -61,6 +61,7 @@
   </section>
 
   {% set a = sel %}
+  <div class="pane" data-pane>
   <article class="detail roomy" id="action-{{ a.id }}" data-scope>
     <div class="dhead">
       <div class="dtop">
@@ -149,6 +150,7 @@
       {{ ui.decide_forms(a, '/pending', busy.get(a.run_id), draft=(a.data.args.card.idea_draft if a.kind == 'idea' and a.data.args and a.data.args.card else None)) }}
     </section>
   </article>
+  </div>
 </div>
 {% endif %}
 

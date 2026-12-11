@@ -328,3 +328,29 @@ def test_long_lists_page_and_infinite_scroll(web):
     assert rest.count("<tr data-item") == n_quiet + 3 - LIST_PAGE and "<html" not in rest
     assert client.get("/runs?q=quiet144").text.count("<tr data-item") == 1
     assert client.get("/runs?task=validate").text.count("<tr data-item") == 1
+
+
+def test_analysis_chart_helpers():
+    from datetime import datetime, timedelta, timezone
+
+    from idea_radar.web import data
+    now = datetime.now(timezone.utc)
+    rows = []
+    for i in range(40):
+        recent = i < 20
+        rows.append({"id": i, "display_name": f"c{i}", "theme_id": (1 if (recent and i < 15) or (not recent and i < 23) else 2),
+                     "first_seen_at": now - timedelta(days=3 if recent else 30), "category": "핀테크" if i % 2 else "AI·데이터",
+                     "amount_usd": 1e6 * (i + 1) if i % 3 else None, "round": "시드" if i % 4 == 0 else None,
+                     "round_key": ["seed", "series_a", "series_c", None][i % 4]})
+    info = {1: {"name": "뜨는 주제"}, 2: {"name": "지는 주제"}}
+    mo = data._momentum(rows, info)
+    assert mo["n_recent"] == 20 and mo["n_prior"] == 20
+    up = next(r for r in mo["rows"] if r["id"] == 1)
+    assert up["recent"] == 75 and up["prior"] == 15 and up["sig"] and mo["rows"][0]["id"] == 1  # 15/20 vs 3/20
+    assert data._momentum(rows[:22], info)["rows"] == []                                        # 그 전이 5곳 미만
+    am = data._amounts(rows)
+    assert all(0 <= p["f"] <= 1 for c in am["cats"] for p in c["points"])
+    assert [t["v"] for t in am["ticks"]] == ["$1M", "$10M", "$100M"]
+    st = data._stages(rows, ["AI·데이터", "핀테크"])
+    ai = {p["key"]: p["n"] for p in st["rows"][0]["parts"]}
+    assert ai == {"seed": 10, "b_plus": 10} and round(sum(p["pct"] for p in st["rows"][1]["parts"])) == 100

@@ -88,6 +88,7 @@
     {% else %}{{ ui.empty('아직 실행 기록이 없다') }}{% endif %}
   </section>
 
+  <div class="pane" data-pane>
   {% if pick %}
     {% set run = pick.run %}
     {% set d = pick.data %}
@@ -110,5 +111,6 @@
       </section>
     </article>
   {% endif %}
+  </div>
 </div>
 {% endblock %}

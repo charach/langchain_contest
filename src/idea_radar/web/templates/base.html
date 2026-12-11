@@ -39,11 +39,11 @@
       <span>승인 대기</span>{% if nav.pending %}<span class="pill">{{ nav.pending }}</span>{% endif %}<span class="hint">g p</span>
     </a>
     {% endif %}
-    <a href="/runs"{% if page in ('runs', 'run') %} aria-current="page"{% endif %}>
-      <span>기록</span><span class="hint">g r</span>
-    </a>
     <a href="/analysis"{% if page == 'analysis' %} aria-current="page"{% endif %}>
       <span>분석</span><span class="hint">g n</span>
+    </a>
+    <a href="/runs"{% if page in ('runs', 'run') %} aria-current="page"{% endif %}>
+      <span>기록</span><span class="hint">g r</span>
     </a>
     <a href="/profile"{% if page == 'profile' %} aria-current="page"{% endif %}>
       <span>프로필</span>

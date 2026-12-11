@@ -182,7 +182,7 @@
         {% set co = companies.get(ex.company_id) %}
         {% set it = items.get(ex.item_id) %}
         <div class="excard">
-          <div class="excard-head"><strong>{{ co.display_name if co else ('회사 ' ~ ex.company_id) }}</strong>{% if co and co.country %}<span class="muted">{{ co.country }}</span>{% endif %}{{ level(ex.level, prefix='겹침 · ') }}</div>
+          <div class="excard-head"><strong>{{ co.display_name if co else ('회사 ' ~ ex.company_id) }}</strong>{% if co and co.country %}<span class="muted">{{ co.country | country }}</span>{% endif %}{{ level(ex.level, prefix='겹침 · ') }}</div>
           <p><span class="lbl">같은 점</span> · {{ ex.same }}</p>
           <p><span class="lbl">다른 점</span> · {{ ex.diff }}</p>
           <span class="qline"{{ lang_attr(it) }}>“{{ ex.evidence_quote }}”</span>

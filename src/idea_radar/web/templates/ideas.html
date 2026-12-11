@@ -83,7 +83,7 @@
               {% for r in a.refs %}
                 <tr id="an-ref-{{ r.n }}"><td class="mono">{{ r.n }}</td>
                   <td>{% set u = r.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ r.display_name }}</a>{% else %}{{ r.display_name }}{% endif %}</td>
-                  <td class="small">{{ r.theme or '' }}</td><td class="mono small">{{ r.country or '' }}</td><td class="small">{{ r.one_liner or '' }}</td></tr>
+                  <td class="small">{{ r.theme or '' }}</td><td class="small nowrap">{{ r.country | country }}</td><td class="small">{{ r.one_liner or '' }}</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -286,6 +286,7 @@
     {% endif %}
   </section>
 
+  <div class="pane" data-pane>
   {% if detail and view == 'memo' %}
     {{ memo_view() }}
   {% elif detail %}
@@ -293,6 +294,7 @@
   {% else %}
     <div class="detail">{{ ui.empty('고른 아이디어가 없다', '왼쪽 목록에서 고르거나 직접 등록한다.') }}</div>
   {% endif %}
+  </div>
 </div>
 {% endif %}
 {% endblock %}

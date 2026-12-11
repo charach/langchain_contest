@@ -576,6 +576,109 @@ def _cross(rows: list[dict], row_key: str, col_key: str, row_order: list[str], c
             "col_totals": {c: sum(1 for r in rows if r[col_key] == c) for c in col_order}}
 
 
+# ── 분석 차트 (DESIGN §7 분석, FRONTEND §3.6) ──
+
+RECENT_DAYS = 14          # 뜨는 주제: 최근 이만큼 vs 그 전
+MOMENTUM_ROWS = 12
+STAGE_ORDER = (("pre-seed", "프리시드"), ("seed", "시드"), ("series_a", "시리즈 A"), ("b_plus", "시리즈 B 이상"),
+               ("other", "기타·모름"))
+_B_PLUS = {"series_b", "series_c", "series_d", "series_e_plus", "growth"}
+
+
+def _momentum(rows: list[dict], info: dict) -> dict | None:
+    """주제별 회사 비율: 최근 RECENT_DAYS일 vs 그 전. 두 비율 z검정(합동 비율)으로 우연으로 보기 어려운 변화를 표시한다.
+    회사가 적은 기간이라 비율 차이(%p)를 쓰고, 표본 수를 함께 보인다."""
+    from datetime import datetime, timedelta, timezone
+    import math
+    cut = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
+    themed = [r for r in rows if r["theme_id"] is not None and r["first_seen_at"]]
+    recent = [r for r in themed if r["first_seen_at"] >= cut]
+    prior = [r for r in themed if r["first_seen_at"] < cut]
+    n_r, n_p = len(recent), len(prior)
+    if n_r < 5 or n_p < 5:
+        return {"rows": [], "n_recent": n_r, "n_prior": n_p, "days": RECENT_DAYS}
+    out = []
+    for tid, meta in info.items():
+        k_r = sum(1 for r in recent if r["theme_id"] == tid)
+        k_p = sum(1 for r in prior if r["theme_id"] == tid)
+        if k_r + k_p < 3 or meta.get("name") == "기타":
+            continue
+        p_r, p_p = k_r / n_r, k_p / n_p
+        pool = (k_r + k_p) / (n_r + n_p)
+        se = math.sqrt(pool * (1 - pool) * (1 / n_r + 1 / n_p)) or 1.0
+        z = (p_r - p_p) / se
+        out.append({"id": tid, "name": meta.get("name", "?"), "k_recent": k_r, "k_prior": k_p,
+                    "recent": p_r * 100, "prior": p_p * 100, "delta": (p_r - p_p) * 100, "z": z,
+                    "sig": abs(z) >= 1.96})
+    out.sort(key=lambda x: -abs(x["delta"]))
+    out = sorted(out[:MOMENTUM_ROWS], key=lambda x: -x["delta"])
+    peak = max([max(x["recent"], x["prior"]) for x in out] or [1])
+    return {"rows": out, "n_recent": n_r, "n_prior": n_p, "days": RECENT_DAYS, "peak": peak}
+
+
+def _amounts(rows: list[dict]) -> dict | None:
+    """산업별 투자 금액 분포 (로그 축 점 그림 + 중앙값). 금액이 3곳 이상 있는 산업만."""
+    import math
+    import statistics
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["amount_usd"] and r["amount_usd"] > 0:
+            by.setdefault(r["category"], []).append(r)
+    cats = [{"category": c, "median": statistics.median(x["amount_usd"] for x in v), "n": len(v),
+             "points": [{"name": x["display_name"], "amount": x["amount_usd"], "round": x["round"],
+                         "jitter": ((x["id"] * 2654435761) % 1000) / 1000 - 0.5} for x in v]}
+            for c, v in by.items() if len(v) >= 3]
+    if not cats:
+        return None
+    cats.sort(key=lambda c: -c["median"])
+    vals = [p["amount"] for c in cats for p in c["points"]]
+    lo = 10 ** math.floor(math.log10(min(vals)))
+    hi = 10 ** math.ceil(math.log10(max(vals)))
+    if hi <= lo:
+        hi = lo * 10
+    ticks = []
+    t = lo
+    while t <= hi * 1.0001:
+        ticks.append(t)
+        t *= 10
+    a, b = math.log10(lo), math.log10(hi)
+    pos = lambda v: (math.log10(v) - a) / (b - a)  # noqa: E731 — 로그 축에서 0~1 위치
+    for c in cats:
+        c["mf"] = pos(c["median"])
+        for p in c["points"]:
+            p["f"] = pos(p["amount"])
+    return {"cats": cats, "ticks": [{"v": _tick(t), "f": pos(t)} for t in ticks], "n": len(vals), "n_all": len(rows)}
+
+
+def _tick(v: float) -> str:
+    for unit, div in (("B", 1e9), ("M", 1e6), ("K", 1e3)):
+        if v >= div:
+            return f"${v / div:g}{unit}"
+    return f"${v:g}"
+
+
+def _stage_of(key: str | None) -> str:
+    if key in ("pre-seed", "seed", "series_a"):
+        return key
+    return "b_plus" if key in _B_PLUS else "other"
+
+
+def _stages(rows: list[dict], cat_order: list[str]) -> dict:
+    """산업별 투자 단계 구성 (100% 누적 막대). 회사가 3곳 이상인 산업만, 산업 분포와 같은 순서."""
+    out = []
+    for c in cat_order:
+        rs = [r for r in rows if r["category"] == c]
+        if len(rs) < 3:
+            continue
+        cnt = {k: 0 for k, _ in STAGE_ORDER}
+        for r in rs:
+            cnt[_stage_of(r["round_key"])] += 1
+        out.append({"category": c, "n": len(rs),
+                    "parts": [{"key": k, "label": lab, "n": cnt[k], "pct": cnt[k] * 100 / len(rs)}
+                              for k, lab in STAGE_ORDER if cnt[k]]})
+    return {"rows": out, "order": STAGE_ORDER}
+
+
 def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", *, category: str = "",
              theme: int | None = None, customer: str = "", country: str = "") -> dict:
     """판정을 통과한 회사(보존 언급이 있는 회사)의 산업·주제·고객·나라 분포와, 고른 조건의 회사 목록.
@@ -604,6 +707,7 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
         r["customer"] = r["customer"] if r["customer"] in CUSTOMER_ORDER[:-1] else "모름"
         r["country"] = (r["country"] or "").upper() or "모름"
         r["url"] = ledger._url(r["url"])
+        r["round_key"] = r["round"]
         r["round"] = _round_label(r["round"]) if r["round"] else None
     n = len(rows)
 
@@ -652,6 +756,9 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
                               [c for c in CUSTOMER_ORDER if any(r["customer"] == c for r in rows)]),
         "by_country": _cross(rows, "category", "country_col", cat_order, country_cols),
         "companies": picked,
+        "momentum": _momentum(rows, info),
+        "amounts": _amounts(rows),
+        "stages": _stages(rows, cat_order),
         "sel": {"category": category, "theme": theme, "customer": customer, "country": country,
                 "theme_name": info.get(theme, {}).get("name") if theme else None},
     }
