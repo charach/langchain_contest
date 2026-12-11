@@ -352,7 +352,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 스파이크 결과 (2026-12-10):
 - 설치된 소스 확인 + 가짜 모델: 승인·재개·메모리 파일 권한 interrupt·`/memories/` 사용자 구분(`context_schema`)·구조화 출력 파싱·키 없는 `evaluate(upload_results=False)`가 된다.
 - 실제 API: 탐색 1회 $0.04–0.06 (모델 3회, 도구 5회, 입력 대부분 캐시 읽기). 다른 프로세스에서 재개해도 thinking 블록 재전송에 문제가 없다 (재개 1회 $0.015). 추론 요약이 LangSmith trace에 보인다 (영어로 나온다). 사용자 도구 + 구조화 출력 + 웹 검색을 한 요청에 쓸 수 있다 (검색 결과를 거르는 코드 실행이 자동으로 붙는다, 1회 검색 $0.05 안팎).
-- 남은 것: 검증 1회 비용 (V1에서 잰다).
+- 검증 1회 실측 (V1, 2026-12-10): $0.44 (모델 8회, 도구 15회, 웹 검색 4회, 반론 서브에이전트 포함). 기준 $4보다 낮아 미리 검증을 유지한다 (PLAN §3).
 - V1 범위 (2026-12-10): 검증 에이전트는 아이디어 본문을 `get_idea`로 읽는다. 특허·논문 도구는 `prior_art` 모듈(egress 경유, `prior_art_cache` 30일)로 붙였다: KIPRIS `getAdvancedSearch`·`getBibliographyDetailInfoSearch`(ServiceKey, 공식 예제대로 http), OpenAlex works(키 없이도 됨, 있으면 api_key), arXiv API(3초 간격). KIPRIS 무료 월 1,000회는 전 상품 합산이라 `prior_art.kipris_monthly_limit`(900)에서 멈춘다. 키가 없거나 호출이 실패하면 도구가 오류 문장을 돌려주고, 에이전트는 H7·H8을 "모름"으로 두고 `prior_art.skipped_reason`에 적는다.
 
 ---
