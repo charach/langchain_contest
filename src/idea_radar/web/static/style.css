@@ -726,3 +726,7 @@ tr.more-row td { border-bottom: 0; }
 .s-series_a { background: var(--st-3); color: var(--on-dark); }
 .s-b_plus { background: var(--st-4); color: var(--on-dark); }
 .s-other { background: var(--st-other); }
+
+/* 카드로 강제 */
+.row-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.sec.force { border-top: 1px solid var(--line-soft); padding-top: 12px; }

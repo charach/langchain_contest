@@ -38,6 +38,19 @@
       {% if r.error %}<div class="alert" role="alert"><strong>오류</strong><span>{{ r.error }}</span></div>{% endif %}
       {% if r.action == 'judge_failed' %}{{ ui.judge_note(r.judge) }}{% endif %}
     </section>
+    <section class="sec tight force">
+      {% if r.run_id in forcing %}
+        <p class="busy-note"><span class="spinner" aria-hidden="true"></span>카드로 만드는 중이다 — 끝나면 카드함에 뜬다 (새로 고침)</p>
+      {% elif r.forced_by %}
+        <p class="small">카드로 강제해 다시 돌렸다 → <a href="/{{ qs(filters, run=r.forced_by) }}">실행 #{{ r.forced_by }}</a></p>
+      {% else %}
+        <form method="post" action="/runs/{{ r.run_id }}/force" class="row-form">
+          <input type="hidden" name="next" value="/{{ qs(filters, run=r.run_id) }}">
+          <button class="btn accent-o" type="submit">카드로 강제</button>
+          <span class="small muted">같은 회사로 탐색을 다시 돌려 카드로 내게 한다. 근거 검사는 그대로다 (탐색 1회 비용).</span>
+        </form>
+      {% endif %}
+    </section>
     <footer class="dfoot">
       <a href="/runs/{{ r.run_id }}">실행 #{{ r.run_id }}</a><span>{{ r.started_at | kst('%m.%d %H:%M') }}</span><span>비용 {{ r.cost | usd(4) }}</span>{{ ui.trace(r.trace_id) }}
     </footer>
@@ -167,7 +180,7 @@
     {{ ui.judge_note({'warnings': run.judge.warnings}) }}
 
     <footer class="dfoot">
-      <a href="/runs/{{ run.run_id }}">실행 #{{ run.run_id }}</a><span>비용 {{ run.cost | usd(4) }}</span>{{ ui.trace(run.trace_id) }}
+      <a href="/runs/{{ run.run_id }}">실행 #{{ run.run_id }}</a>{% if run.forced_from %}<span class="b b-line">강제</span><span>내가 <a href="/{{ qs(filters, run=run.forced_from) }}">실행 #{{ run.forced_from }}</a>을 카드로 강제했다</span>{% endif %}<span>비용 {{ run.cost | usd(4) }}</span>{{ ui.trace(run.trace_id) }}
     </footer>
   </article>
 {% endmacro %}

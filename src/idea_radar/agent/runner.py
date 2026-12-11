@@ -73,7 +73,8 @@ class Runner:
         return _q(self.inf, "INSERT INTO events (kind, company_id, idea_id, status) VALUES (%s, %s, %s, 'running') "
                             "RETURNING id", (kind, company_id, idea_id))[0][0]
 
-    def start_explore(self, company_id: int, event_id: int | None = None) -> int:
+    def start_explore(self, company_id: int, event_id: int | None = None, forced_from: int | None = None) -> int:
+        """forced_from: 사용자가 [카드로 강제]로 다시 돌린 원래 실행 id. 과제 문장에 "카드로 내라"를 붙인다."""
         self._require_budget("explore")
         name = _q(self.inf, "SELECT display_name FROM companies WHERE id = %s", (company_id,))
         if not name:
@@ -81,8 +82,11 @@ class Runner:
         event_id = self._event("explore", event_id, company_id=company_id)
         thread_id = f"explore-{event_id}"
         run_id = _q(self.inf, "INSERT INTO agent_runs (event_id, data) VALUES (%s, %s) RETURNING id",
-                    (event_id, Jsonb({"thread_id": thread_id, "task": "explore"})))[0][0]
+                    (event_id, Jsonb({"thread_id": thread_id, "task": "explore",
+                                      **({"forced_from": forced_from} if forced_from else {})})))[0][0]
         msg = prompts.TASK_MESSAGE["explore"].format(event_id=event_id, company_id=company_id, name=name[0][0])
+        if forced_from:
+            msg += prompts.FORCE_CARD
         inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["explore"]}
         self._invoke("explore", inp, event_id, run_id, thread_id)
         return run_id

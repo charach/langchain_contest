@@ -354,3 +354,41 @@ def test_analysis_chart_helpers():
     st = data._stages(rows, ["AI·데이터", "핀테크"])
     ai = {p["key"]: p["n"] for p in st["rows"][0]["parts"]}
     assert ai == {"seed": 10, "b_plus": 10} and round(sum(p["pct"] for p in st["rows"][1]["parts"])) == 100
+
+
+def test_force_quiet_run_to_card(web, monkeypatch):
+    client, app, dsn, _ = web
+    page = client.get("/?run=2").text
+    assert 'action="/runs/2/force"' in page and "카드로 강제" in page
+    assert client.post("/runs/1/force", data={"next": "/"}, follow_redirects=False).status_code == 409   # 카드가 된 실행은 안 된다
+    assert client.post("/runs/99/force", data={"next": "/"}, follow_redirects=False).status_code == 404
+
+    # 러너: 과제 문장 뒤에 "카드로 내라"를 붙이고 원래 실행을 forced_from으로 남긴다
+    seen: list = []
+    monkeypatch.setattr(Runner, "_invoke", lambda self, task, inp, event_id, run_id, thread_id, auto_rejects=0:
+                        seen.append((task, inp["messages"][0]["content"], run_id)))
+    r = client.post("/runs/2/force", data={"next": "/?run=2"}, follow_redirects=False)
+    assert r.status_code == 303 and "msg=" in r.headers["location"]
+    for _ in range(100):
+        if seen:
+            break
+        time.sleep(0.02)
+    task, msg, new_run = seen[0]
+    assert task == "explore" and "company_id=2" in msg and "카드로 내라" in msg
+    with psycopg.connect(dsn, autocommit=True) as c:
+        assert c.execute("SELECT data->>'forced_from' FROM agent_runs WHERE id = %s", (new_run,)).fetchone()[0] == "2"
+        c.execute("UPDATE agent_runs SET action = 'card', data = data || %s WHERE id = %s",
+                  (Jsonb({"output": _card()}), new_run))
+    time.sleep(0.05)
+    quiet = client.get("/?run=2").text
+    assert f"실행 #{new_run}</a>" in quiet and 'action="/runs/2/force"' not in quiet
+    forced = client.get(f"/?run={new_run}").text
+    assert ">강제</span>" in forced and "실행 #2</a>을 카드로 강제했다" in forced
+
+
+def test_force_respects_budget(web, monkeypatch):
+    client, app, _, _ = web
+    from idea_radar import budget
+    monkeypatch.setattr(budget, "spent_last_7_days", lambda conn: 10_000.0)
+    r = client.post("/runs/2/force", data={"next": "/"}, follow_redirects=False)
+    assert r.status_code == 303 and "err=" in r.headers["location"]

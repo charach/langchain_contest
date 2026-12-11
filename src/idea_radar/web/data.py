@@ -120,7 +120,8 @@ def explore_cards(conn: psycopg.Connection) -> dict:
     runs = _cur(conn).execute(
         """
         SELECT r.id, r.event_id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at,
-               jsonb_build_object('output', r.data->'output', 'judge', r.data->'judge', 'error', r.data->'error') AS data,
+               jsonb_build_object('output', r.data->'output', 'judge', r.data->'judge', 'error', r.data->'error',
+                                  'forced_from', r.data->'forced_from') AS data,
                e.company_id
         FROM agent_runs r JOIN events e ON e.id = r.event_id
         WHERE e.kind = 'explore' ORDER BY r.started_at DESC
@@ -158,6 +159,7 @@ def explore_cards(conn: psycopg.Connection) -> dict:
             "reactions": reactions.get(r["id"], set()),
             "update_of": judge.get("update_of") or (data.get("judge") or {}).get("update_of"),
             "error": data.get("error"),
+            "forced_from": data.get("forced_from"),
         }
         if card and r["action"] in ("card", "proposal"):
             (skipped if item["reactions"] & {"skip", "known"} else cards).append(item)
@@ -168,8 +170,14 @@ def explore_cards(conn: psycopg.Connection) -> dict:
 
     # 갱신 카드: 이전 카드에 "갱신됨" 표시
     updated_by = {c["update_of"]: c["run_id"] for c in cards + skipped if c["update_of"]}
+    # 카드로 강제: 원래 실행에 가장 최근 강제 실행을 붙인다 (runs는 최근 순)
+    forced_by: dict[int, int] = {}
+    for c in cards + skipped + quiet:
+        if c["forced_from"]:
+            forced_by.setdefault(c["forced_from"], c["run_id"])
     for c in cards + skipped + quiet:
         c["updated_by"] = updated_by.get(c["run_id"])
+        c["forced_by"] = forced_by.get(c["run_id"])
 
     pre = pre_validation(conn, [c["idea_id"] for c in cards + skipped if c["idea_id"]])
     for c in cards + skipped:

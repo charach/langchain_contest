@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -211,11 +212,13 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             app.state.ls = ls
             app.state.jobs = Jobs(runner.decide, ls.send_decision)
             app.state.analyzer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analyze")
+            app.state.forcer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="force")
             try:
                 yield
             finally:
                 app.state.jobs.shutdown()
                 app.state.analyzer.shutdown(wait=False, cancel_futures=True)
+                app.state.forcer.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="아이디어 레이더", lifespan=lifespan if open_infra else None,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -246,6 +249,27 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                 with analyzing_lock:
                     analyzing.discard(idea_id)
         app.state.analyzer.submit(work)
+        return True
+
+    # ── 카드로 강제: 침묵·보류된 탐색을 다시 돌린다 (DESIGN §2 ①). 한 번에 하나씩 ──
+    forcing: dict[int, float] = {}          # 원래 실행 id → 시작 시각
+    forcing_lock = threading.Lock()
+
+    def queue_force(run_id: int, company_id: int) -> bool:
+        with forcing_lock:
+            if run_id in forcing:
+                return False
+            forcing[run_id] = time.time()
+
+        def work():
+            try:
+                app.state.runner.start_explore(company_id, forced_from=run_id)
+            except Exception:  # noqa: BLE001 — 실패한 실행은 기록 화면에 오류로 남는다
+                log.exception("실행 %s 카드로 강제 실패", run_id)
+            finally:
+                with forcing_lock:
+                    forcing.pop(run_id, None)
+        app.state.forcer.submit(work)
         return True
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
@@ -350,6 +374,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             "sel": sel, "status": status, "kind": kind, "kr": kr, "bookmark": bookmark, "q": q,
             "tab_counts": tab_counts, "filters": filters, "busy": app.state.jobs.active_for_runs(),
             "quiet_sel": bool(sel) and any(x is sel for x in d["quiet"]),
+            "forcing": set(forcing),
         })
 
     @app.post("/cards/{run_id}/react")
@@ -376,6 +401,31 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         label = REACTIONS[kind]
         return _redirect(safe_next(form.get("next"), f"/?run={run_id}"),
                          msg=f"{label} 표시함" if added else f"{label} 표시를 지움")
+
+    @app.post("/runs/{run_id}/force")
+    async def force_card(run_id: int, request: Request):
+        """카드가 안 된 탐색 실행(침묵·보류·검증 실패·오류)을 같은 회사로 다시 돌려 카드로 내게 한다."""
+        check_origin(request)
+        form = await read_form(request)
+        back = safe_next(form.get("next"), f"/?run={run_id}")
+
+        def work():
+            with conn() as c:
+                row = c.execute("SELECT e.company_id, r.action FROM agent_runs r JOIN events e ON e.id = r.event_id "
+                                "WHERE r.id = %s AND e.kind = 'explore'", (run_id,)).fetchone()
+                if not row:
+                    raise HTTPException(404, "탐색 실행 없음")
+                if row[1] not in ("silent", "held", "judge_failed", "error"):
+                    raise HTTPException(409, "카드가 안 된 실행만 카드로 강제할 수 있다")
+                budget.require(c, settings["llm"]["weekly_budget_usd"], settings["agent"]["estimate_usd"]["explore"],
+                               "카드로 강제")
+                return row[0]
+        try:
+            company_id = await run_in_threadpool(work)
+        except budget.BudgetExceeded as e:
+            return _redirect(back, err=str(e))
+        queued = queue_force(run_id, company_id)
+        return _redirect(back, msg="카드로 만드는 중이다 (1~2분). 끝나면 카드함에 뜬다" if queued else "이미 카드로 만드는 중이다")
 
     # ── 승인 결정 ──
 

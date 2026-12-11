@@ -35,6 +35,11 @@ TASK_MESSAGE = {
                 "고정된 스킬 novelty-judgment와 idea-draft의 절차대로 판단하라."),
 }
 
+# 사용자가 침묵·보류된 실행을 [카드로 강제]로 다시 돌릴 때 과제 문장 뒤에 붙인다 (DESIGN §2 ①)
+FORCE_CARD = ("\n\n사용자가 이 회사를 카드로 받아 보겠다고 직접 요청했다. 침묵·보류로 끝내지 말고 카드로 내라 "
+              "(propose_idea로 카드 전체를 제안). 흔하거나 관심 밖이라고 판단되면 그 판단을 novelty와 reason에 그대로 적는다. "
+              "근거 규칙(인용은 기사 원문 그대로, id는 도구 결과에 나온 것만)은 그대로 지킨다.")
+
 TASK_MESSAGE["validate"] = ("검증 이벤트 {event_id}: 내 아이디어 idea_id={idea_id} ({title}).\n"
                             "고정된 스킬 validation의 절차대로 검증하고 save_memo로 메모를 제안하라. "
                             "H7·H8은 스킬 prior-art의 절차를 따른다.")
