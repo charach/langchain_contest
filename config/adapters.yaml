@@ -113,6 +113,7 @@ startup-world-cup:   # Startup World Cup (tier 2)
   frequency: monthly
   event: "Startup World Cup"
   # 2026-11-05 조사: 2026 결선이 11/6 이후. https://www.startupworldcup.io/grand-finale 결과가 올라오면 추가
+  # 2026-12-11 확인: 결선 페이지에 아직 수상팀 발표 없음
   pages: {}
 
 ces-innovation-awards:   # CES Innovation Awards (tier 2)
