@@ -230,9 +230,22 @@ def judge_validate(conn: psycopg.Connection, out: ValidateOutput, run_id: int | 
     for e in out.next_experiments:
         if e.target_hypothesis not in ids:
             res.fail(f"다음 실험이 없는 가설 {e.target_hypothesis}을 겨냥함")
-    if out.verdict == "조건부" and not out.condition.strip():
-        res.fail("조건부인데 조건이 비어 있음")
+    check_verdict(res, out, ids)
     return res
+
+
+def check_verdict(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
+    """판정이 가설 상태와 기계적으로 모순되지 않는가 (DESIGN §2 ③ 판정 기준). 판정 자체는 에이전트가 정한다."""
+    refuted = [h.id for h in out.hypotheses if h.status == "반박"]
+    if out.verdict == "해볼 만함" and refuted:
+        res.fail(f"반박된 가설({', '.join(refuted)})이 있는데 해볼 만함")
+    elif out.verdict == "접기 권장" and not refuted:
+        res.fail("반박된 가설이 없는데 접기 권장")
+    elif out.verdict == "조건부":
+        if not out.condition.strip():
+            res.fail("조건부인데 조건이 비어 있음")
+        elif not set(re.findall(r"H\d+", out.condition)) & set(ids):
+            res.fail("조건부의 조건에 메모의 가설 번호(H1 등)가 없음")
 
 
 # ── 감시 ──

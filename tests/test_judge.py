@@ -78,6 +78,24 @@ def test_validate(conn):
     assert not judge.judge_validate(conn, _memo(target="H9"), None).passed
 
 
+def test_validate_verdict_consistency(conn):
+    def with_verdict(verdict, condition="", h1="모름"):
+        m = _memo()
+        m.verdict, m.condition = verdict, condition
+        m.hypotheses[0] = Hypothesis(id="H1", status=h1, claim="c",
+                                     evidence=[] if h1 == "모름" else
+                                     [Evidence(kind="ledger", ref_id="10", quote="3,000万ドルを調達")])
+        return judge.judge_validate(conn, m, None)
+
+    assert with_verdict("해볼 만함").passed
+    assert not with_verdict("해볼 만함", h1="반박").passed        # 반박이 있는데 해볼 만함
+    assert with_verdict("접기 권장", h1="반박").passed
+    assert not with_verdict("접기 권장").passed                    # 반박이 없는데 접기 권장
+    assert not with_verdict("조건부", "고객 인터뷰에서 확인되면").passed   # 가설 번호 없음
+    assert not with_verdict("조건부", "H9가 확인되면").passed       # 메모에 없는 가설
+    assert with_verdict("조건부", "H1이 확인되면 해볼 만함, 아니면 접기").passed
+
+
 def test_validate_web_evidence_counted(conn):
     conn.execute("INSERT INTO events (id, kind, idea_id) VALUES (2, 'validate', 5)")
     conn.execute("INSERT INTO agent_runs (id, event_id) VALUES (8, 2)")

@@ -113,7 +113,7 @@ class SelfCheck(BaseModel):
 
 class ValidateOutput(BaseModel):
     verdict: Literal["해볼 만함", "조건부", "접기 권장"]
-    condition: str = Field(default="", description="조건부일 때: 어떤 가설이 확인되면")
+    condition: str = Field(default="", description="조건부일 때: 가설 번호(H2 등)와, 어떤 결과면 해볼 만함이고 어떤 결과면 접기인지. 좁힌 방향 때문에 조건부면 그 방향")
     hypotheses: list[Hypothesis]
     existing: list[Existing] = Field(default_factory=list)
     red_team: list[RedTeam] = Field(default_factory=list)
