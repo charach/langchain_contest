@@ -16,6 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from .. import ledger
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
+from .context import Ctx
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
 UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea",
@@ -135,7 +136,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
     """승인 도구. interrupt_on으로 묶여 있어 사람이 approve/edit 한 뒤에만 이 함수가 실행된다."""
 
     @tool
-    def propose_idea(card: ExploreOutput, runtime: ToolRuntime) -> str:
+    def propose_idea(card: ExploreOutput, runtime: ToolRuntime[Ctx]) -> str:
         """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (action이 카드일 때만).
         사용자가 승인하거나 고쳐서 승인하면 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
         if card.idea_draft is None:
@@ -170,7 +171,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         return f"사용자가 승인해 내 아이디어로 등록됨: idea_id={idea_id}"
 
     @tool
-    def save_memo(idea_id: int, memo: ValidateOutput, runtime: ToolRuntime) -> str:
+    def save_memo(idea_id: int, memo: ValidateOutput, runtime: ToolRuntime[Ctx]) -> str:
         """검증 메모를 내 아이디어에 저장하자고 제안한다 (검증 작업의 마지막 단계, 자기 점검을 마친 뒤).
         사용자가 승인하거나 고쳐서 승인하면 저장된다. 거절되면 그 사유를 읽고 따른다."""
         ctx = runtime.context
@@ -183,7 +184,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         return f"사용자가 승인해 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
 
     @tool
-    def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime) -> str:
+    def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime[Ctx]) -> str:
         """새 회사 때문에 내 아이디어의 검증 메모가 바뀌어야 할 때 변경점을 제안한다 (action이 제안일 때만).
         사용자가 승인하거나 고쳐서 승인하면 메모에 반영된다. 거절되면 그 사유를 읽고 따른다."""
         ctx = runtime.context
