@@ -238,3 +238,29 @@ def test_analysis_page(web):
     assert 'href="/analysis"' in picked or "/analysis?" in picked
     # 고른 산업을 다시 누르면 조건이 풀린다
     assert 'class="chip sm sel" href="/analysis"' in picked
+
+
+def test_ideas_list_hides_card_candidates(web):
+    """승인 전·거절한 카드 후보는 내 아이디어 목록과 사이드바 숫자에 들어가지 않는다 (DESIGN §2 ③)."""
+    client, _, dsn, _ = web
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO ideas (id, source, active, data) VALUES (6, 'agent', false, %s), (7, 'agent', false, %s)",
+                  (Jsonb({"title": "후보 아이디어", "candidate": True}),
+                   Jsonb({"title": "거절한 후보", "candidate": True, "rejected": True})))
+    page = client.get("/ideas").text
+    assert "후보 아이디어" not in page and "거절한 후보" not in page
+    assert 'title="내 아이디어 목록">1</span>' in page                         # 숫자 = 목록 줄 수
+    assert page.count('class="row compact') == 1
+    cand = client.get("/ideas/6").text                                          # 카드에서 여는 상세는 뜬다
+    assert "카드 후보 · 승인 전 미리 검증" in cand
+
+
+def test_memo_tab_skips_checkpoint_history(web, monkeypatch):
+    """메모 탭은 판단 단계(체크포인트 이력)를 읽지 않는다. 추론 과정 탭에서만 읽는다."""
+    from idea_radar.web import agentstate
+    calls: list = []
+    real = agentstate.thread_steps
+    monkeypatch.setattr(agentstate, "thread_steps", lambda g, t: calls.append(t) or real(g, t))
+    client, _, _, _ = web
+    assert client.get("/ideas/5").status_code == 200 and calls == []
+    assert client.get("/ideas/5?view=trace").status_code == 200 and calls == ["validate-3"]

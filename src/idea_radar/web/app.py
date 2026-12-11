@@ -11,6 +11,8 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import threading
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +43,7 @@ PROFILE_LABELS = {"interests": "관심 분야", "customers": "고객 유형", "n
                   "skills": "기술", "directions": "후보 방향"}
 REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
 DECISIONS = ("approve", "edit", "reject")
+STEPS_CACHE_MAX = 32   # 기억해 두는 실행 수 (판단 단계)
 
 
 # ── 템플릿 도우미 ──
@@ -215,6 +218,25 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     def graph_for(task: str):
         return app.state.runner.graph(task)
 
+    # 판단 단계는 체크포인트마다 상태를 다시 맞춰 읽어서 무겁다 (실행 하나에 수 초).
+    # 마지막 체크포인트가 그대로면 결과도 같으니 기억해 두고 다시 쓴다.
+    steps_cache: OrderedDict[tuple, dict] = OrderedDict()
+    steps_lock = threading.Lock()
+
+    def steps_cached(g, task: str, thread_id: str, checkpoint_id: str | None) -> dict:
+        key = (task, thread_id, checkpoint_id)
+        with steps_lock:
+            if checkpoint_id and key in steps_cache:
+                steps_cache.move_to_end(key)
+                return steps_cache[key]
+        val = agentstate.thread_steps(g, thread_id)
+        if checkpoint_id:
+            with steps_lock:
+                steps_cache[key] = val
+                while len(steps_cache) > STEPS_CACHE_MAX:
+                    steps_cache.popitem(last=False)
+        return val
+
     def thread_info(task: str | None, thread_id: str | None, steps: bool = False) -> dict:
         """그래프 상태 (작업 노트·판단 과정). 실패해도 화면은 뜬다."""
         out: dict[str, Any] = {"state": None, "steps": None, "error": None}
@@ -224,7 +246,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             g = graph_for(task)
             out["state"] = agentstate.thread_state(g, thread_id)
             if steps:
-                out["steps"] = agentstate.thread_steps(g, thread_id)
+                out["steps"] = steps_cached(g, task, thread_id, out["state"].get("checkpoint_id"))
         except Exception as e:  # noqa: BLE001
             log.exception("thread 상태 읽기 실패: %s", thread_id)
             out["error"] = f"{type(e).__name__}: {e}"[:300]
@@ -367,8 +389,9 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             runs = d["runs"]
             sel = next((r for r in runs if r["id"] == run), None) if run else None
             sel = sel or next((r for r in runs if r["task"] == "validate"), None) or (runs[0] if runs else None)
-            info = (thread_info(sel["task"], (sel["data"] or {}).get("thread_id"), steps=True) if sel
-                    else thread_info(None, None))
+            # 판단 단계(체크포인트 이력)는 추론 과정 탭에서만 읽는다. 메모 탭은 쓰지 않는데 무겁다.
+            info = (thread_info(sel["task"], (sel["data"] or {}).get("thread_id"), steps=True)
+                    if sel and ctx["view"] == "trace" else thread_info(None, None))
             ctx.update(d, sel=sel, thread=info, busy=app.state.jobs.active_for_runs())
         return render(request, "ideas.html", ctx)
 

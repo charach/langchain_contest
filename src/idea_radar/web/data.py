@@ -99,12 +99,17 @@ def web_titles(conn: psycopg.Connection, run_ids) -> dict[str, str]:
     return {u: t for u, t in rows if t}
 
 
+# 내 아이디어 목록에 나오는 아이디어. 승인 전·거절한 카드 후보(active=false, candidate)는 빼고
+# 카드함에서 본다 (DESIGN §2 ③). 사이드바 숫자도 같은 조건으로 센다.
+LISTED_IDEA = "NOT (NOT i.active AND coalesce((i.data->>'candidate')::boolean, false))"
+
+
 def nav_counts(conn: psycopg.Connection) -> dict:
-    """사이드바 배지: 승인 대기 전체, 그중 카드 후보(아이디어 후보), 살아 있는 내 아이디어."""
+    """사이드바 배지: 승인 대기 전체, 그중 카드 후보(아이디어 후보), 내 아이디어 목록의 줄 수."""
     pending, cards = conn.execute(
         "SELECT count(*), count(*) FILTER (WHERE kind = 'idea') FROM agent_actions WHERE status = 'proposed'"
     ).fetchone()
-    ideas = conn.execute("SELECT count(*) FROM ideas WHERE active").fetchone()[0]
+    ideas = conn.execute(f"SELECT count(*) FROM ideas i WHERE {LISTED_IDEA}").fetchone()[0]
     return {"pending": pending, "cards": cards, "ideas": ideas}
 
 
@@ -259,8 +264,8 @@ def ideas_list(conn: psycopg.Connection) -> list[dict]:
                 WHERE e.idea_id = i.id AND a.status = 'proposed') AS pending,
                (SELECT e.status FROM events e WHERE e.idea_id = i.id AND e.kind = 'validate'
                 ORDER BY e.id DESC LIMIT 1) AS validate_status
-        FROM ideas i ORDER BY i.active DESC, i.updated_at DESC
-        """).fetchall()
+        FROM ideas i WHERE {LISTED_IDEA} ORDER BY i.active DESC, i.updated_at DESC
+        """.replace("{LISTED_IDEA}", LISTED_IDEA)).fetchall()
     for r in rows:
         d = r["data"] or {}
         r["title"] = d.get("title") or f"아이디어 {r['id']}"

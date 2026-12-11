@@ -181,8 +181,7 @@
 <header class="ph ruled">
   <div class="ph-text">
     <h1>내 아이디어</h1>
-    <p class="sub">아이디어 <strong>{{ ideas | selectattr('active') | list | length }}</strong>
-      · 카드 후보 <strong>{{ ideas | selectattr('candidate') | list | length }}</strong>
+    <p class="sub">아이디어 <strong>{{ ideas | length }}</strong>
       · 승인 대기 <strong>{{ ideas | sum(attribute='pending') }}</strong>
       · 검증 대기·중 <strong>{{ ideas | selectattr('validate_status', 'in', ['pending', 'running']) | list | length }}</strong></p>
   </div>
@@ -212,8 +211,7 @@
             {% if i.verdict and i.validate_status in ('pending', 'running') %}<span class="b">{{ '다시 검증 대기' if i.validate_status == 'pending' else '다시 검증 중…' }}</span>{% endif %}
             {% if i.pending %}<span class="b b-accent">승인 대기 {{ i.pending }}</span>{% endif %}
             {% if i.updates %}<span class="b b-line ink">메모 변경 {{ i.updates }}</span>{% endif %}
-            {% if i.candidate %}<span class="b b-dash">{{ '거절한 후보' if i.rejected else '카드 후보 · 승인 전' }}</span>
-            {% elif not i.active %}<span class="b b-line">보관됨</span>{% endif %}
+            {% if not i.active %}<span class="b b-line">보관됨</span>{% endif %}
             <span class="src">{{ '에이전트 제안' if i.source == 'agent' else '직접 등록' }}</span>
           </span>
         </a>

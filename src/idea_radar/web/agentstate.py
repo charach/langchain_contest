@@ -59,6 +59,7 @@ def thread_state(graph, thread_id: str) -> dict:
         "interrupted": bool(getattr(st, "interrupts", ())),
         "next": list(st.next or ()),
         "messages": len(values.get("messages") or []),
+        "checkpoint_id": ((st.config or {}).get("configurable") or {}).get("checkpoint_id"),
     }
 
 
