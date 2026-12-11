@@ -1,0 +1,82 @@
+{# 길게 쌓이는 목록의 한 줄 (카드함·기록·분석). 페이지와 무한 스크롤 조각(_more.html)이 같이 쓴다. #}
+{% import "_macros.html" as ui with context %}
+
+{# 카드함 목록 한 줄 #}
+{% macro card_row(r) %}
+  {% set co = companies.get(r.company_id) %}
+  {% set c = r.card or r.output or {} %}
+  {% set st = card_status(r) %}
+  <a class="row" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
+     data-text="{{ co.display_name if co }} {{ co.one_liner if co }} {{ co.country if co }} {{ co.category if co }} {{ (c.idea_draft or {}).title }}"
+     {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
+    <span class="row-top">
+      <span class="row-name">{{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} <small>{{ co.country }}</small>{% endif %}{% if 'bookmark' in r.reactions %} <small title="북마크">★</small>{% endif %}</span>
+      <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span>
+    </span>
+    {% if co and co.one_liner %}<span class="row-line">{{ co.one_liner }}</span>{% endif %}
+    <span class="chips">
+      {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
+      {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
+      {{ ui.pre_badge(r.pre) }}
+      {% if r.update_of %}<span class="b b-line ink">갱신됨</span>{% endif %}
+      {{ ui.card_state(st) }}
+    </span>
+  </a>
+{% endmacro %}
+
+{# 카드함: 침묵·보류·검증 실패·오류 실행 한 줄 #}
+{% macro quiet_row(r) %}
+  {% set co = companies.get(r.company_id) %}
+  <a class="qrow" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
+     data-text="{{ co.display_name if co }} {{ co.country if co }} {{ ACTION_LABEL.get(r.action, r.action) }}"
+     {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
+    <span><strong>{{ ACTION_LABEL.get(r.action, r.action) }}</strong> · {{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} ({{ co.country }}){% endif %} <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span></span>
+    <span class="muted">{{ r.output.reason or r.error or '사유 없음' }}</span>
+  </a>
+{% endmacro %}
+
+{# 기록: 실행 한 줄 #}
+{% macro run_row(r) %}
+        <tr data-item data-text="{{ r.company }} {{ r.idea_title }} {{ TASK_LABEL.get(r.task, r.task) }}"{% if pick and pick.run.id == r.id %} aria-current="true"{% endif %}>
+          <th scope="row"><a href="/runs{{ qs({'task': task, 'q': q}, run=r.id) }}" title="오른쪽에 요약 보기">#{{ r.id }}</a></th>
+          <td>{{ TASK_LABEL.get(r.task, r.task) }}</td>
+          <td{% if pick and pick.run.id == r.id %} style="font-weight: 600"{% endif %}>
+            {% if r.company %}{% if r.task == 'explore' %}<a href="/?run={{ r.id }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}{% endif %}
+            {% if r.company and r.idea_title %} × {% endif %}
+            {% if r.idea_title %}<a href="/ideas/{{ r.idea_id }}">{{ r.idea_title | truncate(40) }}</a>{% endif %}
+          </td>
+          <td class="nowrap">{{ ui.action_badge(r.action) }} {{ ui.verdict(r.verdict) }}</td>
+          <td class="small">
+            {% if r.judge %}
+              {% if r.judge.passed %}<span class="ok-text">통과</span>{% else %}<span class="err-text" title="{{ (r.judge.errors or []) | join(' / ') }}">실패 {{ (r.judge.errors or []) | length }}</span>{% endif %}
+              {% if r.judge.web_evidence %}<span class="muted"> · 웹 {{ r.judge.web_evidence }}</span>{% endif %}
+            {% elif r.error %}<span class="err-text" title="{{ r.error }}">오류</span>
+            {% else %}<span class="muted">—</span>{% endif %}
+            {% if r.auto_rejects %}<div class="muted">자동 거절 {{ r.auto_rejects }}회</div>{% endif %}
+          </td>
+          <td class="num mono">{{ r.cost_usd | usd }}</td>
+          <td class="num mono">{{ r.ended_at | elapsed(r.started_at) if r.ended_at else '—' }}</td>
+          <td><a href="/runs/{{ r.id }}">열기</a></td>
+        </tr>
+{% endmacro %}
+
+{# 분석: 회사 한 줄 #}
+{% macro company_row(r) %}
+          <tr>
+            <td><b>{{ r.display_name }}</b>{% if r.rec == '추천' %} <span class="b b-go" title="C단계 추천">추천</span>{% endif %}</td>
+            <td>{{ r.one_liner or '—' }}{% set u = r.url | safe_url %}{% if u %} <a class="small muted" href="{{ u }}" target="_blank" rel="noopener" title="{{ r.item_title }}">기사 ↗</a>{% endif %}</td>
+            <td class="nowrap">{{ r.category }}</td>
+            <td>{{ r.theme or '—' }}</td>
+            <td class="mono">{{ r.country }}</td>
+            <td class="nowrap small">{{ r.round or '—' }}{% if r.amount_usd %} · ${{ '{:,.1f}'.format(r.amount_usd / 1e6) }}M{% endif %}</td>
+            <td class="mono small nowrap">{{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</td>
+          </tr>
+{% endmacro %}
+
+{# 다음 쪽: 화면에 보이면 app.js가 next를 받아 이 자리에 붙인다. JS가 없으면 full로 더 긴 페이지를 연다. #}
+{% macro more(m) %}
+  {% if m %}
+    {% if m.cols %}<tr class="more-row" data-more="{{ m.next }}"><td colspan="{{ m.cols }}"><a class="more-link" href="{{ m.full }}">더 보기 · {{ m.left }}건 남음</a></td></tr>
+    {% else %}<a class="more-link" data-more="{{ m.next }}" href="{{ m.full }}">더 보기 · {{ m.left }}건 남음</a>{% endif %}
+  {% endif %}
+{% endmacro %}

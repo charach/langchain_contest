@@ -1,0 +1,5 @@
+{#- 무한 스크롤 조각: 한 쪽의 줄 + 다음 쪽 표시 -#}
+{%- import "_rows.html" as rows with context -%}
+{%- set draw = rows[row_macro] -%}
+{%- for r in page_rows %}{{ draw(r) }}{% endfor -%}
+{{ rows.more(more) }}

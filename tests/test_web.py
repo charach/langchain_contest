@@ -294,3 +294,37 @@ def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
     client.post("/ideas/5/archive")
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is True
+
+
+def test_long_lists_page_and_infinite_scroll(web):
+    """카드함·기록·분석 회사 목록은 한 쪽(40줄)만 그리고, data-more 조각으로 이어 붙인다. 서버 검색은 전체에서."""
+    from idea_radar.web.app import LIST_PAGE
+    client, _, dsn, _ = web
+    n_quiet = LIST_PAGE + 5
+    with psycopg.connect(dsn) as c:
+        for i in range(n_quiet):
+            cid = 100 + i
+            c.execute("INSERT INTO companies (id, name_key, display_name) VALUES (%s, %s, %s)",
+                      (cid, f"co{cid}", f"Quiet{cid}"))
+            c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (%s, 'explore', %s, 'done')",
+                      (100 + i, cid))
+            c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (%s, %s, 'silent', %s)",
+                      (100 + i, 100 + i, Jsonb({"output": {"action": "침묵", "reason": "흔함"}})))
+    home = client.get("/").text
+    assert home.count('class="qrow"') == LIST_PAGE and 'data-more="/?part=quiet&amp;offset=40"' in home
+    frag = client.get("/?part=quiet&offset=40")
+    assert frag.status_code == 200 and "<html" not in frag.text
+    assert frag.text.count('class="qrow"') == n_quiet + 1 - LIST_PAGE and "data-more" not in frag.text   # +1: 원래 침묵 1건
+    assert client.get("/?qn=80").text.count('class="qrow"') == n_quiet + 1                                  # JS 없이 더 보기
+    # 서버 검색: 화면에 안 붙은 줄도 찾는다
+    found = client.get("/?q=quiet144").text
+    assert found.count('class="qrow"') == 1 and "Quiet144" in found
+    # 뒤쪽 줄을 고르면 그 줄까지 그린다
+    assert 'id="row-144"' in client.get("/?run=144").text
+    # 기록: DB에서 한 쪽씩
+    runs = client.get("/runs").text
+    assert runs.count("<tr data-item") == LIST_PAGE and 'data-more="/runs?part=runs&amp;offset=40"' in runs
+    rest = client.get("/runs?part=runs&offset=40").text
+    assert rest.count("<tr data-item") == n_quiet + 3 - LIST_PAGE and "<html" not in rest
+    assert client.get("/runs?q=quiet144").text.count("<tr data-item") == 1
+    assert client.get("/runs?task=validate").text.count("<tr data-item") == 1

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as ui with context %}
+{% import "_rows.html" as rows with context %}
 {% block title %}기록 · 아이디어 레이더{% endblock %}
 {% block content %}
 {% set used = (spent7 / weekly * 100) if weekly else 0 %}
@@ -7,12 +8,12 @@
 <header class="ph ruled">
   <div class="ph-text">
     <h1>기록</h1>
-    <p class="sub">실행 <strong>{{ all_runs | length }}</strong> · 최근 7일 비용 <strong>{{ spent7 | usd }}</strong> / {{ weekly | usd(0) }}
+    <p class="sub">실행 <strong>{{ task_counts[''] }}</strong> · 최근 7일 비용 <strong>{{ spent7 | usd }}</strong> / {{ weekly | usd(0) }}
       {% if coverage.cycle %} · 마지막 수집 <span class="mono">{{ coverage.cycle }}</span>{% endif %}</p>
   </div>
   <label class="search">
     <span>검색</span>
-    <input id="q" type="search" placeholder="회사, 아이디어, 작업" autocomplete="off">
+    <input id="q" type="search" placeholder="회사, 아이디어 (Enter: 전체에서)" autocomplete="off" value="{{ q }}" data-server-search>
     <kbd>/</kbd>
   </label>
 </header>
@@ -68,9 +69,9 @@
     <div class="sec-head">
       <h2 class="sec-h">실행 목록</h2>
       <nav class="seg push" aria-label="작업">
-        <a href="/runs"{% if not task %} aria-selected="true"{% endif %}>전체 {{ all_runs | length }}</a>
+        <a href="/runs{{ qs({'q': q}) }}"{% if not task %} aria-selected="true"{% endif %}>전체 {{ task_counts[''] }}</a>
         {% for k, label in TASK_LABEL.items() %}
-          <a href="/runs?task={{ k }}"{% if task == k %} aria-selected="true"{% endif %}>{{ label }} {{ task_counts[k] }}</a>
+          <a href="/runs{{ qs({'q': q}, task=k) }}"{% if task == k %} aria-selected="true"{% endif %}>{{ label }} {{ task_counts[k] }}</a>
         {% endfor %}
       </nav>
     </div>
@@ -79,29 +80,7 @@
     <table class="runs-t">
       <thead><tr><th scope="col">번호</th><th scope="col">작업</th><th scope="col">대상</th><th scope="col">결과</th><th scope="col">서버 검증</th><th scope="col" class="num">비용</th><th scope="col" class="num">시간</th><th scope="col">trace</th></tr></thead>
       <tbody>
-      {% for r in runs %}
-        <tr data-item data-text="{{ r.company }} {{ r.idea_title }} {{ TASK_LABEL.get(r.task, r.task) }}"{% if pick and pick.run.id == r.id %} aria-current="true"{% endif %}>
-          <th scope="row"><a href="/runs{{ qs({'task': task}, run=r.id) }}" title="오른쪽에 요약 보기">#{{ r.id }}</a></th>
-          <td>{{ TASK_LABEL.get(r.task, r.task) }}</td>
-          <td{% if pick and pick.run.id == r.id %} style="font-weight: 600"{% endif %}>
-            {% if r.company %}{% if r.task == 'explore' %}<a href="/?run={{ r.id }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}{% endif %}
-            {% if r.company and r.idea_title %} × {% endif %}
-            {% if r.idea_title %}<a href="/ideas/{{ r.idea_id }}">{{ r.idea_title | truncate(40) }}</a>{% endif %}
-          </td>
-          <td class="nowrap">{{ ui.action_badge(r.action) }} {{ ui.verdict(r.verdict) }}</td>
-          <td class="small">
-            {% if r.judge %}
-              {% if r.judge.passed %}<span class="ok-text">통과</span>{% else %}<span class="err-text" title="{{ (r.judge.errors or []) | join(' / ') }}">실패 {{ (r.judge.errors or []) | length }}</span>{% endif %}
-              {% if r.judge.web_evidence %}<span class="muted"> · 웹 {{ r.judge.web_evidence }}</span>{% endif %}
-            {% elif r.error %}<span class="err-text" title="{{ r.error }}">오류</span>
-            {% else %}<span class="muted">—</span>{% endif %}
-            {% if r.auto_rejects %}<div class="muted">자동 거절 {{ r.auto_rejects }}회</div>{% endif %}
-          </td>
-          <td class="num mono">{{ r.cost_usd | usd }}</td>
-          <td class="num mono">{{ r.ended_at | elapsed(r.started_at) if r.ended_at else '—' }}</td>
-          <td><a href="/runs/{{ r.id }}">열기</a></td>
-        </tr>
-      {% endfor %}
+      {% for r in runs %}{{ rows.run_row(r) }}{% endfor %}{{ rows.more(runs_more) }}
       </tbody>
     </table>
     </div>

@@ -109,8 +109,53 @@
     });
     q.addEventListener("keydown", function (e) {
       if (e.key === "Escape") { q.value = ""; q.dispatchEvent(new Event("input")); q.blur(); }
-      if (e.key === "Enter") { e.preventDefault(); var f = items()[0]; if (f && f.tagName === "A") location.href = f.href; }
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      // 길게 쌓이는 목록: 아직 안 붙은 줄이 있거나 서버 검색 중이면 서버에서 전체를 찾는다.
+      if (q.hasAttribute("data-server-search")) {
+        var u = new URL(location.href);
+        var had = u.searchParams.get("q") || "";
+        if ($("[data-more]") || had !== q.value.trim()) {
+          ["q", "run", "n", "qn", "offset", "part", "msg", "err"].forEach(function (k) { u.searchParams.delete(k); });
+          if (q.value.trim()) u.searchParams.set("q", q.value.trim());
+          location.href = u.pathname + u.search;
+          return;
+        }
+      }
+      var f = items()[0]; if (f && f.tagName === "A") location.href = f.href;
     });
+    if (q.value) q.dispatchEvent(new Event("input"));
+  }
+
+  // ── 무한 스크롤: [data-more]가 보이면 다음 쪽 조각을 받아 그 자리에 붙인다 (LIST_PAGE줄씩) ──
+  if ("IntersectionObserver" in window) {
+    var loading = new WeakSet();
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) loadMore(en.target); });
+    }, { rootMargin: "400px 0px" });
+    function watchMore(root) { (root || document).querySelectorAll("[data-more]").forEach(function (el) { io.observe(el); }); }
+    function loadMore(el) {
+      if (loading.has(el)) return;
+      loading.add(el);
+      io.unobserve(el);
+      var link = el.matches("a") ? el : el.querySelector("a");
+      if (link) link.textContent = "불러오는 중…";
+      fetch(el.getAttribute("data-more"), { headers: { "Accept": "text/html" } })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (html) {
+          var parent = el.parentNode;
+          el.insertAdjacentHTML("beforebegin", html);
+          el.remove();
+          watchMore(parent);
+          if (q && q.value) q.dispatchEvent(new Event("input"));   // 새 줄에도 검색 거르기
+        })
+        .catch(function () {
+          loading.delete(el);
+          if (link) link.textContent = "다시 불러오기 (실패)";
+          el.addEventListener("click", function (e) { e.preventDefault(); loadMore(el); }, { once: true });
+        });
+    }
+    watchMore();
   }
 
   // ── 단축키 (docs/FRONTEND.md §6) ──

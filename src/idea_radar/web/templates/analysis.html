@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_rows.html" as rows with context %}
 {% block title %}분석 · 아이디어 레이더{% endblock %}
 {% block content %}
 {% set peak_cat = categories | map(attribute='n') | max if categories else 1 %}
@@ -112,17 +113,7 @@
     <table class="an-list">
       <thead><tr><th>회사</th><th>한 줄 아이템</th><th>산업</th><th>주제</th><th>나라</th><th>라운드</th><th>들어온 날</th></tr></thead>
       <tbody>
-        {% for r in companies %}
-          <tr>
-            <td><b>{{ r.display_name }}</b>{% if r.rec == '추천' %} <span class="b b-go" title="C단계 추천">추천</span>{% endif %}</td>
-            <td>{{ r.one_liner or '—' }}{% set u = r.url | safe_url %}{% if u %} <a class="small muted" href="{{ u }}" target="_blank" rel="noopener" title="{{ r.item_title }}">기사 ↗</a>{% endif %}</td>
-            <td class="nowrap">{{ r.category }}</td>
-            <td>{{ r.theme or '—' }}</td>
-            <td class="mono">{{ r.country }}</td>
-            <td class="nowrap small">{{ r.round or '—' }}{% if r.amount_usd %} · ${{ '{:,.1f}'.format(r.amount_usd / 1e6) }}M{% endif %}</td>
-            <td class="mono small nowrap">{{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</td>
-          </tr>
-        {% endfor %}
+        {% for r in company_page %}{{ rows.company_row(r) }}{% endfor %}{{ rows.more(companies_more) }}
       </tbody>
     </table>
   </div>

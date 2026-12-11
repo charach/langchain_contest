@@ -676,3 +676,8 @@ table.an-refs { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.an-refs th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 table.an-refs td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; line-height: 1.45; }
 table.an-refs tr:target td { background: var(--line-soft); }
+
+/* ── 무한 스크롤: 다음 쪽 자리 ── */
+.more-link { display: block; padding: 12px 0; text-align: center; font-size: 13px; color: var(--ink-muted); text-decoration: none; }
+.more-link:hover { color: var(--ink); text-decoration: underline; }
+tr.more-row td { border-bottom: 0; }

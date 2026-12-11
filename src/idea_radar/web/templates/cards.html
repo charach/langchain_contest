@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_macros.html" as ui with context %}
+{% import "_rows.html" as rows with context %}
 {% block title %}카드함 · 아이디어 레이더{% endblock %}
 
 {% macro reactions(run, next) %}
@@ -15,39 +16,7 @@
   </div>
 {% endmacro %}
 
-{# 목록 한 줄 #}
-{% macro row(r) %}
-  {% set co = companies.get(r.company_id) %}
-  {% set c = r.card or r.output or {} %}
-  {% set st = card_status(r) %}
-  <a class="row" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
-     data-text="{{ co.display_name if co }} {{ co.one_liner if co }} {{ co.country if co }} {{ co.category if co }} {{ (c.idea_draft or {}).title }}"
-     {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
-    <span class="row-top">
-      <span class="row-name">{{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} <small>{{ co.country }}</small>{% endif %}{% if 'bookmark' in r.reactions %} <small title="북마크">★</small>{% endif %}</span>
-      <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span>
-    </span>
-    {% if co and co.one_liner %}<span class="row-line">{{ co.one_liner }}</span>{% endif %}
-    <span class="chips">
-      {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
-      {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
-      {{ ui.pre_badge(r.pre) }}
-      {% if r.update_of %}<span class="b b-line ink">갱신됨</span>{% endif %}
-      {{ ui.card_state(st) }}
-    </span>
-  </a>
-{% endmacro %}
 
-{# 침묵·보류·검증 실패·오류 실행 한 줄 #}
-{% macro qrow(r) %}
-  {% set co = companies.get(r.company_id) %}
-  <a class="qrow" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
-     data-text="{{ co.display_name if co }} {{ co.country if co }} {{ ACTION_LABEL.get(r.action, r.action) }}"
-     {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
-    <span><strong>{{ ACTION_LABEL.get(r.action, r.action) }}</strong> · {{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} ({{ co.country }}){% endif %} <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span></span>
-    <span class="muted">{{ r.output.reason or r.error or '사유 없음' }}</span>
-  </a>
-{% endmacro %}
 
 {# 침묵·보류·검증 실패·오류 실행의 상세 #}
 {% macro quiet_view(r) %}
@@ -211,7 +180,7 @@
   </div>
   <label class="search">
     <span>검색</span>
-    <input id="q" type="search" placeholder="회사, 아이템, 나라" autocomplete="off">
+    <input id="q" type="search" placeholder="회사, 아이템, 나라 (Enter: 전체에서)" autocomplete="off" value="{{ q }}" data-server-search>
     <kbd>/</kbd>
   </label>
 </header>
@@ -246,7 +215,7 @@
 <div class="split">
   <section class="list-col" aria-label="카드 목록">
     {% if shown %}
-      <div class="list">{% for r in shown %}{{ row(r) }}{% endfor %}</div>
+      <div class="list">{% for r in card_page %}{{ rows.card_row(r) }}{% endfor %}{{ rows.more(card_more) }}</div>
     {% else %}
       {{ ui.empty('이 조건의 카드가 없다', '새 회차가 돌면 여기에 뜬다. 필터를 지워 본다.' if (kind or kr or bookmark) else '새 회차가 돌면 여기에 뜬다.') }}
     {% endif %}
@@ -256,7 +225,7 @@
       {% for r in quiet %}{% set _ = qc.d.update({r.action: qc.d.get(r.action, 0) + 1}) %}{% endfor %}
       <details class="fold"{% if quiet_sel %} open{% endif %} id="quiet">
         <summary>카드가 안 된 실행 {{ quiet | length }}건 <span class="muted">· {% for a in ('silent', 'held', 'judge_failed', 'error') if qc.d.get(a) %}{{ ACTION_LABEL[a] }} {{ qc.d[a] }}{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
-        <div class="list">{% for r in quiet %}{{ qrow(r) }}{% endfor %}</div>
+        <div class="list">{% for r in quiet_page %}{{ rows.quiet_row(r) }}{% endfor %}{{ rows.more(quiet_more) }}</div>
       </details>
     {% endif %}
   </section>

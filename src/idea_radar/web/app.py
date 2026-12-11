@@ -45,6 +45,8 @@ PROFILE_LABELS = {"interests": "관심 분야", "customers": "고객 유형", "n
 REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
 DECISIONS = ("approve", "edit", "reject")
 STEPS_CACHE_MAX = 32   # 기억해 두는 실행 수 (판단 단계)
+LIST_PAGE = 40         # 길게 쌓이는 목록의 한 쪽 (카드함·기록·분석 회사). 나머지는 스크롤하면 붙는다
+LIST_MAX = 5000        # ?n= 상한 (JS 없이 [더 보기]로 늘릴 때)
 
 
 # ── 템플릿 도우미 ──
@@ -158,6 +160,25 @@ def _qs(base: dict, **over: Any) -> str:
     merged = {**base, **over}
     q = urlencode({k: v for k, v in merged.items() if v not in (None, "", False)})
     return f"?{q}" if q else ""
+
+
+def _window(total: int, n: int, offset: int, part: bool, want: int | None = None) -> tuple[int, int]:
+    """(시작, 끝). 조각이면 offset부터 한 쪽, 페이지면 처음부터 n줄 (고른 줄 want가 뒤에 있으면 거기까지)."""
+    if part:
+        start = max(0, offset)
+        return start, min(total, start + LIST_PAGE)
+    n = max(LIST_PAGE, min(n or LIST_PAGE, LIST_MAX))
+    if want is not None and want >= n:
+        n = (want // LIST_PAGE + 1) * LIST_PAGE
+    return 0, min(total, n)
+
+
+def _more(path: str, params: dict, part: str, end: int, total: int, cols: int = 0) -> dict | None:
+    """다음 쪽 표시: next = 조각 주소, full = JS 없이 여는 더 긴 페이지."""
+    if end >= total:
+        return None
+    return {"next": path + _qs(params, part=part, offset=end), "full": path + _qs(params, n=end + LIST_PAGE),
+            "left": total - end, "cols": cols}
 
 
 def _redirect(path: str, msg: str | None = None, err: str | None = None) -> RedirectResponse:
@@ -283,23 +304,50 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     @app.get("/", response_class=HTMLResponse)
     def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", bm: str = "",
-              run: int | None = None):
-        with conn() as c:
-            d = data.explore_cards(c)
+              run: int | None = None, q: str = "", n: int = LIST_PAGE, qn: int = LIST_PAGE,
+              part: str = "", offset: int = 0):
         status = status if status in data.CARD_STATUS or status == "skipped" else "all"
         kind = kind if kind in data.INSIGHT_KINDS else ""
         kr = kr if kr in data.KR_VALUES else ""
         bookmark = bm == "1"
-        pool = d["skipped"] if status == "skipped" else d["cards"]
-        shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark)
+        q = q.strip()[:100]
+        words = data.search_words(q)
+        with conn() as c:
+            d = data.explore_cards(c)
+            pool = d["skipped"] if status == "skipped" else d["cards"]
+            shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark)
+            quiet = d["quiet"]
+            if words:   # 서버 검색: 아직 화면에 안 붙은 줄까지 (회사 이름이 필요해 전체를 읽는다)
+                names = data.companies_by_id(c, {x["company_id"] for x in shown + quiet})
+                shown = [x for x in shown if data.card_matches(x, names, words)]
+                quiet = [x for x in quiet if data.card_matches(x, names, words)]
+            filters = {"status": "" if status == "all" else status, "kind": kind, "kr": kr,
+                       "bm": "1" if bookmark else "", "q": q}
+            if part in ("cards", "quiet"):   # 무한 스크롤 조각
+                rows_ = shown if part == "cards" else quiet
+                a, b = _window(len(rows_), 0, offset, True)
+                page = rows_[a:b]
+                return templates.TemplateResponse(request, "_more.html", {
+                    **data.card_lookups(c, page), "page_rows": page, "filters": filters, "sel": None,
+                    "row_macro": "card_row" if part == "cards" else "quiet_row",
+                    "more": _more("/", filters, part, b, len(rows_))})
+            everything = d["cards"] + d["skipped"] + d["quiet"]
+            sel = next((x for x in everything if x["run_id"] == run), None) if run else None
+            sel = sel or (shown[0] if shown else None)
+            idx = {x["run_id"]: i for i, x in enumerate(shown)}
+            qidx = {x["run_id"]: i for i, x in enumerate(quiet)}
+            _, cb = _window(len(shown), n, 0, False, idx.get(sel["run_id"]) if sel else None)
+            _, qb = _window(len(quiet), qn, 0, False, qidx.get(sel["run_id"]) if sel else None)
+            card_page, quiet_page = shown[:cb], quiet[:qb]
+            looks = data.card_lookups(c, card_page + quiet_page + ([sel] if sel else []))
         tab_counts = {k: len(data.filter_cards(d["cards"], k)) for k in data.CARD_STATUS}
         tab_counts["skipped"] = len(d["skipped"])
-        everything = d["cards"] + d["skipped"] + d["quiet"]
-        sel = next((x for x in everything if x["run_id"] == run), None) if run else None
-        sel = sel or (shown[0] if shown else None)
-        filters = {"status": "" if status == "all" else status, "kind": kind, "kr": kr, "bm": "1" if bookmark else ""}
+        page_params = {**filters, "n": cb if cb > LIST_PAGE else None, "qn": qb if qb > LIST_PAGE else None}
         return render(request, "cards.html", {
-            **d, "shown": shown, "sel": sel, "status": status, "kind": kind, "kr": kr, "bookmark": bookmark,
+            **d, **looks, "shown": shown, "quiet": quiet, "card_page": card_page, "quiet_page": quiet_page,
+            "card_more": _more("/", {**filters, "qn": page_params["qn"]}, "cards", cb, len(shown)),
+            "quiet_more": _more("/", {**filters, "n": page_params["n"]}, "quiet", qb, len(quiet)),
+            "sel": sel, "status": status, "kind": kind, "kr": kr, "bookmark": bookmark, "q": q,
             "tab_counts": tab_counts, "filters": filters, "busy": app.state.jobs.active_for_runs(),
             "quiet_sel": bool(sel) and any(x is sel for x in d["quiet"]),
         })
@@ -533,22 +581,33 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 기록 ──
 
     @app.get("/runs", response_class=HTMLResponse)
-    def runs(request: Request, task: str = "", run: int | None = None):
+    def runs(request: Request, task: str = "", run: int | None = None, q: str = "", n: int = LIST_PAGE,
+             part: str = "", offset: int = 0):
+        task = task if task in data.TASK_LABEL else ""
+        q = q.strip()[:100]
+        params = {"task": task, "q": q}
         with conn() as c:
-            rows = data.runs_list(c)
-            task = task if task in data.TASK_LABEL else ""
-            shown = [r for r in rows if r["task"] == task] if task else rows
-            pick = next((r for r in rows if r["id"] == run), None) if run else None
-            pick = pick or (shown[0] if shown else None)
-            picked = data.run_detail(c, pick["id"]) if pick else None
+            counts = data.runs_count(c, q)
+            total = counts.get(task, 0) if task else counts[""]
+            if part == "runs":   # 무한 스크롤 조각
+                a, b = _window(total, 0, offset, True)
+                page = data.runs_list(c, task, q, a, b - a)
+                return templates.TemplateResponse(request, "_more.html", {
+                    "page_rows": page, "row_macro": "run_row", "task": task, "q": q, "pick": None,
+                    "more": _more("/runs", params, "runs", b, total, cols=8)})
+            _, b = _window(total, n, 0, False)
+            shown = data.runs_list(c, task, q, 0, b)
+            pick_id = run or (shown[0]["id"] if shown else None)
+            picked = data.run_detail(c, pick_id) if pick_id else None
             cov = data.coverage(c)
             spent = budget.spent_last_7_days(c)
             sources = c.execute("SELECT count(*) FILTER (WHERE active), count(*) FROM sources").fetchone()
             health = data.source_health(c)
             daily = data.daily_spend(c)
-        task_counts = {k: sum(1 for r in rows if r["task"] == k) for k in data.TASK_LABEL}
+        task_counts = {k: counts.get(k, 0) for k in data.TASK_LABEL} | {"": counts[""]}
         return render(request, "runs.html", {
-            "runs": shown, "all_runs": rows, "task": task, "task_counts": task_counts, "coverage": cov,
+            "runs": shown, "runs_more": _more("/runs", params, "runs", b, total, cols=8), "q": q,
+            "task": task, "task_counts": task_counts, "coverage": cov,
             "pick": picked,
             "spent7": spent, "sources": sources, "health": health, "daily": daily})
 
@@ -565,11 +624,22 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     @app.get("/analysis", response_class=HTMLResponse)
     def analysis(request: Request, scope: str = "all", period: str = "all", category: str = "",
-                 theme: int | None = None, customer: str = "", country: str = ""):
+                 theme: int | None = None, customer: str = "", country: str = "", n: int = LIST_PAGE,
+                 part: str = "", offset: int = 0):
         with conn() as c:
             d = data.analysis(c, scope, period, category=category, theme=theme, customer=customer, country=country)
         state = {"scope": d["scope"], "period": d["period"], "category": category, "theme": theme,
                  "customer": customer, "country": country}
+        params = {k: v for k, v in state.items() if v not in (None, "", "all")}
+        total = len(d["companies"])
+        if part == "companies":   # 무한 스크롤 조각
+            a, b = _window(total, 0, offset, True)
+            return templates.TemplateResponse(request, "_more.html", {
+                "page_rows": d["companies"][a:b], "row_macro": "company_row",
+                "more": _more("/analysis", params, "companies", b, total, cols=7)})
+        _, b = _window(total, n, 0, False)
+        d["company_page"] = d["companies"][:b]
+        d["companies_more"] = _more("/analysis", params, "companies", b, total, cols=7)
 
         def link(**over) -> str:
             """지금 조건에 over를 덮은 주소. 이미 고른 값을 다시 주면 그 조건을 푼다."""

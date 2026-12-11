@@ -119,7 +119,8 @@ def nav_counts(conn: psycopg.Connection) -> dict:
 def explore_cards(conn: psycopg.Connection) -> dict:
     runs = _cur(conn).execute(
         """
-        SELECT r.id, r.event_id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at, r.data,
+        SELECT r.id, r.event_id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at,
+               jsonb_build_object('output', r.data->'output', 'judge', r.data->'judge', 'error', r.data->'error') AS data,
                e.company_id
         FROM agent_runs r JOIN events e ON e.id = r.event_id
         WHERE e.kind = 'explore' ORDER BY r.started_at DESC
@@ -173,21 +174,34 @@ def explore_cards(conn: psycopg.Connection) -> dict:
     pre = pre_validation(conn, [c["idea_id"] for c in cards + skipped if c["idea_id"]])
     for c in cards + skipped:
         c["pre"] = pre.get(c["idea_id"])
+    return {"cards": cards, "quiet": quiet, "skipped": skipped, "running": running}
 
-    all_items = cards + quiet + skipped
-    cids = {c["company_id"] for c in all_items}
-    sim_ids, item_ids, idea_ids = set(), set(), set()
-    for c in all_items:
+
+def card_lookups(conn: psycopg.Connection, shown: list[dict]) -> dict:
+    """화면에 그리는 카드·실행(한 쪽 분량 + 고른 것)에 필요한 회사·기사·아이디어만 읽는다."""
+    cids, item_ids, idea_ids = set(), set(), set()
+    for c in shown:
         src = c["card"] or c["output"] or {}
-        sim_ids |= set((src.get("novelty") or {}).get("similar_in_ledger") or [])
+        cids.add(c["company_id"])
+        cids |= set((src.get("novelty") or {}).get("similar_in_ledger") or [])
         item_ids |= {i.get("item_id") for i in src.get("insights") or []}
         idea_ids |= set(src.get("related_ideas") or [])
-    return {
-        "cards": cards, "quiet": quiet, "skipped": skipped, "running": running,
-        "companies": companies_by_id(conn, cids | sim_ids),
-        "items": items_by_id(conn, item_ids),
-        "ideas": ideas_by_id(conn, idea_ids),
-    }
+    return {"companies": companies_by_id(conn, cids), "items": items_by_id(conn, item_ids),
+            "ideas": ideas_by_id(conn, idea_ids)}
+
+
+def search_words(q: str) -> list[str]:
+    return [w for w in (q or "").lower().split() if w][:8]
+
+
+def card_matches(c: dict, companies: dict, words: list[str]) -> bool:
+    """서버 검색: 화면의 줄 검색과 같은 글 (회사·한 줄 아이템·나라·카테고리·후보 제목·사유)."""
+    co = companies.get(c["company_id"]) or {}
+    src = c["card"] or c["output"] or {}
+    text = " ".join(str(x or "") for x in (co.get("display_name"), co.get("one_liner"), co.get("country"),
+                                           co.get("category"), (src.get("idea_draft") or {}).get("title"),
+                                           (c["output"] or {}).get("reason"), c.get("error"))).lower()
+    return all(w in text for w in words)
 
 
 CARD_STATUS = {"pending": "승인 대기", "approved": "승인함", "rejected": "거절함", "all": "전체"}
@@ -425,7 +439,15 @@ def action_row(conn: psycopg.Connection, action_id: int) -> dict | None:
 
 # ── 기록 ──
 
-def runs_list(conn: psycopg.Connection, limit: int = 200) -> list[dict]:
+def _like(words: list[str]) -> list[str]:
+    esc = [w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for w in words]
+    return [f"%{w}%" for w in esc] or ["%"]
+
+
+def runs_list(conn: psycopg.Connection, task: str = "", q: str = "", offset: int = 0,
+              limit: int = 40) -> list[dict]:
+    """실행 목록 한 쪽 (최근 순). task·q(회사·아이디어 제목)로 거른다."""
+    words = search_words(q)
     rows = _cur(conn).execute(
         """
         SELECT r.id, r.action, r.verdict, r.trace_id, r.cost_usd, r.started_at, r.ended_at,
@@ -436,9 +458,25 @@ def runs_list(conn: psycopg.Connection, limit: int = 200) -> list[dict]:
                   AND a.data->>'auto_decision' IS NOT NULL) AS auto_rejects
         FROM agent_runs r JOIN events e ON e.id = r.event_id
         LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
-        ORDER BY r.started_at DESC LIMIT %s
-        """, (limit,)).fetchall()
+        WHERE (%s = '' OR e.kind = %s)
+          AND lower(coalesce(c.display_name, '') || ' ' || coalesce(i.data->>'title', '')) LIKE ALL(%s)
+        ORDER BY r.started_at DESC, r.id DESC OFFSET %s LIMIT %s
+        """, (task, task, _like(words), offset, limit)).fetchall()
     return rows
+
+
+def runs_count(conn: psycopg.Connection, q: str = "") -> dict:
+    """작업별 실행 수 (q로 거른 뒤). 키 ''는 전체."""
+    words = search_words(q)
+    out = {"": 0}
+    for kind, n in conn.execute(
+            """SELECT e.kind, count(*) FROM agent_runs r JOIN events e ON e.id = r.event_id
+               LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
+               WHERE lower(coalesce(c.display_name, '') || ' ' || coalesce(i.data->>'title', '')) LIKE ALL(%s)
+               GROUP BY e.kind""", (_like(words),)):
+        out[kind] = n
+        out[""] += n
+    return out
 
 
 def run_detail(conn: psycopg.Connection, run_id: int) -> dict | None:
