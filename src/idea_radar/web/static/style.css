@@ -625,3 +625,44 @@ pre.code { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; lin
   .pop > .pop-body { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; }
   .actbar .react { margin-left: 0; }
 }
+
+/* ── 분석 (FRONTEND §3.6) ──
+   막대: 한 계열이라 범례 없이 --bar 한 색, 두께 14px, 끝만 4px 둥글게, 끝에 수 하나.
+   교차표: 한 색상의 밝기 단계(--heat-1 → --heat-5, 많을수록 진함). 가장 진한 단계만 흰 글자 (대비: 4단계 검정 5.3, 5단계 흰색 6.8).
+   지금 고른 항목만 코발트로 표시한다 (FRONTEND §1: 코발트 = 지금 선택한 것). */
+:root {
+  --heat-1: #EEF1FE; --heat-2: #D0D8FB; --heat-3: #A7B6F6; --heat-4: #7086E8; --heat-5: #3F52B8;
+}
+.an-filters { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+.hbars { display: flex; flex-direction: column; gap: 2px; }
+.hbar { display: grid; grid-template-columns: minmax(120px, 38%) 1fr; align-items: center; gap: 10px; padding: 5px 8px; margin: 0 -8px; border-radius: var(--r-sm); color: var(--ink); text-decoration: none; }
+.hbar:hover { background: var(--surface-2); }
+.hbar.on { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }
+.hbar-l { display: flex; flex-direction: column; min-width: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.hbar-note { font-size: 12px; color: var(--ink-muted); }
+.hbar-t { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.hbar-f { flex: none; height: 14px; min-width: 2px; background: var(--bar); border-radius: 0 4px 4px 0; }
+.hbar.on .hbar-f { background: var(--accent); }
+.hbar-v { flex: none; font-family: var(--mono); font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+table.heat { border-collapse: separate; border-spacing: 2px; font-size: 13px; }
+table.heat th { font-weight: 500; color: var(--ink-2); text-align: left; white-space: nowrap; padding: 4px 8px 4px 0; }
+table.heat thead th { font-size: 12px; text-align: center; padding: 0 2px 4px; }
+table.heat th a { color: inherit; text-decoration: none; }
+table.heat th a:hover { text-decoration: underline; }
+table.heat th a.on { color: var(--accent); font-weight: 700; }
+table.heat td { min-width: 38px; height: 28px; padding: 0; text-align: center; border-radius: var(--r-xs); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+table.heat td a { display: block; line-height: 28px; color: inherit; text-decoration: none; }
+table.heat td.h0 { background: var(--surface-2); }
+table.heat td.h1 { background: var(--heat-1); color: var(--ink); }
+table.heat td.h2 { background: var(--heat-2); color: var(--ink); }
+table.heat td.h3 { background: var(--heat-3); color: var(--ink); }
+table.heat td.h4 { background: var(--heat-4); color: var(--ink); }
+table.heat td.h5 { background: var(--heat-5); color: var(--on-dark); }
+table.heat td.on { box-shadow: 0 0 0 2px var(--accent); }
+table.heat td a:hover { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: var(--r-xs); }
+table.heat tfoot td, table.heat tfoot th { color: var(--ink-muted); font-size: 12px; height: auto; padding-top: 4px; }
+.an-sel { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip.sel { border-color: var(--accent); background: var(--accent-tint); color: var(--accent-hover); font-weight: 600; }
+table.an-list { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.an-list th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink-muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.an-list td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; line-height: 1.45; }

@@ -235,6 +235,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
   - **A 추출** (`claude-haiku-5-5`): 기사 1건에서 회사들을 뽑는다. 회사명, 사이트, 국가, 회사 유형, 라운드·금액·투자사, 수상 여부, 근거 인용, 카테고리, 한국어 키워드를 원문에 있는 것만 채운다.
   - **C 추천** (`claude-sonnet-5-5`): 회사마다 `추천`·`보류`·`제외`를 매긴다. 기준은 **작은 팀이 만들 수 있고(필수), 사업화할 여지가 뚜렷하거나 아이템이 매우 기발한 것**이다. 출력 스키마에서 판정 칸을 이유 칸보다 앞에 둔다 (배치에서 이유가 비는 문제가 있었다).
   - **B 회사 소개·한국 비교** (`claude-sonnet-5-5`, 추천 회사만): 사업·제품·BM·경쟁사를 정리하고, 한국 유사 서비스가 있음·비슷함·없음·모름 중 무엇인지 판단한다. 근거마다 출처(기사·모델 지식·추정)를 단다. 한국 후보는 `kr_index` 기사(최근 12개월) 전문 검색 상위 8개로만 찾는다 (Go 레이더의 홈페이지·다음 웹 검색 입력은 쓰지 않는다: 이 레포에는 그 수집이 없다. 프롬프트 b-0.5).
+  - **T 아이템 주제 묶기** (`claude-sonnet-5-5`, 2026-12-11 추가, 분석 화면용): 판정을 통과한 회사(보존 언급이 있는 회사)의 A단계 한 줄 요약(`one_liner_ko`)과 카테고리를 읽어 "아이템 주제"로 묶는다. 산업 카테고리(21개)보다 좁은 단위다 (예: "AI 에이전트 보안·통제", "로봇 학습용 데이터"). 주제가 하나도 없으면 전체 회사로 주제 목록을 만들고 회사마다 주제 하나를 붙인다 (`build`). 그 뒤 회차에는 주제가 없는 새 회사만 기존 주제에 붙이고, 맞는 주제가 없을 때만 새 주제를 만든다 (`assign`, 주제는 최대 `max_themes`개). 같은 주제를 여러 요청이 따로 만들지 않도록 배치 하나에 요청 1개만 넣는다. `idea-radar themes --rebuild`는 주제를 지우고 처음부터 다시 만든다. 한국어 문장을 단어로 쪼개 세는 방식은 조사 때문에 같은 말이 따로 세어지고 형태소 분석기는 새 의존성이라 쓰지 않는다.
   - 요청 형식: `output_config={"format": json_schema, "effort": "low"}`, 시스템 프롬프트에 `cache_control`. thinking·tool_choice는 보내지 않는다. `stop_reason`이 `end_turn`이 아니면 실패로 보고 다시 낸다 (`max_attempts`).
   - 상태: `items.llm_pending`은 "제출됨 또는 다시 낼 차례"다 (`data.llm_batch`가 열린 배치면 제출됨). 회사는 배치 중 `data.rec_batch`/`kr_batch`를 단다. C는 `rec IS NULL`일 때만 돈다 (프롬프트 버전이 바뀌어도 자동 재판정은 없다).
   - explore 이벤트: B가 끝난 회사에 `trigger=new_company` 1번. 이미 추천·B를 마친 회사에 새 kept 기사가 오면 `trigger=new_article` (같은 회사에 대기·실행 중 이벤트가 있으면 만들지 않는다).
@@ -253,7 +254,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | `fetch_log` | 소스 × 실행 | outcome, http_status, n_new |
 | `items` | 기사 1건 | source_id, signal, url_hash(유일), title_key, status, published_at, fetched_at, dup_of, search_tsv |
 | `mentions` | 기사 안의 회사 1곳 | item_id, company_id, decision, discard_reason, country |
-| `companies` | 회사 1곳 | name_key, domain, display_name, country, rec, kr_similar |
+| `companies` | 회사 1곳 | name_key, domain, display_name, country, rec, kr_similar, theme_id |
 | `llm_batches` | 배치 1건 | batch_id, stage, status, cost_usd (제출 때 추정값, 결과를 받으면 실제값으로 바꾼다 — 진행 중 배치도 주간 사용액에 든다) |
 | `profile` | 내 설정 (행 1개) | data: 관심 분야·고객 유형·관심 없음·기술·후보 방향 (`idea-radar set-profile`로 `data/profile.yaml`에서 넣는다) |
 | `ideas` | 내 아이디어 1개 | source(manual/agent), active, data: 노트·검증 메모 |
@@ -263,6 +264,7 @@ companies: kept → C단계 추천 ─┬─ 추천 → B단계 → explore 이�
 | `decisions` | 내 반응 1건 | target(card/idea/overlap), target_id, kind(skip/known/bookmark) |
 | `prior_art_cache` | 특허·논문 검색 1건 | source, query, fetched_at (30일 캐시. 무료 한도를 아끼고 재현할 때 같은 결과를 준다) |
 | `web_evidence` | 검증 중 웹 검색 결과 1건 | run_id, url, fetched_at, data: 제목·인용 |
+| `themes` | 아이템 주제 1개 (T단계) | name(유일), data: 설명·만든 배치. 회사는 `companies.theme_id`로 가리킨다 |
 
 체크포인터와 스토어(LangGraph `PostgresSaver`·`PostgresStore`)는 같은 DB에 둔다. 이 둘은 자기 테이블을 `setup()`으로 스스로 만들고 올린다. "스키마 변경은 마이그레이션 파일로만" 규칙의 유일한 예외다 (우리 테이블과 이름이 겹치지 않는다).
 
@@ -369,6 +371,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 - **내 아이디어**: 목록, 검증 메모, 추론 과정(작업 노트), 변경 제안 [승인]/[거절], 직접 등록
 - **프로필**: 관심 분야·고객 유형·관심 없음·기술. 에이전트 취향 메모와 그 변경 승인
 - **기록**: 카드·침묵·보류·검증 실패와 사유, trace 링크, 수집 상태(확인 불가 소스)
+- **분석** (2026-12-11 추가): 판정을 통과한 회사 전체(또는 C단계 추천만, 기간 필터)의 산업 카테고리 분포, 아이템 주제 분포, 산업×고객 유형, 산업×나라. 산업이나 주제를 고르면 그 회사들의 한 줄 요약 목록을 보여 준다. 어떤 산업·아이템에 투자가 몰리는지 보는 화면이다.
 
 ---
 

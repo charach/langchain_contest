@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}분석 · 아이디어 레이더{% endblock %}
+{% block content %}
+{% set peak_cat = categories | map(attribute='n') | max if categories else 1 %}
+{% set peak_theme = themes | map(attribute='n') | max if themes else 1 %}
+
+{% macro hbar(label, n, peak, href, selected, title, note='') -%}
+  <a class="hbar{{ ' on' if selected }}" href="{{ href }}" title="{{ title }}"{% if selected %} aria-current="true"{% endif %}>
+    <span class="hbar-l">{{ label }}{% if note %}<span class="hbar-note">{{ note }}</span>{% endif %}</span>
+    <span class="hbar-t"><span class="hbar-f" style="width: {{ '%.1f' | format(n / peak * 86) }}%"></span><span class="hbar-v">{{ n }}</span></span>
+  </a>
+{%- endmacro %}
+
+{% macro heatmap(x, col_key, caption) %}
+  <div class="tbl">
+    <table class="heat">
+      <caption class="sr">{{ caption }}</caption>
+      <thead><tr><th scope="col">산업</th>{% for col in x.cols %}<th scope="col"><a href="{{ link(**{col_key: col}) }}" class="{{ 'on' if sel[col_key] == col }}">{{ col }}</a></th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in x.rows %}
+          <tr>
+            <th scope="row"><a href="{{ link(category=row) }}" class="{{ 'on' if sel.category == row }}">{{ row }}</a></th>
+            {% for col in x.cols %}
+              {% set cell = x.cells.get(row ~ '|' ~ col) %}
+              {% if cell %}
+                <td class="hm h{{ cell.heat }}{{ ' on' if sel.category == row and sel[col_key] == col }}"><a href="{{ link(category=row, **{col_key: col}) }}" title="{{ row }} × {{ col }} · {{ cell.n }}곳">{{ cell.n }}</a></td>
+              {% else %}
+                <td class="hm h0"><span aria-label="0곳"></span></td>
+              {% endif %}
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr><th scope="row">합계</th>{% for col in x.cols %}<td class="mono">{{ x.col_totals[col] }}</td>{% endfor %}</tr></tfoot>
+    </table>
+  </div>
+{% endmacro %}
+
+<header class="ph ruled">
+  <div class="ph-text">
+    <h1>분석</h1>
+    <p class="sub">회사 <strong>{{ n }}</strong>곳 (추천 {{ n_rec }}) · 산업 <strong>{{ categories | length }}</strong> · 아이템 주제 <strong>{{ themes | length }}</strong>
+      <span class="muted">— 판정을 통과한 회사의 A단계 한 줄 요약·산업·고객·나라로 센다. 어떤 산업·아이템에 투자가 몰리는지 본다.</span></p>
+  </div>
+</header>
+
+<div class="an-filters">
+  <nav class="seg" aria-label="범위">
+    {% for k, label in scopes.items() %}<a href="{{ link(scope=k) }}"{% if scope == k %} aria-selected="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  <nav class="seg" aria-label="기간">
+    {% for k, v in periods.items() %}<a href="{{ link(period=k) }}"{% if period == k %} aria-selected="true"{% endif %}>{{ v[0] }}</a>{% endfor %}
+  </nav>
+</div>
+
+{% if not n %}
+  <div class="empty"><b>이 조건에 해당하는 회사가 없다</b><span>범위나 기간을 넓혀 본다.</span></div>
+{% else %}
+<div class="cols">
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">산업 분포</h2><span class="muted">회사 수 · 누르면 아래 목록이 좁혀진다</span></div>
+    <div class="hbars">
+      {% for c in categories %}
+        {{ hbar(c.key, c.n, peak_cat, link(category=c.key), sel.category == c.key,
+                c.key ~ ' · ' ~ c.n ~ '곳 (' ~ '%.0f' | format(c.n / n * 100) ~ '%, 추천 ' ~ c.rec ~ ')') }}
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">아이템 주제</h2><span class="muted">한 줄 요약을 LLM이 묶은 것 (T단계)</span></div>
+    {% if not themes %}
+      <div class="empty"><b>아직 주제가 없다</b><span><code class="mono">uv run idea-radar themes</code>로 만든다 (몇 센트, 주간 예산 확인 후).</span></div>
+    {% else %}
+      <div class="hbars">
+        {% for t in themes %}
+          {{ hbar(t.name, t.n, peak_theme, link(theme=t.id), sel.theme == t.id,
+                  t.name ~ ' · ' ~ t.n ~ '곳 (추천 ' ~ t.rec ~ ')' ~ (' — ' ~ t.description if t.description else ''),
+                  t.top_category or '') }}
+        {% endfor %}
+      </div>
+      {% if no_theme %}<p class="small muted">주제가 아직 없는 회사 {{ no_theme }}곳은 다음 회차(또는 <code class="mono">idea-radar themes</code>)에 붙는다.</p>{% endif %}
+    {% endif %}
+  </section>
+</div>
+
+<div class="cols">
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">산업 × 고객 유형</h2><span class="muted">칸 색이 진할수록 회사가 많다</span></div>
+    {{ heatmap(by_customer, 'customer', '산업별 고객 유형 회사 수') }}
+  </section>
+  <section class="panel pad">
+    <div class="sec-head"><h2 class="sec-h">산업 × 나라</h2><span class="muted">회사 많은 나라 {{ by_country.cols | length }}곳</span></div>
+    {{ heatmap(by_country, 'country', '산업별 나라 회사 수') }}
+  </section>
+</div>
+
+<section class="panel pad" id="companies">
+  <div class="sec-head">
+    <h2 class="sec-h">회사 <span class="mono">{{ companies | length }}</span></h2>
+    {% if sel.category or sel.theme or sel.customer or sel.country %}
+      <span class="an-sel">
+        {% if sel.category %}<a class="chip sm sel" href="{{ link(category=sel.category) }}" title="조건 풀기">{{ sel.category }} ✕</a>{% endif %}
+        {% if sel.theme %}<a class="chip sm sel" href="{{ link(theme=sel.theme) }}" title="조건 풀기">{{ sel.theme_name or '주제' }} ✕</a>{% endif %}
+        {% if sel.customer %}<a class="chip sm sel" href="{{ link(customer=sel.customer) }}" title="조건 풀기">{{ sel.customer }} ✕</a>{% endif %}
+        {% if sel.country %}<a class="chip sm sel" href="{{ link(country=sel.country) }}" title="조건 풀기">{{ sel.country }} ✕</a>{% endif %}
+      </span>
+    {% else %}<span class="muted">산업·주제·표의 칸을 누르면 좁혀진다</span>{% endif %}
+  </div>
+  {% if companies %}
+  <div class="tbl">
+    <table class="an-list">
+      <thead><tr><th>회사</th><th>한 줄 아이템</th><th>산업</th><th>주제</th><th>나라</th><th>라운드</th><th>들어온 날</th></tr></thead>
+      <tbody>
+        {% for r in companies %}
+          <tr>
+            <td><b>{{ r.display_name }}</b>{% if r.rec == '추천' %} <span class="b b-go" title="C단계 추천">추천</span>{% endif %}</td>
+            <td>{{ r.one_liner or '—' }}{% set u = r.url | safe_url %}{% if u %} <a class="small muted" href="{{ u }}" target="_blank" rel="noopener" title="{{ r.item_title }}">기사 ↗</a>{% endif %}</td>
+            <td class="nowrap">{{ r.category }}</td>
+            <td>{{ r.theme or '—' }}</td>
+            <td class="mono">{{ r.country }}</td>
+            <td class="nowrap small">{{ r.round or '—' }}{% if r.amount_usd %} · ${{ '{:,.1f}'.format(r.amount_usd / 1e6) }}M{% endif %}</td>
+            <td class="mono small nowrap">{{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="empty"><b>조건에 맞는 회사가 없다</b></div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -11,6 +11,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .. import ledger
+from ..pipeline.stages import _round_label
 
 ACTION_LABEL = {
     "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
@@ -452,3 +453,111 @@ def daily_spend(conn: psycopg.Connection, days: int = 7) -> list[dict]:
 
 def jsonable(v: Any) -> Any:
     return ledger._jsonable(v)
+
+
+# ── 분석 (DESIGN §7, FRONTEND §3.6) ──
+
+ANALYSIS_SCOPES = {"all": "판정 통과 전체", "rec": "추천만"}
+ANALYSIS_PERIODS = {"all": ("전체", None), "90": ("최근 90일", 90), "30": ("최근 30일", 30)}
+CUSTOMER_ORDER = ["B2B", "B2C", "B2B2C", "B2G", "모름"]
+TOP_COUNTRIES = 8
+HEAT_STEPS = 5
+
+
+def _heat(n: int, peak: int) -> int:
+    """교차표 칸의 색 단계 1..HEAT_STEPS (0이면 0). 한 색상의 밝기 단계라 많을수록 진하다."""
+    if n <= 0 or peak <= 0:
+        return 0
+    return max(1, min(HEAT_STEPS, -(-n * HEAT_STEPS // peak)))
+
+
+def _cross(rows: list[dict], row_key: str, col_key: str, row_order: list[str], col_order: list[str]) -> dict:
+    counts: dict[tuple[str, str], int] = {}
+    for r in rows:
+        k = (r[row_key], r[col_key])
+        counts[k] = counts.get(k, 0) + 1
+    peak = max(counts.values(), default=0)
+    return {"rows": row_order, "cols": col_order, "peak": peak,
+            "cells": {f"{a}|{b}": {"n": n, "heat": _heat(n, peak)} for (a, b), n in counts.items()},
+            "col_totals": {c: sum(1 for r in rows if r[col_key] == c) for c in col_order}}
+
+
+def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", *, category: str = "",
+             theme: int | None = None, customer: str = "", country: str = "") -> dict:
+    """판정을 통과한 회사(보존 언급이 있는 회사)의 산업·주제·고객·나라 분포와, 고른 조건의 회사 목록.
+    값은 회사마다 가장 최근 보존 언급(A단계 추출)에서 읽는다."""
+    scope = scope if scope in ANALYSIS_SCOPES else "all"
+    period = period if period in ANALYSIS_PERIODS else "all"
+    days = ANALYSIS_PERIODS[period][1]
+    rows = _cur(conn).execute(
+        """
+        SELECT c.id, c.display_name, c.rec, c.first_seen_at, c.theme_id, t.name AS theme,
+               coalesce(c.country, m.country, m.data->>'country') AS country,
+               m.data->>'category' AS category, m.data->>'customer_type' AS customer,
+               m.data->>'one_liner_ko' AS one_liner, m.data->>'round' AS round,
+               (m.data->>'amount_usd')::float AS amount_usd, i.url, i.title AS item_title, i.source_id
+        FROM companies c
+        JOIN LATERAL (SELECT item_id, country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
+                      ORDER BY id DESC LIMIT 1) m ON true
+        JOIN items i ON i.id = m.item_id
+        LEFT JOIN themes t ON t.id = c.theme_id
+        WHERE (%s = 'all' OR c.rec = '추천')
+          AND (%s::int IS NULL OR c.first_seen_at > now() - make_interval(days => %s::int))
+        ORDER BY c.first_seen_at DESC, c.id DESC
+        """, (scope, days, days)).fetchall()
+    for r in rows:
+        r["category"] = r["category"] or "기타"
+        r["customer"] = r["customer"] if r["customer"] in CUSTOMER_ORDER[:-1] else "모름"
+        r["country"] = (r["country"] or "").upper() or "모름"
+        r["url"] = ledger._url(r["url"])
+        r["round"] = _round_label(r["round"]) if r["round"] else None
+    n = len(rows)
+
+    def ranked(key: str) -> list[dict]:
+        tally: dict[Any, dict] = {}
+        for r in rows:
+            t = tally.setdefault(r[key], {"key": r[key], "n": 0, "rec": 0})
+            t["n"] += 1
+            t["rec"] += r["rec"] == "추천"
+        return sorted(tally.values(), key=lambda x: (-x["n"], str(x["key"])))
+
+    categories = ranked("category")
+    countries = ranked("country")
+    top_countries = [c["key"] for c in countries if c["key"] != "모름"][:TOP_COUNTRIES]
+    for r in rows:
+        r["country_col"] = r["country"] if r["country"] in top_countries else "그 외"
+    country_cols = top_countries + [c for c in ("그 외",) if any(r["country_col"] == c for r in rows)]
+
+    info = {t["id"]: t for t in _cur(conn).execute(
+        "SELECT id, name, data->>'description' AS description FROM themes").fetchall()}
+    themes = []
+    for t in ranked("theme_id"):
+        if t["key"] is None:
+            continue
+        meta = info.get(t["key"], {})
+        cats: dict[str, int] = {}
+        for r in rows:
+            if r["theme_id"] == t["key"]:
+                cats[r["category"]] = cats.get(r["category"], 0) + 1
+        themes.append({**t, "id": t["key"], "name": meta.get("name", "?"), "description": meta.get("description"),
+                       "top_category": max(cats, key=cats.get) if cats else None})
+    # "기타"는 맨 아래로 (분포를 읽을 때 묶음이 아닌 나머지)
+    themes.sort(key=lambda t: (t["name"] == "기타", -t["n"], t["name"]))
+    no_theme = sum(1 for r in rows if r["theme_id"] is None)
+
+    picked = [r for r in rows
+              if (not category or r["category"] == category) and (theme is None or r["theme_id"] == theme)
+              and (not customer or r["customer"] == customer)
+              and (not country or r["country_col"] == country)]
+    cat_order = [c["key"] for c in categories]
+    return {
+        "scope": scope, "period": period, "n": n, "n_rec": sum(1 for r in rows if r["rec"] == "추천"),
+        "categories": categories, "themes": themes, "no_theme": no_theme,
+        "n_themes_total": len(info),
+        "by_customer": _cross(rows, "category", "customer", cat_order,
+                              [c for c in CUSTOMER_ORDER if any(r["customer"] == c for r in rows)]),
+        "by_country": _cross(rows, "category", "country_col", cat_order, country_cols),
+        "companies": picked,
+        "sel": {"category": category, "theme": theme, "customer": customer, "country": country,
+                "theme_name": info.get(theme, {}).get("name") if theme else None},
+    }

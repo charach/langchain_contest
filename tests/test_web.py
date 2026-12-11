@@ -211,3 +211,30 @@ def test_langsmith_feedback_score():
     assert [(s["trace_id"], s["key"], s["score"], s["comment"]) for s in sent] == \
         [("t1", "user_decision", 0, "별로"), ("t2", "user_decision", 1, None)]
     assert not LangSmith("p", enabled=False).send_decision("t", "approve")
+
+
+def test_analysis_page(web):
+    client, _, dsn, _ = web
+    assert "아직 주제가 없다" in client.get("/analysis").text
+    with psycopg.connect(dsn, autocommit=True) as c:
+        tid = c.execute("INSERT INTO themes (name, data) VALUES (%s, %s) RETURNING id",
+                        (EVIL, Jsonb({"description": EVIL}))).fetchone()[0]
+        c.execute("UPDATE companies SET theme_id = %s, rec = '추천', first_seen_at = now() WHERE id = 1", (tid,))
+        c.execute("UPDATE mentions SET data = data || %s WHERE company_id = 1",
+                  (Jsonb({"category": "AI·데이터", "customer_type": "B2B", "country": "US"}),))
+        c.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (10, 1, 2, 'kept', %s)",
+                  (Jsonb({"one_liner_ko": EVIL, "category": "헬스케어", "customer_type": "nope"}),))
+    for path in ["/analysis", "/analysis?scope=rec", "/analysis?period=30", "/analysis?scope=nope&period=x",
+                 "/analysis?category=AI·데이터", f"/analysis?theme={tid}", "/analysis?customer=모름&country=모름"]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert EVIL not in r.text and 'href="javascript:' not in r.text, path
+    page = client.get("/analysis").text
+    assert "회사 <strong>2</strong>곳 (추천 1)" in page and "&lt;script&gt;" in page
+    rec = client.get("/analysis?scope=rec").text
+    assert "회사 <strong>1</strong>곳" in rec and "Larridin" in rec
+    picked = client.get("/analysis?category=헬스케어").text
+    assert "Larridin" not in picked.split('id="companies"')[1]                  # 목록은 고른 산업만
+    assert 'href="/analysis"' in picked or "/analysis?" in picked
+    # 고른 산업을 다시 누르면 조건이 풀린다
+    assert 'class="chip sm sel" href="/analysis"' in picked

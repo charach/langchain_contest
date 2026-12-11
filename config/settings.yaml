@@ -64,6 +64,13 @@ llm:
     model: claude-sonnet-5-5
     effort: low
     max_tokens: 8000
+  stage_t:                   # 아이템 주제 묶기 (분석 화면). 배치 1개에 요청 1개
+    model: claude-sonnet-5-5
+    effort: low
+    max_tokens: 32000
+    max_themes: 40
+    build_limit: 800         # 처음 만들 때 한 번에 보는 회사 수
+    assign_limit: 300        # 이후 회차에 한 번에 배정하는 새 회사 수
 
 agent:
   model: claude-sonnet-5-5

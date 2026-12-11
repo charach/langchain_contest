@@ -21,7 +21,7 @@ from ..config import Settings
 from . import stages
 from .llm import BatchAPI, Result
 
-ORDER = ("a", "c", "b")
+ORDER = ("a", "c", "b", "t")   # T(주제 묶기)는 A의 보존 회사만 있으면 되고 C·B와 상관없다
 
 
 @dataclass
@@ -83,7 +83,7 @@ def collect(conn: psycopg.Connection, settings: Settings, api: BatchAPI, report:
     rep = report or Report()
     rows = conn.execute(
         "SELECT batch_id, stage, data FROM llm_batches WHERE status = 'submitted' "
-        "ORDER BY array_position(ARRAY['a','c','b'], stage), submitted_at").fetchall()
+        "ORDER BY array_position(ARRAY['a','c','b','t'], stage), submitted_at").fetchall()
     conn.commit()
     for batch_id, stage, data in rows:
         try:
@@ -145,7 +145,7 @@ def open_batches(conn: psycopg.Connection) -> int:
 
 
 def poll(conn: psycopg.Connection, settings: Settings, api: BatchAPI, advance: bool = True) -> Report:
-    """끝난 배치를 회수하고, advance면 다음 단계에 생긴 일을 낸다 (A 결과 → C, C 결과 → B)."""
+    """끝난 배치를 회수하고, advance면 다음 단계에 생긴 일을 낸다 (A 결과 → C·T, C 결과 → B)."""
     rep = collect(conn, settings, api)
     if advance:
         submit(conn, settings, api, report=rep)
@@ -154,12 +154,12 @@ def poll(conn: psycopg.Connection, settings: Settings, api: BatchAPI, advance: b
 
 def run(conn: psycopg.Connection, settings: Settings, api: BatchAPI, *,
         sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
-        echo: Callable[[str], None] | None = None) -> Report:
+        echo: Callable[[str], None] | None = None, only: tuple[str, ...] = ORDER) -> Report:
     """제출 → (batch_poll_sec 간격으로) 회수·다음 단계 제출을 반복한다.
     열린 배치도 낼 일도 없거나 batch_max_wait_hours가 지나면 멈춘다 (남은 배치는 다음 실행이 회수한다)."""
     llm = settings["llm"]
     deadline = clock() + float(llm["batch_max_wait_hours"]) * 3600
-    rep = submit(conn, settings, api)
+    rep = submit(conn, settings, api, only=only)
     shown = 0
     while True:
         if echo:
@@ -173,7 +173,7 @@ def run(conn: psycopg.Connection, settings: Settings, api: BatchAPI, *,
             break
         sleep(float(llm["batch_poll_sec"]))
         collect(conn, settings, api, report=rep)
-        submit(conn, settings, api, report=rep)
+        submit(conn, settings, api, only=only, report=rep)
     if echo:
         for line in rep.lines[shown:]:
             echo(line)

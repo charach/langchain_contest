@@ -8,7 +8,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from idea_radar import companies, config, db, judge
-from idea_radar.pipeline import run
+from idea_radar.pipeline import run, stages
 from idea_radar.pipeline.llm import BatchAPI
 
 BODY = ("Berlin-based Lumora raised a €3.5 million seed round led by Northfield Capital to help dental clinics "
@@ -66,12 +66,13 @@ def _msg(payload, stop="end_turn"):
 
 
 class FakeBatches:
-    def __init__(self, responder):
+    def __init__(self, responder, prefix="msgbatch_"):
         self.responder = responder
+        self.prefix = prefix
         self.created: dict[str, list[dict]] = {}
 
     def create(self, requests):
-        bid = f"msgbatch_{len(self.created) + 1}"
+        bid = f"{self.prefix}{len(self.created) + 1}"
         self.created[bid] = list(requests)
         return NS(id=bid, processing_status="in_progress")
 
@@ -89,8 +90,8 @@ class FakeBatches:
                 yield NS(custom_id=r["custom_id"], result=NS(type="succeeded", message=_msg(out)))
 
 
-def fake_api(responder):
-    batches = FakeBatches(responder)
+def fake_api(responder, prefix="msgbatch_"):
+    batches = FakeBatches(responder, prefix)
     return BatchAPI(NS(messages=NS(batches=batches))), batches
 
 
@@ -111,6 +112,11 @@ def responder(custom_id, params):
         return {"is_funding_event": True, "mentions": [MENTION, late]}
     if stage == "c":
         return {"rec": "추천", "rec_reason": "치과 보험 청구 자동화를 한국 치과용으로 좁힐 수 있다."}
+    if stage == "t":
+        ids = [int(x.split(" | ")[0]) for x in params["messages"][0]["content"].split("곳, id | 산업 | 한 줄 요약):\n")[1]
+               .splitlines() if x.strip()]
+        return {"new_themes": [{"key": "N1", "name": "치과 보험 청구 자동화", "description": "치과의 보험 청구를 대신한다"}],
+                "assignments": [{"company_id": i, "theme": "N1"} for i in ids]}
     return {"business": {"text": "치과 보험 청구 자동화", "from": "article"},
             "product": {"text": "청구 자동화 SaaS", "from": "article"},
             "bm": {"text": "치과가 구독료를 내는 것으로 보인다.", "from": "inferred"}, "competitors": [],
@@ -143,7 +149,7 @@ def conn(temp_dsn):
 def test_pipeline_end_to_end(conn, settings):
     api, batches = fake_api(responder)
     rep = run.run(conn, settings, api, sleep=lambda s: None)
-    assert [s for s, _ in rep.submitted] == ["a", "c", "b"], rep.lines
+    assert [s for s, _ in rep.submitted] == ["a", "c", "t", "b"], rep.lines
 
     # 요청 모양: 구조화 출력, 고정 시스템 프롬프트 캐시, thinking·tool_choice 없음, 단계별 모델
     reqs = {bid: r for bid, r in batches.created.items()}
@@ -158,7 +164,9 @@ def test_pipeline_end_to_end(conn, settings):
     c_req = reqs["msgbatch_2"][0]["params"]
     assert c_req["model"] == "claude-sonnet-5-5"
     assert list(c_req["output_config"]["format"]["schema"]["properties"]) == ["rec", "rec_reason"]
-    b_req = reqs["msgbatch_3"][0]["params"]
+    t_req = reqs["msgbatch_3"][0]
+    assert t_req["custom_id"].startswith("t-") and "모드: build" in t_req["params"]["messages"][0]["content"]
+    b_req = reqs["msgbatch_4"][0]["params"]
     assert "덴탈청구" in b_req["messages"][0]["content"]          # 한국 후보 (kr_index 전문 검색)
 
     # 기사·언급·회사
@@ -183,7 +191,7 @@ def test_pipeline_end_to_end(conn, settings):
 
     # 배치 기록: 실제 사용량 비용, 요청 id ↔ 대상
     bs = conn.execute("SELECT stage, status, cost_usd, data FROM llm_batches ORDER BY id").fetchall()
-    assert [(b[0], b[1]) for b in bs] == [("a", "ended"), ("c", "ended"), ("b", "ended")]
+    assert [(b[0], b[1]) for b in bs] == [("a", "ended"), ("c", "ended"), ("t", "ended"), ("b", "ended")]
     assert all(float(b[2]) > 0 for b in bs)
     assert bs[0][3]["targets"] == {"a-1": {"item_id": 1, "prompt_ver": "a-0.4"}}
     assert bs[0][3]["usage"]["output_tokens"] == 200 and bs[0][3]["counts"]["ok"] == 1
@@ -243,3 +251,53 @@ def test_company_upsert_dedup(conn):
     assert d != a               # 이름이 같아도 도메인이 다르면 다른 회사
     assert p1 != p2             # 프로젝트는 페이지 단위
     assert conn.execute("SELECT country, domain FROM companies WHERE id = %s", (a,)).fetchone() == ("DE", "lumora.de")
+
+
+def _kept_company(conn, cid, one_liner, category="헬스케어"):
+    conn.execute("INSERT INTO companies (id, name_key, display_name) VALUES (%s, %s, %s)", (cid, f"c{cid}", f"C{cid}"))
+    conn.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (1, %s, %s, 'kept', %s)",
+                 (cid, cid, Jsonb({"one_liner_ko": one_liner, "category": category})))
+
+
+def test_themes_build_then_assign(conn, settings):
+    _kept_company(conn, 1, "치과 보험 청구를 자동화한다")
+    _kept_company(conn, 2, "병원 보험 청구를 자동화한다")
+    _kept_company(conn, 3, "공장 작업자 동작을 영상으로 분석한다", "AI·데이터")
+
+    def build(custom_id, params):
+        return {"new_themes": [{"key": "N1", "name": "의료 보험 청구 자동화", "description": "d"},
+                               {"key": "N2", "name": "기타", "description": "d"}],
+                "assignments": [{"company_id": 1, "theme": "N1"}, {"company_id": 2, "theme": "N1"},
+                                {"company_id": 3, "theme": "N9"}]}          # 없는 주제 → 배정 안 됨
+    api, batches = fake_api(build)
+    run.run(conn, settings, api, sleep=lambda s: None, only=("t",))
+    rows = dict(conn.execute("SELECT c.id, t.name FROM companies c LEFT JOIN themes t ON t.id = c.theme_id").fetchall())
+    assert rows[1] == rows[2] == "의료 보험 청구 자동화"
+    # 3은 배정 실패로 시도 횟수가 올라가 다시 나간다 (max_attempts까지)
+    assert rows[3] is None
+    n_t = len(batches.created)
+    assert n_t == settings["llm"]["max_attempts"]
+    assert conn.execute("SELECT (data->>'theme_attempts')::int FROM companies WHERE id = 3").fetchone()[0] == n_t
+
+    # assign: 기존 주제 key(T<id>)를 받아 새 회사만 붙인다
+    _kept_company(conn, 4, "약국 보험 청구를 자동화한다")
+    _kept_company(conn, 5, "반려견 산책을 중개한다", "생활·소비자앱")
+    tid = conn.execute("SELECT id FROM themes WHERE name = '의료 보험 청구 자동화'").fetchone()[0]
+    seen = {}
+
+    def assign(custom_id, params):
+        seen["user"] = params["messages"][0]["content"]
+        return {"new_themes": [], "assignments": [{"company_id": 4, "theme": f"T{tid}"},
+                                                  {"company_id": 5, "theme": "기타"}]}   # key 대신 이름
+    api2, _ = fake_api(assign, prefix="msgbatch_b")
+    run.run(conn, settings, api2, sleep=lambda s: None, only=("t",))
+    assert "모드: assign" in seen["user"] and f"T{tid} | 의료 보험 청구 자동화" in seen["user"]
+    assert "4 | 헬스케어 | 약국 보험 청구를 자동화한다" in seen["user"] and "\n1 | " not in seen["user"]
+    assert conn.execute("SELECT theme_id FROM companies WHERE id = 4").fetchone()[0] == tid
+    assert conn.execute("SELECT t.name FROM companies c JOIN themes t ON t.id = c.theme_id WHERE c.id = 5"
+                        ).fetchone()[0] == "기타"
+
+    # rebuild: 주제를 지우면 theme_id가 비고 시도 횟수도 지워진다
+    stages.rebuild_themes(conn)
+    assert conn.execute("SELECT count(*) FROM companies WHERE theme_id IS NOT NULL OR data ? 'theme_attempts'"
+                        ).fetchone()[0] == 0

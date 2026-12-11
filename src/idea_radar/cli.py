@@ -238,6 +238,27 @@ def cmd_pipeline_run(settings: config.Settings, args: argparse.Namespace) -> int
     return 0
 
 
+def cmd_themes(settings: config.Settings, args: argparse.Namespace) -> int:
+    """T단계만: 주제가 없는 회사를 주제로 묶는다. --rebuild면 주제를 지우고 처음부터 (DESIGN §4)."""
+    from .pipeline import stages
+    api, run = _pipeline(settings)
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        if args.rebuild:
+            if conn.execute("SELECT 1 FROM llm_batches WHERE stage = 't' AND status = 'submitted'").fetchone():
+                print("처리 중인 T단계 배치가 있다. 끝난 뒤 다시 실행한다 (pipeline-poll)")
+                return 1
+            print(f"주제 {stages.rebuild_themes(conn)}개를 지웠다")
+        rep = run.run(conn, settings, api, echo=print, only=("t",))
+        n_themes, n_done, n_left = conn.execute(
+            "SELECT (SELECT count(*) FROM themes), count(*) FILTER (WHERE theme_id IS NOT NULL), "
+            "count(*) FILTER (WHERE theme_id IS NULL) FROM companies c WHERE EXISTS "
+            "(SELECT 1 FROM mentions m WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()
+    if not rep.lines:
+        print("낼 일 없음")
+    print(f"주제 {n_themes}개 · 주제가 붙은 회사 {n_done}곳 · 남은 회사 {n_left}곳")
+    return 0
+
+
 def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> int:
     """배치·대기 건수 (API를 부르지 않는다)."""
     with db.connect(settings.dsn) as conn:
@@ -246,6 +267,9 @@ def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> 
             print(f"{r[0]} {r[1].upper()} {r[2]} ${float(r[3]):.4f} {r[4]:%m-%d %H:%M} n={r[5]} {r[6] or ''}")
         print("기사:", dict(conn.execute("SELECT status, count(*) FROM items "
                                        "GROUP BY 1 ORDER BY 1").fetchall()))
+        print("T 대기(주제 없는 보존 회사):", conn.execute(
+            "SELECT count(*) FROM companies c WHERE theme_id IS NULL AND EXISTS (SELECT 1 FROM mentions m "
+            "WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()[0])
         print("C 대기:", conn.execute("SELECT count(*) FROM companies c WHERE rec IS NULL AND EXISTS (SELECT 1 FROM "
                                     "mentions m WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()[0],
               " B 대기:", conn.execute("SELECT count(*) FROM companies WHERE rec = '추천' AND kr_similar IS NULL"
@@ -304,7 +328,7 @@ def cmd_serve(settings: config.Settings, args: argparse.Namespace) -> int:
 
 
 COMMANDS = {
-    "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B → 감시 매칭 → 에이전트 이벤트 (주간 예산 안에서)"),
+    "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B·T → 감시 매칭 → 에이전트 이벤트 (주간 예산 안에서)"),
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "collect": (cmd_collect, "허가 소스를 한 번 수집해 중복·상태를 나누고 사전 차단까지 한다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
@@ -317,9 +341,10 @@ COMMANDS = {
     "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트를 처리한다 (주간 예산 안에서)"),
     "eval-export": (cmd_eval_export, "평가 라벨 파일(data/eval/*.csv)을 만든다"),
     "eval-run": (cmd_eval_run, "라벨로 평가를 돌린다 (평가용 DB 사본에서, LangSmith 실험)"),
-    "pipeline-submit": (cmd_pipeline_submit, "대기 중인 A·C·B단계 일을 배치로 낸다 (주간 예산 확인 후)"),
+    "pipeline-submit": (cmd_pipeline_submit, "대기 중인 A·C·B·T단계 일을 배치로 낸다 (주간 예산 확인 후)"),
     "pipeline-poll": (cmd_pipeline_poll, "끝난 배치를 회수해 적용하고, 다음 단계에 생긴 일을 낸다"),
     "pipeline-run": (cmd_pipeline_run, "제출·회수를 낼 일이 없거나 최대 대기 시간까지 반복한다"),
+    "themes": (cmd_themes, "T단계만: 판정 통과 회사의 한 줄 요약을 아이템 주제로 묶는다 (분석 화면용, 주간 예산 확인 후)"),
     "pipeline-status": (cmd_pipeline_status, "배치·단계별 대기 건수 (API 호출 없음)"),
     "pending": (cmd_pending, "승인 대기 목록"),
     "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다"),
@@ -371,7 +396,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--scenario", help="시나리오 YAML (기본 examples/scenario.yaml)")
             p.add_argument("--here", action="store_true", help="새 DB 대신 지금 DB(비어 있어야 함)에 넣는다")
         if name == "pipeline-submit":
-            p.add_argument("--stage", action="append", choices=["a", "c", "b"], help="이 단계만 (여러 번 줄 수 있다)")
+            p.add_argument("--stage", action="append", choices=["a", "c", "b", "t"], help="이 단계만 (여러 번 줄 수 있다)")
+        if name == "themes":
+            p.add_argument("--rebuild", action="store_true", help="주제를 모두 지우고 처음부터 다시 만든다")
         if name == "pipeline-poll":
             p.add_argument("--no-submit", action="store_true", help="회수만 하고 다음 단계는 내지 않는다")
         if name == "decide":

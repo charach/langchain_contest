@@ -32,11 +32,13 @@ ARTICLE_CHARS = 1500      # 기사 한 건 본문 최대 글자 (C·B)
 A_TEXT_CHARS = 20000      # A단계 원문 최대 글자
 ANNUAL_TEXT_CHARS = 60000
 CANDIDATE_SUMMARY = 150
-EST_OUT = {"a": 900, "c": 600, "b": 1500}   # 요청당 예상 출력 토큰 (생각 포함)
+EST_OUT = {"a": 900, "c": 600, "b": 1500, "t": 8000}   # 요청당 예상 출력 토큰 (생각 포함). T는 회사 수백 곳 배정
 DEFAULTS = {
     "a": {"model": "claude-haiku-5-5", "effort": "low", "max_tokens": 8000, "annual_max_tokens": 32000},
     "c": {"model": "claude-sonnet-5-5", "effort": "low", "max_tokens": 8000},
     "b": {"model": "claude-sonnet-5-5", "effort": "low", "max_tokens": 8000, "kr_candidates": 8},
+    "t": {"model": "claude-sonnet-5-5", "effort": "low", "max_tokens": 32000, "max_themes": 40,
+          "build_limit": 800, "assign_limit": 300},
 }
 
 
@@ -469,11 +471,132 @@ def apply_b(conn: psycopg.Connection, settings: Settings, batch_id: str, target:
     return "ok"
 
 
-BUILD = {"a": build_a, "c": build_c, "b": build_b}
+# ══ T단계: 아이템 주제 묶기 (분석 화면용, DESIGN §4) ══
+
+def theme_candidates(conn: psycopg.Connection, settings: Settings, limit: int) -> list[dict]:
+    """주제가 없는 판정 통과 회사와 가장 최근 보존 언급의 한 줄 요약·카테고리 (최근에 들어온 회사부터)."""
+    return _cur(conn).execute(
+        f"""
+        SELECT c.id, m.data->>'category' AS category, m.data->>'one_liner_ko' AS one_liner
+        FROM companies c
+        JOIN LATERAL (SELECT data FROM mentions WHERE company_id = c.id AND decision = 'kept'
+                      ORDER BY id DESC LIMIT 1) m ON true
+        WHERE c.theme_id IS NULL
+          AND coalesce(m.data->>'one_liner_ko', '') <> ''
+          AND (c.data->>'theme_batch' IS NULL OR {_OPEN.format(col="c.data->>'theme_batch'")})
+          AND coalesce((c.data->>'theme_attempts')::int, 0) < %s
+        ORDER BY c.first_seen_at DESC, c.id DESC LIMIT %s
+        """, (settings["llm"]["max_attempts"], limit)).fetchall()
+
+
+def build_t(conn: psycopg.Connection, settings: Settings, limit: int) -> Work:
+    """요청 1개만 낸다: 여러 요청이 같은 주제를 따로 만들지 않게. 남은 회사는 다음 제출이 맡는다."""
+    cfg = stage_cfg(settings, "t")
+    p = load_prompt("stage_t.md")
+    w = Work("t", cfg["model"], p.version)
+    themes = _cur(conn).execute("SELECT id, name, data->>'description' AS description FROM themes ORDER BY id").fetchall()
+    mode = "assign" if themes else "build"
+    rows = theme_candidates(conn, settings, min(limit, int(cfg["assign_limit" if themes else "build_limit"])))
+    if not rows:
+        return w
+    max_themes = int(cfg["max_themes"])
+    user = fill(p.user, {
+        "mode": mode, "n": len(rows),
+        "themes": "\n".join(f"T{t['id']} | {t['name']} | {t['description'] or ''}" for t in themes) or "(없음)",
+        "companies": "\n".join(f"{r['id']} | {r['category'] or '기타'} | {_clip(r['one_liner'], 200)}" for r in rows)})
+    system = fill(p.system_text(), {"max_themes": max_themes, "new_allowed": max(max_themes - len(themes), 0)})
+    cid = f"t-{rows[0]['id']}-{len(rows)}"
+    w.reqs.append(Req(cid, cfg["model"], system, user, schemas.THEMES, int(cfg["max_tokens"]), cfg.get("effort")))
+    w.targets[cid] = {"company_ids": [r["id"] for r in rows], "mode": mode}
+    return w
+
+
+def mark_t(conn: psycopg.Connection, w: Work, batch_id: str) -> None:
+    for t in w.targets.values():
+        conn.execute("UPDATE companies SET data = data || %s WHERE id = ANY(%s)",
+                     (Jsonb({"theme_batch": batch_id}), t["company_ids"]))
+
+
+def _fail_theme(conn: psycopg.Connection, company_ids: list[int], reason: str, batch_id: str | None = None) -> None:
+    conn.execute(
+        """UPDATE companies SET data = (data - 'theme_batch') || jsonb_build_object(
+               'theme_attempts', coalesce((data->>'theme_attempts')::int, 0) + 1, 'theme_error', %s::text)
+           WHERE id = ANY(%s) AND (%s::text IS NULL OR data->>'theme_batch' = %s)""",
+        (reason[:500], company_ids, batch_id, batch_id))
+
+
+def apply_t(conn: psycopg.Connection, settings: Settings, batch_id: str, target: dict, r: Result,
+            model: str, prompt_ver: str) -> str:
+    ids = [int(x) for x in target["company_ids"]]
+    mine = {row[0] for row in conn.execute(
+        "SELECT id FROM companies WHERE id = ANY(%s) AND data->>'theme_batch' = %s FOR UPDATE", (ids, batch_id))}
+    if not mine:
+        return "skipped"
+    out = r.data if r.ok else None
+    if r.ok and not (isinstance(out, dict) and isinstance(out.get("assignments"), list)):
+        r = Result(r.custom_id, False, error="스키마 불일치")
+    if not r.ok:
+        _fail_theme(conn, list(mine), r.error, batch_id)
+        return "failed"
+    max_themes = int(stage_cfg(settings, "t")["max_themes"])
+    keys: dict[str, int] = {f"T{tid}": tid for (tid,) in conn.execute("SELECT id FROM themes")}
+    for t in out.get("new_themes") or []:
+        name = (t.get("name") or "").strip()
+        key = (t.get("key") or "").strip()
+        if not name or not key.startswith("N"):
+            continue
+        row = conn.execute("SELECT id FROM themes WHERE name = %s", (name,)).fetchone()
+        if row is None:
+            if len(keys) >= max_themes and name != "기타":
+                continue   # 상한: 이 주제에 배정된 회사는 다음 회차에 기존 주제로 다시 배정한다
+            row = conn.execute("INSERT INTO themes (name, data) VALUES (%s, %s) RETURNING id",
+                               (name, Jsonb({"description": (t.get("description") or "").strip(),
+                                             "batch_id": batch_id, "prompt_ver": prompt_ver, "model": model}))
+                               ).fetchone()
+        keys[key] = row[0]
+    by_name = {name: tid for tid, name in conn.execute("SELECT id, name FROM themes")}
+
+    def resolve(theme: str) -> int | None:
+        """key(T·N) → 주제 이름 → "기타"(없으면 만든다) 순서로 찾는다. 모델이 key 대신 이름을 적기도 한다."""
+        if theme in keys:
+            return keys[theme]
+        if theme in by_name:
+            return by_name[theme]
+        if theme == "기타":
+            row = conn.execute("INSERT INTO themes (name, data) VALUES ('기타', %s) ON CONFLICT (name) DO UPDATE "
+                               "SET name = EXCLUDED.name RETURNING id",
+                               (Jsonb({"description": "어느 주제에도 묶이지 않은 회사", "batch_id": batch_id}),)).fetchone()
+            by_name["기타"] = row[0]
+            return row[0]
+        return None
+
+    done: set[int] = set()
+    for a in out["assignments"]:
+        cid, theme = a.get("company_id"), (a.get("theme") or "").strip()
+        tid = resolve(theme) if cid in mine and cid not in done else None
+        if tid is not None:
+            conn.execute("UPDATE companies SET theme_id = %s, data = data - 'theme_batch' - 'theme_attempts' "
+                         "- 'theme_error' WHERE id = %s", (tid, cid))
+            done.add(cid)
+    left = list(mine - done)
+    if left:
+        _fail_theme(conn, left, "배정 없음 또는 없는 주제", batch_id)
+    return "ok" if done else "failed"
+
+
+def rebuild_themes(conn: psycopg.Connection) -> int:
+    """주제를 모두 지운다 (회사의 theme_id는 FK로 비워진다). 다음 T단계 제출이 build로 다시 만든다."""
+    n = conn.execute("DELETE FROM themes").rowcount
+    conn.execute("UPDATE companies SET data = data - 'theme_attempts' - 'theme_error' "
+                 "WHERE data ? 'theme_attempts' OR data ? 'theme_error'")
+    return n
+
+
+BUILD = {"a": build_a, "c": build_c, "b": build_b, "t": build_t}
 
 
 def mark(conn: psycopg.Connection, w: Work, batch_id: str) -> None:
-    (mark_a if w.stage == "a" else mark_companies)(conn, w, batch_id)
+    {"a": mark_a, "t": mark_t}.get(w.stage, mark_companies)(conn, w, batch_id)
 
 
 def apply(conn: psycopg.Connection, settings: Settings, stage: str, batch_id: str, target: dict, r: Result,
@@ -482,6 +605,8 @@ def apply(conn: psycopg.Connection, settings: Settings, stage: str, batch_id: st
         return apply_a(conn, settings, batch_id, target, r, model)
     if stage == "c":
         return apply_c(conn, settings, batch_id, target, r, model, prompt_ver)
+    if stage == "t":
+        return apply_t(conn, settings, batch_id, target, r, model, prompt_ver)
     return apply_b(conn, settings, batch_id, target, r, model, prompt_ver)
 
 
@@ -489,6 +614,8 @@ def fail_target(conn: psycopg.Connection, settings: Settings, stage: str, target
     """적용 중 예외 등으로 결과를 못 쓴 대상: 시도 횟수만 올리고 배치 표시를 지운다."""
     if stage == "a":
         fail_item(conn, settings, target["item_id"], reason)
+    elif stage == "t":
+        _fail_theme(conn, target["company_ids"], reason)
     else:
         _fail_company(conn, target["company_id"], stage, reason)
 

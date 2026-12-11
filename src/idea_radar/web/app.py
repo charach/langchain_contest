@@ -485,6 +485,26 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         info = thread_info(d["run"]["task"], d["data"].get("thread_id"), steps=True)
         return render(request, "run.html", {**d, "thread": info})
 
+    # ── 분석 ──
+
+    @app.get("/analysis", response_class=HTMLResponse)
+    def analysis(request: Request, scope: str = "all", period: str = "all", category: str = "",
+                 theme: int | None = None, customer: str = "", country: str = ""):
+        with conn() as c:
+            d = data.analysis(c, scope, period, category=category, theme=theme, customer=customer, country=country)
+        state = {"scope": d["scope"], "period": d["period"], "category": category, "theme": theme,
+                 "customer": customer, "country": country}
+
+        def link(**over) -> str:
+            """지금 조건에 over를 덮은 주소. 이미 고른 값을 다시 주면 그 조건을 푼다."""
+            q = dict(state)
+            for k, v in over.items():
+                q[k] = None if v is not None and q.get(k) == v and k not in ("scope", "period") else v
+            qs = urlencode({k: v for k, v in q.items() if v not in (None, "", "all")})
+            return "/analysis" + ("?" + qs if qs else "")
+        return render(request, "analysis.html", {**d, "scopes": data.ANALYSIS_SCOPES,
+                                                 "periods": data.ANALYSIS_PERIODS, "link": link})
+
     # ── 프로필 ──
 
     @app.get("/profile", response_class=HTMLResponse)

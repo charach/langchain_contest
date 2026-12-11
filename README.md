@@ -26,10 +26,11 @@ uv run idea-radar decide <action_id> approve|reject|edit [--message ...] [--args
 uv run idea-radar collect [--only a,b]   # 허가 소스 수집 → 중복·상태 → 사전 차단 → 원문 보강
 uv run idea-radar pipeline-run           # A 추출 → C 추천 → B 소개·한국 비교 (배치, 예산 확인 후)
 uv run idea-radar pipeline-status        # 배치·대기 건수 (API 호출 없음)
+uv run idea-radar themes [--rebuild]     # 판정 통과 회사의 한 줄 요약을 아이템 주제로 묶기 (분석 화면용, 배치)
 uv run idea-radar match-watch            # 검증 메모의 감시 키워드로 감시 이벤트
 uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감시)를 예산 안에서 처리
 uv run idea-radar cycle [--no-agent]     # 위 넷을 한 회차로 차례로
-uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090
+uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090 (분석: /analysis)
 uv run idea-radar eval-export explore|overlap|pairwise   # 라벨 파일 → eval-run
 uv run idea-radar export-runs            # 실행 기록 JSON (DB + LangSmith trace 사본)
 uv run pytest
