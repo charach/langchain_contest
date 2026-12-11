@@ -64,12 +64,18 @@ class RunStats:
 
 def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
                 kinds: tuple[str, ...] = ("explore", "validate", "watch")) -> RunStats:
-    """대기 이벤트를 오래된 것부터 처리한다. 예산이 모자라면 멈추고 남긴다 (다음 실행에서 이어 한다)."""
+    """대기 이벤트를 오래된 것부터 최대 limit건 처리한다. 예산이 모자라면 멈추고 남긴다 (다음 실행에서 이어 한다).
+    한 건씩 다시 조회하므로, 처리 중에 생긴 이벤트(카드의 미리 검증)도 같은 실행에서 돈다."""
     st = RunStats()
-    rows = conn.execute(
-        "SELECT id, kind, company_id, idea_id FROM events WHERE status = 'pending' AND kind = ANY(%s) "
-        "ORDER BY created_at, id LIMIT %s", (list(kinds), limit)).fetchall()
-    for event_id, kind, company_id, idea_id in rows:
+    seen: list[int] = []
+    while len(seen) < limit:
+        row = conn.execute(
+            "SELECT id, kind, company_id, idea_id FROM events WHERE status = 'pending' AND kind = ANY(%s) "
+            "AND NOT (id = ANY(%s)) ORDER BY created_at, id LIMIT 1", (list(kinds), seen)).fetchone()
+        if row is None:
+            break
+        event_id, kind, company_id, idea_id = row
+        seen.append(event_id)
         try:
             if kind == "explore":
                 runner.start_explore(company_id, event_id=event_id)
