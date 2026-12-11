@@ -3,7 +3,7 @@
 - User-Agent는 설정 값(net.user_agent)만 쓴다.
 - 같은 사이트(등록 도메인)는 min_interval_sec 간격. robots.txt의 Crawl-delay가 더 길면 그 값을 쓴다.
 - robots.txt는 호스트별로 robots_cache_hours 동안 캐시한다. 4xx면 전부 허용, 5xx·타임아웃이면 이번 실행에서
-  그 호스트를 건너뛴다(Unavailable). official_api=True(키로 인증하는 공식 API)는 robots를 보지 않는다 (간격·UA는 그대로).
+  그 호스트를 건너뛴다(Unavailable). official_api=True(키로 인증하는 공식 API와 arXiv 같은 공개 공식 API)는 robots를 보지 않는다 (간격·UA는 그대로).
 - 타임아웃 연결 10초·읽기 20초. 5xx·연결 오류는 max_retries번 다시 보낸다.
   429는 Retry-After를 따르되 max_retry_after_sec보다 길면 이번 실행에서 포기한다.
 - 조건부 GET(ETag·Last-Modified) → 304면 not_modified=True. 응답은 max_response_mb까지만 받는다.

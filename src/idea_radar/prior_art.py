@@ -4,7 +4,8 @@
   getAdvancedSearch(검색)·getBibliographyDetailInfoSearch(상세), 키 파라미터 ServiceKey. 무료 월 1,000회(전 상품 합산).
   공식 예제 URL이 모두 http라 그대로 쓴다.
 - OpenAlex works: 키 없이도 된다 (있으면 api_key로 보내 한도가 늘어난다). 초록은 inverted index에서 다시 만든다.
-- arXiv API: 3초에 1번, 연결 1개 (egress가 같은 사이트 간격을 지킨다).
+- arXiv API: 3초에 1번, 연결 1개 (egress가 같은 사이트 간격을 지킨다). 키는 없지만 이용 약관을 공개한 공식 API라
+  robots.txt(export.arxiv.org는 전체 금지) 대신 그 약관을 따른다 (official_api=True, 2026-12-11 사용자 결정).
 바깥 요청은 egress만 한다. 응답은 정규화해 prior_art_cache에 30일 둔다 — judge가 인용을 이 캐시와 대조한다.
 """
 
@@ -188,7 +189,7 @@ class PriorArt:
         }
 
     def _arxiv_entries(self, params: dict) -> dict:
-        resp = self.egress.get(ARXIV, params=params)
+        resp = self.egress.get(ARXIV, params=params, official_api=True)
         root = ET.fromstring(resp.content)
         out = []
         for e in root.iterfind("a:entry", ATOM):

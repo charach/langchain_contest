@@ -181,12 +181,12 @@ Go 레이더에서 검증된 규칙을 그대로 옮긴다. 세부 근거는 `..
 - `manual` 소스(사람이 직접 옮겨 적는 것)는 쓰지 않는다.
 
 ### 수집 예절 (`egress`)
-- robots.txt를 지킨다 (호스트별로 24시간 캐시, Crawl-delay 준수). 예외는 키로 인증하는 공식 API뿐이고, 그때는 그 API의 약관과 호출 한도를 따른다.
+- robots.txt를 지킨다 (호스트별로 24시간 캐시, Crawl-delay 준수). 예외는 키로 인증하는 공식 API(KIPRIS·OpenAlex 키)와 공개 공식 API인 arXiv API이고, 그때는 그 API의 약관과 호출 한도를 따른다. arXiv API 서버(export.arxiv.org)는 robots.txt가 전체를 막지만, arXiv가 API 이용 약관(3초에 1번, 연결 1개)을 따로 공개하고 있어 그 약관을 따른다 (2026-12-11 사용자 결정).
 - 같은 사이트(등록 도메인)에는 최소 3초 간격으로 요청한다. User-Agent는 설정 값을 쓴다.
 - 타임아웃은 연결 10초·읽기 20초. 5xx는 최대 2회 재시도하고, 429는 Retry-After를 따른다. 피드는 조건부 GET을 쓴다. 응답은 5MB까지만 받는다.
 - 봇 확인 차단(Cloudflare challenge)을 만나면 그 호스트는 이번 실행에서 건너뛰고, "확인 불가"로 기록한다.
 - robots.txt가 4xx면 전부 허용으로 보고(Go와 같다), 5xx·타임아웃이면 그 호스트를 이번 실행에서 건너뛴다. 리다이렉트는 단계마다 robots·간격·차단을 다시 본다. 크롤링 어댑터는 5초 간격(`net.crawl_interval_sec`)을 쓴다.
-- 특허·논문 API: KIPRIS·OpenAlex(키가 있을 때)는 키 인증 공식 API라 robots 대신 약관·한도를 따르고, arXiv·키 없는 OpenAlex는 robots도 지킨다.
+- 특허·논문 API: KIPRIS·OpenAlex(키가 있을 때)는 키 인증 공식 API라 robots 대신 약관·한도를 따르고, arXiv는 공개 공식 API라 약관(3초 간격)을 따르고, 키 없는 OpenAlex는 robots도 지킨다.
 
 ### 수집 회차 (`idea-radar collect`, `idea-radar cycle`)
 1. `sources.csv`를 DB에 맞추고, 허가 소스를 스레드로 수집한다 (DB 쓰기는 메인 스레드만).

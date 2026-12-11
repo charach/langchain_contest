@@ -26,6 +26,7 @@
 | 12-10 | **수집을 허가한 사이트만 쓴다** (DESIGN §4 "수집 허가 기준"). 기존 38곳 중 17곳을 남기고, 대체 후보 22곳 중 6곳을 더해 23곳. 근거는 `config/sources.csv` |
 | 12-10 | 애매한 소스(TechCrunch 2곳, EU-Startups, Slush, Web Summit)는 끈다 |
 | 12-10 | Go 장부는 Mac mini 실데이터를 쓴다 (읽기 전용 `pg_dump` → 로컬 `go_ledger` DB → `import-go`). 허가 소스의 데이터만 가져오고, 금지 소스 기사에도 나온 회사는 회사 단위 LLM 결과를 버리고 다시 만든다 |
+| 12-11 | arXiv API는 키가 없지만 공개 공식 API라 robots.txt(전체 금지) 대신 이용 약관(3초 간격, 연결 1개)을 따른다 |
 
 ## 2. 결정할 것
 

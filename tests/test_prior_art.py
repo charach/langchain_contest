@@ -72,3 +72,22 @@ def test_prior_art(temp_dsn):
 def test_abstract():
     assert openalex_abstract({"b": [1], "a": [0, 2]}) == "a b a"
     assert openalex_abstract(None) == ""
+
+
+def test_arxiv_follows_api_terms_not_robots(temp_dsn):
+    """export.arxiv.org의 robots.txt는 전체 금지지만, arXiv API는 공개 공식 API라 약관을 따른다 (2026-12-11 결정)."""
+    calls: list[str] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /\n")
+        return httpx.Response(200, content=ARXIV.encode(), headers={"content-type": "application/atom+xml"})
+
+    s = config.load()
+    eg = Egress(s, transport=httpx.MockTransport(h), sleep=lambda _: None)
+    with db.connect(temp_dsn, autocommit=True) as conn:
+        db.migrate(conn)
+        a = PriorArt(s, conn, eg).search_papers("motion", source="arxiv")
+    assert a["items"][0]["paper_id"] == "arxiv:2401.01234"
+    assert not any(c.endswith("/robots.txt") for c in calls)
