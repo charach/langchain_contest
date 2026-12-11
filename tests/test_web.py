@@ -282,8 +282,14 @@ def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
     assert page.count('id="an-ref-') == 2                    # 같은 회사는 각주 하나
     assert 'href="javascript:' not in page                   # 기사 링크는 http만
     # 고치면 낡음 표시 (분석 실행은 막아 둔다)
-    monkeypatch.setattr(an, "analyze", lambda *a, **k: None)
+    called: list = []
+    monkeypatch.setattr(an, "analyze", lambda conn, settings, idea_id, **k: called.append(idea_id))
     client.post("/ideas/5", data={"title": "고친 제목"})
+    for _ in range(100):                                    # 백그라운드 분석이 분석 모듈을 부른다
+        if called:
+            break
+        time.sleep(0.02)
+    assert called == [5]
     assert "낡음" in client.get("/ideas/5").text
     # 보관 ↔ 되살리기
     r = client.post("/ideas/5/archive", follow_redirects=False)

@@ -16,9 +16,9 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -31,7 +31,8 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import analysis, budget, config, countries, profile
+from .. import analysis, budget, config, countries, profile, telegram
+from ..egress import Egress
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import agentstate, data
 from .feedback import LangSmith
@@ -213,11 +214,15 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             app.state.jobs = Jobs(runner.decide, ls.send_decision)
             app.state.analyzer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="analyze")
             app.state.forcer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="force")
+            tg_stop = threading.Event()
+            if telegram.keys(settings):
+                threading.Thread(target=telegram_loop, args=(tg_stop,), name="telegram", daemon=True).start()
             try:
                 yield
             finally:
                 app.state.jobs.shutdown()
                 app.state.analyzer.shutdown(wait=False, cancel_futures=True)
+                tg_stop.set()
                 app.state.forcer.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(title="아이디어 레이더", lifespan=lifespan if open_infra else None,
@@ -233,7 +238,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     analyzing: set[int] = set()
     analyzing_lock = threading.Lock()
 
-    def queue_analysis(idea_id: int) -> bool:
+    def queue_analysis(idea_id: int, then: Callable[[int], None] | None = None) -> bool:
+        """then: 분석이 끝나면(실패해도) 부른다 (텔레그램 답장)."""
         with analyzing_lock:
             if idea_id in analyzing:
                 return False
@@ -248,6 +254,11 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             finally:
                 with analyzing_lock:
                     analyzing.discard(idea_id)
+            if then:
+                try:
+                    then(idea_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("아이디어 %s 분석 뒤 처리 실패", idea_id)
         app.state.analyzer.submit(work)
         return True
 
@@ -271,6 +282,36 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                     forcing.pop(run_id, None)
         app.state.forcer.submit(work)
         return True
+
+    # ── 텔레그램 (DESIGN §2 ⑤): 봇 받기 + 월요일 09:00 주간 소식. 키가 있을 때만 ──
+    def telegram_loop(stop: threading.Event) -> None:
+        token, chat_id = telegram.keys(settings)
+        t = settings.raw.get("telegram", {})
+        base = t.get("base_url") or ""
+        with Egress(settings) as eg:
+            bot = telegram.Bot(eg, token)
+
+            def reply_analysis(idea_id: int) -> None:
+                with conn() as c:
+                    text = telegram.analysis_text(c, idea_id, base)
+                bot.send(chat_id, text)
+
+            last_check = 0.0
+            log.info("텔레그램 봇 받기 시작")
+            while not stop.is_set():
+                try:
+                    if time.time() - last_check >= 60:
+                        last_check = time.time()
+                        now = datetime.now(timezone.utc)
+                        with conn() as c:
+                            if telegram.digest_due(c, settings, now):
+                                out = telegram.send_digest(c, settings, bot, chat_id, now)
+                                log.info("주간 소식 보냄: 아이디어 %d개", len(out["idea_ids"]))
+                    telegram.poll_once(conn, bot, chat_id, int(t.get("poll_timeout_sec", 10)),
+                                       lambda iid: queue_analysis(iid, reply_analysis))
+                except Exception as e:  # noqa: BLE001 — 네트워크가 끊겨도 서버는 계속 돈다
+                    log.warning("텔레그램: %s", e)
+                    stop.wait(30)
 
     def render(request: Request, name: str, ctx: dict, status: int = 200) -> HTMLResponse:
         with conn() as c:
@@ -673,7 +714,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 분석 ──
 
     @app.get("/analysis", response_class=HTMLResponse)
-    def analysis(request: Request, scope: str = "all", period: str = "all", category: str = "",
+    def analysis_page(request: Request, scope: str = "all", period: str = "all", category: str = "",
                  theme: int | None = None, customer: str = "", country: str = "", n: int = LIST_PAGE,
                  part: str = "", offset: int = 0):
         with conn() as c:

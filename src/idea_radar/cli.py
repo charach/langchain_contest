@@ -342,6 +342,51 @@ def cmd_serve(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_digest(settings: config.Settings, args: argparse.Namespace) -> int:
+    """주간 소식 (DESIGN §2 ⑤): 지난 소식 이후 새 아이디어. --send면 텔레그램으로 보내고 이번 주로 기록한다."""
+    from datetime import datetime, timezone
+
+    from . import telegram
+    from .egress import Egress
+    now = datetime.now(timezone.utc)
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        if not args.send:
+            print(telegram.digest(conn, settings, now)["text"])
+            return 0
+        k = telegram.keys(settings)
+        if not k:
+            print("TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID가 secrets.env에 없다", file=sys.stderr)
+            return 2
+        with Egress(settings) as eg:
+            out = telegram.send_digest(conn, settings, telegram.Bot(eg, k[0]), k[1], now)
+    print(out["text"])
+    print("\n보냄" if out["sent"] else "\n이번 주 소식은 이미 보냈다 (digests)")
+    return 0
+
+
+def cmd_telegram_chat_id(settings: config.Settings, args: argparse.Namespace) -> int:
+    """봇에게 온 최근 메시지의 채팅 id를 보인다 (TELEGRAM_CHAT_ID 찾기). 업데이트를 소비하지 않는다."""
+    from . import telegram
+    from .egress import Egress
+    token = settings.secret("TELEGRAM_BOT_TOKEN")
+    if not token:
+        print("TELEGRAM_BOT_TOKEN이 secrets.env에 없다", file=sys.stderr)
+        return 2
+    with Egress(settings) as eg:
+        ups = telegram.Bot(eg, token).updates(None, 0)
+    chats = {}
+    for u in ups:
+        ch = (u.get("message") or {}).get("chat") or {}
+        if ch.get("id") is not None:
+            chats[ch["id"]] = ch.get("username") or ch.get("first_name") or ch.get("title") or ""
+    if not chats:
+        print("받은 메시지가 없다. 텔레그램에서 봇에게 아무 말이나 보낸 뒤 다시 실행한다.")
+        return 1
+    for cid, name in chats.items():
+        print(f"TELEGRAM_CHAT_ID={cid}  # {name}")
+    return 0
+
+
 COMMANDS = {
     "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B·T → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 (주간 예산 안에서)"),
     "analyze": (cmd_analyze, "아이디어 분석(줄글)을 쓴다. 기본은 분석이 없거나 낡은 것, idea_id를 주면 그 아이디어"),
@@ -364,6 +409,8 @@ COMMANDS = {
     "pipeline-status": (cmd_pipeline_status, "배치·단계별 대기 건수 (API 호출 없음)"),
     "pending": (cmd_pending, "승인 대기 목록"),
     "decide": (cmd_decide, "승인 대기 1건에 결정을 내리고 에이전트를 재개한다 (사람 승인 모드, 또는 남은 대기)"),
+    "digest": (cmd_digest, "주간 소식(새 아이디어) 글을 보인다. --send면 텔레그램으로 보낸다"),
+    "telegram-chat-id": (cmd_telegram_chat_id, "봇에게 말을 건 채팅의 id를 보인다 (TELEGRAM_CHAT_ID 찾기)"),
     "serve": (cmd_serve, "웹 화면을 띄운다 (카드·내 아이디어·승인 대기·기록·프로필)"),
     "export-runs": (cmd_export_runs, "실행 기록 JSON (DB 기록 + LangSmith trace 사본, 기사 원문 없이)"),
     "export-examples": (cmd_export_examples, "공개용 예제 장부(examples/ledger.json)를 만든다 (기사 원문 없이)"),
@@ -416,6 +463,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "analyze":
             p.add_argument("idea_id", type=int, nargs="?")
             p.add_argument("--limit", type=int, help="최대 건수 (기본: settings.yaml analysis.cycle_limit)")
+        if name == "digest":
+            p.add_argument("--send", action="store_true", help="텔레그램으로 보내고 이번 주로 기록한다")
         if name == "themes":
             p.add_argument("--rebuild", action="store_true", help="주제를 모두 지우고 처음부터 다시 만든다")
         if name == "pipeline-poll":

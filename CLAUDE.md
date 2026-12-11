@@ -14,7 +14,7 @@
 - **스택**: Python + uv, PostgreSQL 18. 의존성은 `docs/PLAN.md` §2 "의존성 목록"만 쓴다. 더 넣으려면 먼저 묻는다.
 - **Deep Agents·LangChain·Claude API 사용법은 추측하지 않는다.** 공식 문서나 claude-api 스킬로 확인한 뒤에 쓴다. 버전은 고정한다.
 - **경계**:
-  - 바깥 웹 요청(수집, 특허·논문 API)은 `egress` 모듈만 한다. LLM 호출은 Anthropic API로만 한다.
+  - 바깥 웹 요청(수집, 특허·논문 API, 텔레그램 봇)은 `egress` 모듈만 한다. LLM 호출은 Anthropic API로만 한다.
   - 에이전트 도구는 읽기 전용이다. 상태를 바꾸는 일은 승인 도구로 제안만 하고, 승인되면 서버가 실행한다. 승인은 기본이 judge 통과 시 자동 (`agent.auto_approve`, 2026-12-11 사용자 결정).
   - 판정·검증 규칙은 `judge`에만 둔다.
 - **수집 허가**: 수집을 허가한 사이트만 쓴다. robots.txt 허용 + 이용약관에 자동 수집 금지 없음 + AI 이용 거부 표시 없음을 모두 확인하고 `config/sources.csv`에 근거를 적는다 (DESIGN §4 "수집 허가 기준"). 애매하면 끈다.

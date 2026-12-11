@@ -56,7 +56,8 @@ class Unavailable(EgressError):
 
 
 class HTTPError(EgressError):
-    """2xx·3xx·304가 아닌 최종 응답 (404·403 등). 재시도하지 않는다."""
+    """2xx·3xx·304가 아닌 최종 응답 (404·403 등). 재시도하지 않는다. body: 응답 앞부분 (API 오류 사유용)."""
+    body: bytes = b""
 
 
 class _Headers(dict):
@@ -208,8 +209,30 @@ class Egress:
                 return Response(str(raw.url), 304, raw.headers, b"", not_modified=True)
             if 200 <= raw.status < 300:
                 return Response(str(raw.url), raw.status, raw.headers, raw.content)
-            raise HTTPError(f"HTTP {raw.status}: {raw.url}", url=str(raw.url), status=raw.status)
+            err = HTTPError(f"HTTP {raw.status}: {raw.url}", url=str(raw.url), status=raw.status)
+            err.body = raw.content[:2000]
+            raise err
         raise EgressError(f"리다이렉트가 너무 많음: {url}", url=url)
+
+    def post_json(self, url: str, payload: Any, *, official_api: bool = False) -> Response:
+        """POST(JSON) 1번. 키로 인증하는 공식 API(텔레그램 메시지 보내기 등)에만 쓴다. 리다이렉트는 따라가지 않는다.
+        간격·UA·재시도는 GET과 같다."""
+        if not official_api:
+            raise EgressError("POST는 키로 인증하는 공식 API에만 쓴다", url=url)
+        target = httpx.URL(url)
+        if target.scheme != "https" or not target.host:
+            raise EgressError(f"잘못된 URL: {url}", url=url)
+        self._check_host(target)
+        site = self._site(target)
+        body = _json.dumps(payload, ensure_ascii=False).encode()
+        with self._site_lock(site):
+            raw = self._send(target, {"Content-Type": "application/json"}, site, self.min_interval,
+                             method="POST", body=body)
+        if 200 <= raw.status < 300:
+            return Response(str(raw.url), raw.status, raw.headers, raw.content)
+        err = HTTPError(f"HTTP {raw.status}: {raw.url}", url=str(raw.url), status=raw.status)
+        err.body = raw.content[:2000]
+        raise err
 
     def close(self) -> None:
         self._client.close()
@@ -270,8 +293,8 @@ class Egress:
         with self._mu:
             self._last[site] = self._clock()  # 간격은 요청을 보낸 시각부터 잰다
 
-    def _once(self, u: httpx.URL, headers: dict) -> _Raw:
-        with self._client.stream("GET", u, headers=headers) as r:
+    def _once(self, u: httpx.URL, headers: dict, method: str = "GET", body: bytes | None = None) -> _Raw:
+        with self._client.stream(method, u, headers=headers, content=body) as r:
             n = r.headers.get("content-length")
             if n and n.isdigit() and int(n) > self.max_bytes:
                 raise Unavailable(f"응답이 크기 상한({self.max_bytes >> 20}MB)을 넘음: {u}", url=str(u), status=r.status_code)
@@ -283,14 +306,15 @@ class Egress:
                                       status=r.status_code)
             return _Raw(r.url, r.status_code, _Headers(r.headers.items()), bytes(buf))
 
-    def _send(self, u: httpx.URL, headers: dict, site: str, interval: float) -> _Raw:
+    def _send(self, u: httpx.URL, headers: dict, site: str, interval: float, *, method: str = "GET",
+              body: bytes | None = None) -> _Raw:
         """간격을 지키며 보내고, 5xx·연결 오류·429를 재시도한다. 사이트 잠금을 잡은 채로 부른다."""
         last_err: EgressError | None = None
         for attempt in range(self.max_retries + 1):
             self._wait(site, interval)
             pause = _backoff(attempt)
             try:
-                raw = self._once(u, headers)
+                raw = self._once(u, headers, method, body)
             except Unavailable:
                 raise
             except httpx.HTTPError as e:  # 타임아웃·연결 오류

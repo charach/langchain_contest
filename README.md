@@ -32,6 +32,9 @@ uv run idea-radar match-watch            # 검증 메모의 감시 키워드로 
 uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감시)를 예산 안에서 처리
 uv run idea-radar cycle [--no-agent]     # 수집 → 배치 → 감시 매칭 → 이벤트 → 분석을 한 회차로 차례로
 uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090 (분석: /analysis)
+                                         #   텔레그램 키가 있으면 봇 받기와 월요일 09:00 주간 소식도 한다
+uv run idea-radar digest [--send]        # 주간 소식(새 아이디어) 글을 보이고, --send면 텔레그램으로 보낸다
+uv run idea-radar telegram-chat-id       # 봇에게 말을 건 뒤 실행하면 TELEGRAM_CHAT_ID로 쓸 채팅 id를 보인다
 uv run idea-radar eval-export explore|overlap|pairwise   # 라벨 파일 → eval-run
 uv run idea-radar export-runs            # 실행 기록 JSON (DB + LangSmith trace 사본)
 uv run pytest
@@ -57,7 +60,8 @@ make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
 
 `examples/ledger.json`은 회사 50곳의 예제 장부다. 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).
 
-키는 `~/.config/langchain-contest/secrets.env`에 `KEY=VALUE`로 둔다 (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, `KIPRIS_SERVICE_KEY`, `OPENALEX_API_KEY`).
+키는 `~/.config/langchain-contest/secrets.env`에 `KEY=VALUE`로 둔다 (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, `KIPRIS_SERVICE_KEY`, `OPENALEX_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
+텔레그램: @BotFather에서 봇을 만들어 토큰을 `TELEGRAM_BOT_TOKEN`에 넣고, 봇에게 아무 말이나 보낸 뒤 `idea-radar telegram-chat-id`로 나온 id를 `TELEGRAM_CHAT_ID`에 넣는다.
 
 ## 문서
 

@@ -117,3 +117,10 @@ go_ledger:                   # Go 레이더 장부 사본 (Mac mini에서 읽기
 
 paths:
   data_dir: data
+
+telegram:                    # DESIGN §2 ⑤ — 키(TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID)가 있을 때만 serve가 돈다
+  enabled: true
+  digest_weekday: 0          # 주간 소식 요일 (0 = 월요일, KST)
+  digest_hour: 9             # 주간 소식 시각 (KST)
+  poll_timeout_sec: 10       # getUpdates 롱 폴링 (net.read_timeout_sec보다 짧게)
+  base_url: ""               # 메시지에 넣을 웹 주소 (예: http://mac-mini.local:8090). 비우면 링크 없음
