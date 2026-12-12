@@ -122,20 +122,21 @@ class SelfCheck(BaseModel):
 class BuildStep(BaseModel):
     goal: str = Field(description="이 단계에서 Claude가 만들 것 (한두 문장)")
     done_when: str = Field(description="끝났다고 볼 기준: 누가 무엇을 할 수 있으면 되는가")
-    checks: list[str] = Field(default_factory=list, description="이 단계로 확인하는 가설 id (H2 등). 없으면 빈 목록")
+    checks: list[str] = Field(description="이 단계로 확인하는 가설 id (H2 등). 없으면 빈 목록")
 
 
 class BuildBrief(BaseModel):
-    """Claude Code에 그대로 넘길 작업 지시서. 붙여 넣을 마크다운은 서버가 만든다 (render_brief)."""
+    """Claude Code에 그대로 넘길 작업 지시서. 붙여 넣을 마크다운은 서버가 만든다 (fmt.brief_markdown).
+    구조화 출력의 문법 크기 한도(선택 칸 24개·유니언 16개) 때문에 칸을 모두 필수로 둔다."""
     product: str = Field(description="무엇을 누구에게 파는가, 한두 문장")
     first_user: str = Field(description="첫 사용자(고객)와 그가 첫 버전으로 하는 일")
     scope_in: list[str] = Field(description="첫 버전에 넣을 것 3~6개")
-    scope_out: list[str] = Field(default_factory=list, description="첫 버전에서 일부러 뺄 것")
+    scope_out: list[str] = Field(description="첫 버전에서 일부러 뺄 것")
     steps: list[BuildStep] = Field(description="순서대로 만들 단계 3~6개. 조건부면 첫 단계가 조건의 가설을 확인한다")
     stack: str = Field(description="구성(언어·저장소·배포·외부 API). 프로필의 기술에 맞춘다")
-    needs_from_me: list[str] = Field(default_factory=list, description=(
+    needs_from_me: list[str] = Field(description=(
         "Claude가 못 해서 내가 직접 구해야 하는 것 (고객 인터뷰·현장 데이터·계정·계약·면허·하드웨어)"))
-    risks: list[str] = Field(default_factory=list, description="만들면서 먼저 부딪칠 기술 위험")
+    risks: list[str] = Field(description="만들면서 먼저 부딪칠 기술 위험")
     estimate: str = Field(description="프로필의 만드는 방식 기준 첫 버전까지 기간 추정과 그 이유")
 
 
@@ -150,8 +151,8 @@ class ValidateOutput(BaseModel):
     next_experiments: list[Experiment] = Field(description="가장 약한 가설을 가장 싸게 확인하는 방법 3개")
     coverage_note: str = Field(description="장부의 범위와 한계 (나라 수·기간, 투자받은 회사만 있음 등)")
     self_check: SelfCheck
-    build_brief: BuildBrief | None = Field(default=None, description=(
-        "해볼 만함·조건부면 반드시 쓴다 (Claude Code 작업 지시서). 접기 권장이면 비운다"))
+    build_brief: BuildBrief = Field(description=(
+        "Claude Code 작업 지시서. 해볼 만함·조건부면 제대로 쓴다. 접기 권장이면 모든 칸을 빈 글·빈 목록으로 둔다 (화면에 안 보인다)"))
     watch_keywords: list[str] = Field(default_factory=list, description=(
         "감시용 영어 검색어 3~6개. 새로 들어온 해외 회사가 이 아이디어와 겹치는지 찾는 데 쓴다 "
         "(고객·문제·방식을 나타내는 짧은 말, 예: 'motion study video', 'manual assembly time study')"))

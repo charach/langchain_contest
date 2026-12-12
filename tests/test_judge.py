@@ -87,9 +87,9 @@ def _memo(ev_quote="3,000万ドルを調達", target="H2"):
 
 
 def _brief(checks=("H2",)):
-    return BuildBrief(product="p", first_user="u", scope_in=["a"], stack="Python",
+    return BuildBrief(product="p", first_user="u", scope_in=["a"], scope_out=[], stack="Python",
                       steps=[BuildStep(goal="데모", done_when="고객이 써 봄", checks=list(checks))],
-                      needs_from_me=["고객 인터뷰"], estimate="3개월")
+                      needs_from_me=["고객 인터뷰"], risks=[], estimate="3개월")
 
 
 def test_validate(conn):
@@ -183,8 +183,8 @@ def test_memory_write_is_one_rule_line(conn):
 
 
 def test_validate_build_brief(conn):
-    m = _memo(); m.build_brief = None
-    assert "작업 지시서" in judge.judge_validate(conn, m, None).summary()       # 조건부인데 없음
+    m = _memo(); m.build_brief.product = ""
+    assert "작업 지시서" in judge.judge_validate(conn, m, None).summary()       # 조건부인데 비어 있음
     m = _memo(); m.build_brief = _brief(checks=("H9",))
     assert not judge.judge_validate(conn, m, None).passed                      # 없는 가설
     m = _memo(); m.build_brief.steps = []
@@ -192,8 +192,8 @@ def test_validate_build_brief(conn):
     m = _memo(); m.verdict = "접기 권장"
     m.hypotheses[0] = Hypothesis(id="H1", status="반박", claim="c",
                                  evidence=[Evidence(kind="ledger", ref_id="10", quote="3,000万ドルを調達")])
-    r = judge.judge_validate(conn, m, None)
-    assert r.passed and m.build_brief is None and any("지시서" in w for w in r.warnings)
+    m.build_brief.steps = []                                                    # 접기 권장이면 지시서를 보지 않는다
+    assert judge.judge_validate(conn, m, None).passed
 
 
 def test_brief_markdown():

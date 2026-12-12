@@ -189,7 +189,7 @@ def _memo(url="https://example.com/a"):
             "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
             "coverage_note": "c", "self_check": {"passed": True, "rounds": 1},
             "build_brief": {"product": "AI 비용 대시보드를 중소기업 CFO에게", "first_user": "CFO가 월 AI 비용을 본다",
-                            "scope_in": ["비용 수집"], "stack": "Python",
+                            "scope_in": ["비용 수집"], "scope_out": [], "risks": [], "stack": "Python",
                             "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H1"]}],
                             "needs_from_me": ["CFO 인터뷰"], "estimate": "3개월"}}
 

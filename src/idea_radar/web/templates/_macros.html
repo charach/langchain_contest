@@ -209,7 +209,7 @@
   </section>
 
   {% set bb = m.build_brief %}
-  {% if bb %}
+  {% if bb and bb.product and m.verdict != '접기 권장' %}
   <section class="sec" id="{{ anchor }}-brief">
     <div class="sec-head"><h3 class="sec-h">Claude 작업 지시서</h3>
       <span class="muted">Claude Code에 붙여 넣는다{% if bb.estimate %} · {{ bb.estimate }}{% endif %}</span></div>

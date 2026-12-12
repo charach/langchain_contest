@@ -357,15 +357,12 @@ def check_verdict(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None
 
 
 def check_brief(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
-    """Claude 작업 지시서 (DESIGN §2 ③). 해볼 만함·조건부면 있어야 하고, 접기 권장이면 지운다."""
-    b = out.build_brief
+    """Claude 작업 지시서 (DESIGN §2 ③). 해볼 만함·조건부면 채워져 있어야 한다. 접기 권장이면 보지 않는다 (화면에 안 보인다)."""
     if out.verdict == "접기 권장":
-        if b is not None:
-            out.build_brief = None
-            res.warnings.append("접기 권장이라 작업 지시서를 지움")
         return
-    if b is None:
-        res.fail(f"{out.verdict}인데 작업 지시서(build_brief)가 없음")
+    b = out.build_brief
+    if b is None or not b.product.strip():
+        res.fail(f"{out.verdict}인데 작업 지시서(build_brief)가 비어 있음")
         return
     if not b.steps:
         res.fail("작업 지시서에 단계가 없음")
