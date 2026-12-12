@@ -182,6 +182,8 @@ class Runner:
                     card = ExploreOutput.model_validate(args.get("card"))
                     with self.inf.app_pool.connection() as c:
                         res = judge.judge_explore(c, card, company_id, exclude_run_id=run_id)
+                    if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
+                        res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
                 except ValidationError as e:
                     res = judge.JudgeResult()
                     res.fail(f"카드 형식 오류: {e.errors()[:3]}")
@@ -301,7 +303,8 @@ class Runner:
         with self.inf.app_pool.connection() as c:
             if task == "explore":
                 res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
-                action = "card" if had_proposal else ACTION_OF[out.action]
+                # 결과는 최종 출력을 따른다 (제안이 승인됐어도 최종이 침묵이면 침묵)
+                action = ACTION_OF[out.action]
             elif task == "validate":
                 res = judge.judge_validate(c, out, run_id)
                 action = "memo"

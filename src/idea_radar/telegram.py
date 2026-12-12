@@ -228,14 +228,15 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     cards = [dict(zip(("run_id", "name", "country", "output", "mention"), r)) for r in conn.execute(
         """
         SELECT r.id, c.display_name, c.country,
-               CASE WHEN r.data->'output'->>'action' = '카드' THEN r.data->'output'
-                    ELSE (SELECT a.data->'args'->'card' FROM agent_actions a
-                          WHERE a.run_id = r.id AND a.kind = 'idea' ORDER BY a.id DESC LIMIT 1) END,
-               m.data
+               k.card, m.data
         FROM agent_runs r JOIN events e ON e.id = r.event_id JOIN companies c ON c.id = e.company_id
+        CROSS JOIN LATERAL (SELECT CASE WHEN r.data->'output'->>'action' = '카드' THEN r.data->'output'
+                    WHEN r.action = 'proposal' THEN (SELECT a.data->'args'->'card' FROM agent_actions a
+                          WHERE a.run_id = r.id AND a.kind = 'idea' ORDER BY a.id DESC LIMIT 1) END AS card) k
         LEFT JOIN LATERAL (SELECT data FROM mentions WHERE company_id = c.id AND decision = 'kept'
                            ORDER BY id DESC LIMIT 1) m ON true
-        WHERE e.kind = 'explore' AND r.action IN ('card', 'proposal') AND r.ended_at > %s AND r.ended_at <= %s
+        WHERE e.kind = 'explore' AND r.action IN ('card', 'proposal') AND k.card->>'action' = '카드'
+          AND r.ended_at > %s AND r.ended_at <= %s
         ORDER BY r.ended_at
         """, (since, now)).fetchall()]
     run_ids = [str(c["run_id"]) for c in cards]

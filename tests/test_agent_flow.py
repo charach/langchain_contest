@@ -158,6 +158,25 @@ def test_explore_auto_approve(setup):
     assert "승인되어 내 아이디어로 등록됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
 
 
+def test_explore_silent_proposal_is_rejected_and_run_stays_silent(setup):
+    """침묵 판단을 propose_idea로 내면 서버가 거절하고, 실행 결과는 최종 출력(침묵)을 따른다 (2026-12-12 버그)."""
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    silent = {**_card("measures AI spend and outcomes"), "action": "침묵", "card_kind": None,
+              "reason": "관심 없음", "insights": [], "idea_draft": None}
+    SCRIPT[:] = [
+        _tool("propose_idea", {"card": silent}),
+        _msg([{"type": "text", "text": json.dumps(silent, ensure_ascii=False)}]),
+    ]
+    run_id = Runner(settings, inf).start_explore(1)
+    with psycopg.connect(dsn) as c:
+        acts = c.execute("SELECT status, data->'auto_decision'->>'message' FROM agent_actions WHERE run_id = %s",
+                         (run_id,)).fetchall()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+    assert acts[0][0] == "rejected" and "카드일 때만" in acts[0][1]
+    assert action == "silent"
+
+
 def _memo(url="https://example.com/a"):
     return {"verdict": "조건부", "condition": "H1이 확인되면",
             "hypotheses": [{"id": "H1", "status": "모름", "claim": "고객이 분명하다", "evidence": []},
