@@ -130,7 +130,7 @@
         </section>
         <section class="notes-col" aria-label="작업 노트">
           <h2>작업 노트</h2>
-          <p class="small muted">에이전트가 가상 파일시스템 <span class="mono">/work/</span>에 남긴 노트. 계획 → 증거 → 초안 → 반론 → 자기 점검 순서로 쌓인다.</p>
+          <p class="small muted">에이전트가 가상 파일시스템 <span class="mono">/work/</span>에 남긴 노트. 가설별 증거(evidence.md)와 판정 초안·반론에 대한 답(draft.md). 계획은 할 일 목록에 있다.</p>
           {{ ui.work_notes(thread) }}
         </section>
       </div>
@@ -187,7 +187,7 @@
         {{ ui.judge_note(p.data.judge) }}
         {% if p.kind == 'memo' and memo %}
           <details class="more"><summary>제안된 메모 전체 보기</summary>
-            <div class="stack">{{ ui.memo_verdict(pm, anchor='p' ~ p.id) }}{{ ui.memo_body(pm, items, companies, web_titles, anchor='p' ~ p.id) }}</div>
+            <div class="stack">{{ ui.memo_verdict(pm, anchor='p' ~ p.id) }}{{ ui.memo_body(pm, items, companies, web_titles, anchor='p' ~ p.id, idea=d) }}</div>
           </details>
         {% endif %}
         {{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '?view=memo#action-' ~ p.id, busy.get(p.run_id)) }}
@@ -207,7 +207,7 @@
     </section>
 
     {% if shown_memo %}
-      {{ ui.memo_body(shown_memo, items, companies, web_titles) }}
+      {{ ui.memo_body(shown_memo, items, companies, web_titles, idea=d) }}
     {% else %}
       <section class="sec tight"><h3 class="sec-h">검증 메모</h3><p class="muted">아직 검증 메모가 없다.</p></section>
     {% endif %}

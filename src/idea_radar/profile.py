@@ -8,7 +8,7 @@ import psycopg
 import yaml
 from psycopg.types.json import Jsonb
 
-FIELDS = ("interests", "customers", "not_interested", "skills", "directions")
+FIELDS = ("interests", "customers", "not_interested", "skills", "directions", "how_i_build")
 
 
 def load(path: Path) -> dict:

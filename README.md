@@ -7,7 +7,7 @@
 
 ## 상태
 
-개발 중 (2026-12-10: 수집·배치 판정·탐색/검증/감시 에이전트·특허·논문·웹 화면·예제 재생까지 구현, 실제 데이터 검증 전).
+개발 중. 수집·배치 판정·탐색/검증/감시 에이전트·특허·논문·웹 화면·텔레그램·예제 재생까지 구현했고, 2026-12-12부터 Mac mini에서 웹 서버가 상시 돈다 (정기 회차는 아직 등록 전).
 
 ## 실행 (개발)
 
@@ -30,6 +30,7 @@ uv run idea-radar pipeline-status        # 배치·대기 건수 (API 호출 없
 uv run idea-radar themes [--rebuild]     # 판정 통과 회사의 한 줄 요약을 아이템 주제로 묶기 (분석 화면용, 배치)
 uv run idea-radar match-watch            # 검증 메모의 감시 키워드로 감시 이벤트
 uv run idea-radar run-events             # 대기 이벤트(탐색·검증·감시)를 예산 안에서 처리
+uv run idea-radar retry-failed [--kinds validate]   # 오류로 실패한 이벤트를 대기로 되돌리기
 uv run idea-radar cycle [--no-agent]     # 수집 → 배치 → 감시 매칭 → 이벤트 → 분석을 한 회차로 차례로
 uv run idea-radar serve                  # 웹 화면 http://127.0.0.1:8090 (분석: /analysis)
                                          #   텔레그램 키가 있으면 봇 받기와 월요일 09:00 주간 소식도 한다
@@ -58,6 +59,7 @@ docker compose up -d --build  # postgres:18 + 웹 화면 (http://localhost:8000)
 make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
 ```
 
+시나리오(`examples/scenario.yaml`)는 카드 → 검증 메모 → 침묵(관심 없음) → 보류(정보 부족) → 승인 거절(사람 승인 모드) → 감시 순서로, 실행 기록에 행동·침묵·보류·승인 거절이 모두 남는다.
 `examples/ledger.json`은 회사 50곳의 예제 장부다. 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).
 
 키는 `~/.config/langchain-contest/secrets.env`에 `KEY=VALUE`로 둔다 (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, `KIPRIS_SERVICE_KEY`, `OPENALEX_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
@@ -65,6 +67,7 @@ make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
 
 ## 문서
 
+- [docs/SUBMISSION.md](docs/SUBMISSION.md): 설명서 (심사용)
 - [docs/DESIGN.md](docs/DESIGN.md): 설계 기준 (작품, 구조, 파이프라인, 데이터, 에이전트, 화면, 시나리오)
 - [docs/CONTEST.md](docs/CONTEST.md): 대회 요건, 심사, 제출 체크리스트
 - [docs/PLAN.md](docs/PLAN.md): 결정, 일정, 비용 계산, 위험

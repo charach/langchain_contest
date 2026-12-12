@@ -109,10 +109,20 @@ def cmd_run_events(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import events
     ctx, Runner = _runner(settings)
     with ctx as inf, db.connect(settings.dsn, autocommit=True) as conn:
-        st = events.run_pending(Runner(settings, inf), conn, limit=args.limit)
+        st = events.run_pending(Runner(settings, inf), conn, limit=args.limit,
+                                retries=int(settings["agent"].get("event_retries", 1)))
     print(f"처리 {len(st.done)}건, 실패 {len(st.failed)}건" + (f", 미룸: {st.deferred}" if st.deferred else ""))
     for eid, err in st.failed:
         print(f"  event {eid}: {err}")
+    return 0
+
+
+def cmd_retry_failed(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import events
+    kinds = tuple(args.kinds.split(",")) if args.kinds else ("explore", "validate", "watch")
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        ids = events.retry_failed(conn, kinds)
+    print(f"대기로 되돌림 {len(ids)}건: {ids} (다음 run-events·cycle에서 돈다)")
     return 0
 
 
@@ -400,6 +410,7 @@ COMMANDS = {
     "validate": (cmd_validate, "내 아이디어 1개로 검증 에이전트를 돌린다 (주간 예산 확인 후)"),
     "match-watch": (cmd_match_watch, "검증 메모의 감시 키워드로 최근 회사 중 감시 대상을 골라 이벤트를 만든다"),
     "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트를 처리한다 (주간 예산 안에서)"),
+    "retry-failed": (cmd_retry_failed, "오류로 실패한 에이전트 이벤트를 대기로 되돌린다 (새 thread로 다시 돈다)"),
     "eval-export": (cmd_eval_export, "평가 라벨 파일(data/eval/*.csv)을 만든다"),
     "eval-run": (cmd_eval_run, "라벨로 평가를 돌린다 (평가용 DB 사본에서, LangSmith 실험)"),
     "pipeline-submit": (cmd_pipeline_submit, "대기 중인 A·C·B·T단계 일을 배치로 낸다 (주간 예산 확인 후)"),
@@ -444,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--days", type=int, default=14)
         if name == "run-events":
             p.add_argument("--limit", type=int, default=10)
+        if name == "retry-failed":
+            p.add_argument("--kinds", help="이 종류만 (쉼표: explore,validate,watch)")
         if name == "cycle":
             p.add_argument("--only", help="수집할 소스 id (쉼표)")
             p.add_argument("--skip-collect", action="store_true")

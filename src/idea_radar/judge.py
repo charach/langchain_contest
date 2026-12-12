@@ -280,16 +280,6 @@ def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_i
         if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
             res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
         return kind, res
-    if tool == "save_memo":
-        kind = "memo"
-        try:
-            memo = ValidateOutput.model_validate(args.get("memo"))
-        except ValidationError as e:
-            return kind, _invalid("메모", e)
-        res = judge_validate(conn, memo, run_id)
-        if args.get("idea_id") != idea_id:
-            res.fail(f"이 검증의 아이디어는 idea_id={idea_id}다 ({args.get('idea_id')}가 아님)")
-        return kind, res
     if tool == "propose_memo_update":
         kind = "memo_patch"
         try:
@@ -348,6 +338,7 @@ def judge_validate(conn: psycopg.Connection, out: ValidateOutput, run_id: int | 
         if e.target_hypothesis not in ids:
             res.fail(f"다음 실험이 없는 가설 {e.target_hypothesis}을 겨냥함")
     check_verdict(res, out, ids)
+    check_brief(res, out, ids)
     return res
 
 
@@ -363,6 +354,27 @@ def check_verdict(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None
             res.fail("조건부인데 조건이 비어 있음")
         elif not set(re.findall(r"H\d+", out.condition)) & set(ids):
             res.fail("조건부의 조건에 메모의 가설 번호(H1 등)가 없음")
+
+
+def check_brief(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
+    """Claude 작업 지시서 (DESIGN §2 ③). 해볼 만함·조건부면 있어야 하고, 접기 권장이면 지운다."""
+    b = out.build_brief
+    if out.verdict == "접기 권장":
+        if b is not None:
+            out.build_brief = None
+            res.warnings.append("접기 권장이라 작업 지시서를 지움")
+        return
+    if b is None:
+        res.fail(f"{out.verdict}인데 작업 지시서(build_brief)가 없음")
+        return
+    if not b.steps:
+        res.fail("작업 지시서에 단계가 없음")
+    if not b.scope_in:
+        res.fail("작업 지시서에 첫 버전 범위(scope_in)가 없음")
+    for n, st in enumerate(b.steps, 1):
+        bad = [h for h in st.checks if h not in ids]
+        if bad:
+            res.fail(f"지시서 단계 {n}이 메모에 없는 가설 {', '.join(bad)}을 가리킴")
 
 
 # ── 감시 ──

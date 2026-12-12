@@ -15,13 +15,16 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .. import ledger
-from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
+from ..schemas import ExploreOutput, WatchOutput
 from .context import Ctx
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
 # get_idea도 넣는다: 출처 카드의 기사 인용과, 텔레그램으로 들어온 글을 돌려준다
 UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea", "get_idea",
                        "search_patents", "get_patent", "search_papers", "get_paper"})
+
+
+SEARCH_ABSTRACT_CHARS = 300   # 논문 검색 결과의 초록 앞부분 (검증 1회 토큰을 줄인다, 2026-12-12)
 
 
 def _dump(v: Any) -> str:
@@ -52,18 +55,26 @@ def prior_art_tools(pool: ConnectionPool, settings) -> list[BaseTool]:
         return call(lambda pa: pa.get_patent(application_number))
 
     @tool
-    def search_papers(query: str, source: str = "openalex", since_year: int | None = None, limit: int = 10) -> str:
+    def search_papers(query: str, source: str = "openalex", since_year: int | None = None, limit: int = 5) -> str:
         """논문 검색 (H8). source="openalex"(기본, 피인용 수 있음) 또는 "arxiv"(최신 프리프린트). 영어 검색어를 쓴다.
-        since_year로 최근 논문만 볼 수 있다. 결과: paper_id(OpenAlex W숫자 또는 arxiv:번호)·제목·연도·피인용·초록.
-        근거로 쓸 때 ref_id는 paper_id, 인용은 초록에서 그대로."""
-        return call(lambda pa: pa.search_papers(query, source, since_year, limit))
+        since_year로 최근 논문만 볼 수 있다. 결과: paper_id(OpenAlex W숫자 또는 arxiv:번호)·제목·연도·피인용·초록 앞부분.
+        초록 전체는 get_paper로 본다. 근거로 쓸 때 ref_id는 paper_id, 인용은 초록에서 그대로."""
+        def run(pa):
+            res = pa.search_papers(query, source, since_year, min(limit, 10))
+            for r in (res.get("results") or []) if isinstance(res, dict) else []:
+                if isinstance(r.get("abstract"), str) and len(r["abstract"]) > SEARCH_ABSTRACT_CHARS:
+                    r["abstract"] = r["abstract"][:SEARCH_ABSTRACT_CHARS] + "…"
+            return res
+        return call(run)
 
     @tool
     def get_paper(paper_id: str) -> str:
         """논문 1편 (OpenAlex W숫자 또는 arxiv:번호)."""
         return call(lambda pa: pa.get_paper(paper_id))
 
-    return [search_patents, get_patent, search_papers, get_paper]
+    papers = [search_papers, get_paper]
+    # 키가 없으면 특허 도구를 붙이지 않는다 (부를 때마다 오류만 돌아오고, 도구 정의도 매 호출 입력에 들어간다)
+    return ([search_patents, get_patent] if settings.secret("KIPRIS_SERVICE_KEY") else []) + papers
 
 
 def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]:
@@ -176,22 +187,6 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
 
     @tool
-    def save_memo(idea_id: int, memo: ValidateOutput, runtime: ToolRuntime[Ctx]) -> str:
-        """검증 메모를 내 아이디어에 저장하자고 제안한다 (검증 작업의 마지막 단계, 자기 점검을 마친 뒤).
-        사용자가 승인하거나 고쳐서 승인하면 저장된다. 거절되면 그 사유를 읽고 따른다."""
-        ctx = runtime.context
-        patch = {"memo": {**memo.model_dump(), "run_id": ctx.run_id}}
-        if memo.watch_keywords:   # 감시 이벤트를 고르는 검색어 (events.py). 승인된 메모와 함께만 둔다
-            patch["watch_keywords"] = memo.watch_keywords
-        with pool.connection() as c:
-            n = c.execute(
-                """UPDATE ideas SET data = data || %s::jsonb, updated_at = now()
-                   WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
-                (Jsonb(patch), idea_id),
-            ).rowcount
-        return f"승인되어 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
-
-    @tool
     def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime[Ctx]) -> str:
         """새 회사 때문에 내 아이디어의 검증 메모가 바뀌어야 할 때 변경점을 제안한다 (action이 제안일 때만).
         사용자가 승인하거나 고쳐서 승인하면 메모에 반영된다. 거절되면 그 사유를 읽고 따른다."""
@@ -206,5 +201,18 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             ).rowcount
         return f"승인되어 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
 
-    return {"explore": [propose_idea], "validate": [save_memo], "watch": [propose_memo_update]}.get(task, [])
+    # 검증 메모는 승인 도구가 아니라 최종 출력으로 낸다. 서버가 judge로 검사하고 승인되면 apply_memo로 저장한다
+    return {"explore": [propose_idea], "watch": [propose_memo_update]}.get(task, [])
+
+
+def apply_memo(conn, idea_id: int, memo: dict, run_id: int) -> bool:
+    """승인된 검증 메모를 아이디어에 저장한다. 감시 검색어(events.match_watch)는 승인된 메모와 함께만 둔다."""
+    patch = {"memo": {**memo, "run_id": run_id}}
+    if memo.get("watch_keywords"):
+        patch["watch_keywords"] = memo["watch_keywords"]
+    return conn.execute(
+        """UPDATE ideas SET data = data || %s::jsonb, updated_at = now()
+           WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
+        (Jsonb(patch), idea_id),
+    ).rowcount > 0
 

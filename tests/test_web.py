@@ -38,7 +38,11 @@ def _memo():
             "existing": [], "red_team": [{"response": "수용", "objection": "o", "evidence": "e"}],
             "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"}, "unknowns": ["H1"],
             "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
-            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
+            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1},
+            "build_brief": {"product": "AI 비용 대시보드를 중소기업 CFO에게", "first_user": "CFO가 월 AI 비용을 본다",
+                            "scope_in": ["비용 수집"], "stack": "Python",
+                            "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H1"]}],
+                            "needs_from_me": ["CFO 인터뷰"], "estimate": "3개월"}}
 
 
 @pytest.fixture
@@ -107,6 +111,8 @@ def test_pages_render_and_escape(web):
     assert "&lt;script&gt;" in home and "AI 비용 대시보드" in home and "침묵·보류" in home
     idea = client.get("/ideas/5?view=memo").text
     assert "새 검증 메모 제안" in idea and "웹 근거" in idea and "조건부" in idea
+    assert "Claude 작업 지시서" in idea and "data-copy=" in idea and "# AI 비용: 첫 버전 만들기" in idea
+    assert "만드는 방식" in client.get("/profile").text
     assert client.get("/ideas/999").status_code == 404
 
 

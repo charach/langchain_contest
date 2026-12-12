@@ -36,7 +36,7 @@ def run_id_of(runtime) -> int | None:
         return rid
     try:
         from langgraph.config import get_config
-        return (get_config().get("metadata") or {}).get("run_id")
+        return (get_config().get("metadata") or {}).get("agent_run_id")
     except Exception:  # noqa: BLE001 — 그래프 밖
         return None
 

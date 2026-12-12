@@ -4,7 +4,8 @@ from psycopg.types.json import Jsonb
 
 from idea_radar import db, judge
 from idea_radar.schemas import (Evidence, Existing, Experiment, ExploreOutput, Hypothesis, IdeaDraft, Insight,
-                                Match, Novelty, PriorArt, SelfCheck, ValidateOutput, WatchOutput, Affected)
+                                Match, Novelty, PriorArt, SelfCheck, ValidateOutput, WatchOutput, Affected,
+                                BuildBrief, BuildStep)
 
 BODY = "Larridin は現地時間2日、Pelion Ventures が主導するシリーズ A ラウンドで3,000万ドルを調達したと発表した。 It measures “AI spend” and outcomes."
 
@@ -81,7 +82,14 @@ def _memo(ev_quote="3,000万ドルを調達", target="H2"):
                            evidence_quote="Pelion Ventures が主導する")],
         prior_art=PriorArt(tech_startup=False, skipped_reason="운영형"),
         next_experiments=[Experiment(target_hypothesis=target, method="m", detail="d")],
-        coverage_note="c", self_check=SelfCheck(passed=True, rounds=1))
+        coverage_note="c", self_check=SelfCheck(passed=True, rounds=1),
+        build_brief=_brief())
+
+
+def _brief(checks=("H2",)):
+    return BuildBrief(product="p", first_user="u", scope_in=["a"], stack="Python",
+                      steps=[BuildStep(goal="데모", done_when="고객이 써 봄", checks=list(checks))],
+                      needs_from_me=["고객 인터뷰"], estimate="3개월")
 
 
 def test_validate(conn):
@@ -132,7 +140,7 @@ def test_watch(conn):
 
 
 def test_proposal_checks_live_in_judge(conn):
-    # 이 이벤트의 아이디어가 아닌 메모·감시 제안, 카드가 아닌 propose_idea는 거절한다
+    # 카드가 아닌 propose_idea, 이 작업에서 승인하지 않는 도구는 거절한다 (메모는 최종 출력으로 검사한다)
     kind, r = judge.judge_proposal(conn, "propose_idea", {"card": _card().model_dump()}, company_id=1,
                                    idea_id=None, run_id=999)
     assert kind == "idea" and r.passed
@@ -141,8 +149,6 @@ def test_proposal_checks_live_in_judge(conn):
                                                 idea_id=None, run_id=999)[1].summary()
     assert "형식 오류" in judge.judge_proposal(conn, "propose_idea", {"card": {"x": 1}}, company_id=1,
                                               idea_id=None, run_id=999)[1].summary()
-    assert "idea_id=5" in judge.judge_proposal(conn, "save_memo", {"idea_id": 6, "memo": _memo().model_dump()},
-                                               company_id=None, idea_id=5, run_id=999)[1].summary()
     kind, r = judge.judge_proposal(conn, "delete_file", {}, company_id=1, idea_id=None, run_id=999)
     assert kind == "memory" and not r.passed
 
@@ -174,3 +180,25 @@ def test_memory_write_is_one_rule_line(conn):
     for tool, args, why in bad:
         r = judge.judge_memory(conn, tool, args, 999)
         assert not r.passed and why in r.summary(), (args, r.summary())
+
+
+def test_validate_build_brief(conn):
+    m = _memo(); m.build_brief = None
+    assert "작업 지시서" in judge.judge_validate(conn, m, None).summary()       # 조건부인데 없음
+    m = _memo(); m.build_brief = _brief(checks=("H9",))
+    assert not judge.judge_validate(conn, m, None).passed                      # 없는 가설
+    m = _memo(); m.build_brief.steps = []
+    assert not judge.judge_validate(conn, m, None).passed
+    m = _memo(); m.verdict = "접기 권장"
+    m.hypotheses[0] = Hypothesis(id="H1", status="반박", claim="c",
+                                 evidence=[Evidence(kind="ledger", ref_id="10", quote="3,000万ドルを調達")])
+    r = judge.judge_validate(conn, m, None)
+    assert r.passed and m.build_brief is None and any("지시서" in w for w in r.warnings)
+
+
+def test_brief_markdown():
+    from idea_radar import fmt
+    md = fmt.brief_markdown(_brief().model_dump(), {"title": "공장 AX", "problem": "반복 업무"})
+    assert md.startswith("# 공장 AX")
+    assert "1. 데모 (확인할 가설: H2)" in md and "끝 기준: 고객이 써 봄" in md and "- 고객 인터뷰" in md
+    assert fmt.brief_markdown(None) == ""

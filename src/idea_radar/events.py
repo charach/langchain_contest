@@ -77,9 +77,10 @@ class RunStats:
 
 
 def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
-                kinds: tuple[str, ...] = ("explore", "validate", "watch")) -> RunStats:
+                kinds: tuple[str, ...] = ("explore", "validate", "watch"), retries: int = 0) -> RunStats:
     """대기 이벤트를 오래된 것부터 최대 limit건 처리한다. 예산이 모자라면 멈추고 남긴다 (다음 실행에서 이어 한다).
-    한 건씩 다시 조회하므로, 처리 중에 생긴 이벤트(카드의 미리 검증)도 같은 실행에서 돈다."""
+    한 건씩 다시 조회하므로, 처리 중에 생긴 이벤트(카드의 미리 검증)도 같은 실행에서 돈다.
+    오류로 실패한 이벤트는 retries번까지 대기로 되돌린다. 같은 실행에서는 다시 잡지 않으므로 다음 회차에 새 thread로 돈다."""
     st = RunStats()
     seen: list[int] = []
     while len(seen) < limit:
@@ -102,7 +103,26 @@ def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
             st.deferred = str(e)
             break
         except Exception as e:  # noqa: BLE001 — 한 건 실패가 나머지를 막지 않게
-            conn.execute("UPDATE events SET status = 'failed', data = data || jsonb_build_object('error', %s::text) "
-                         "WHERE id = %s", (repr(e)[:500], event_id))
+            conn.execute(
+                """UPDATE events SET
+                       status = CASE WHEN coalesce((data->>'retries')::int, 0) < %s THEN 'pending' ELSE 'failed' END,
+                       data = data || jsonb_build_object(
+                           'error', %s::text,
+                           'retries', coalesce((data->>'retries')::int, 0)
+                                      + CASE WHEN coalesce((data->>'retries')::int, 0) < %s THEN 1 ELSE 0 END)
+                   WHERE id = %s""", (retries, repr(e)[:500], retries, event_id))
             st.failed.append((event_id, repr(e)[:200]))
     return st
+
+
+def retry_failed(conn: psycopg.Connection, kinds: tuple[str, ...] = ("explore", "validate", "watch")) -> list[int]:
+    """실패한 이벤트를 대기로 되돌린다 (재시도 횟수도 0으로). 다음 run-events·회차가 새 thread로 돈다.
+    거절된 후보·보관한 아이디어의 검증은 되돌리지 않는다."""
+    rows = conn.execute(
+        """UPDATE events e SET status = 'pending', data = (e.data - 'error') || '{"retries": 0}'::jsonb
+           WHERE e.status = 'failed' AND e.kind = ANY(%s)
+             AND (e.kind <> 'validate' OR EXISTS (
+                   SELECT 1 FROM ideas i WHERE i.id = e.idea_id
+                     AND (i.active OR (i.data->>'candidate' = 'true' AND i.data->>'rejected' IS NULL))))
+           RETURNING e.id""", (list(kinds),)).fetchall()
+    return [r[0] for r in rows]

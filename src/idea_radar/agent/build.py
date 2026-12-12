@@ -122,8 +122,9 @@ def web_search(max_uses: int) -> dict:
 def red_team_spec(settings: Settings, inf: Infra, backend) -> dict:
     """반론 서브에이전트 (검증 4단계). 초안만 받아 따로 반대 근거를 찾는다."""
     a = settings["agent"]
-    ro = [t for t in read_tools(inf.app_pool, "red_team")
-          if t.name in ("get_company", "search_startups", "search_korea", "get_trend", "get_idea")]
+    # 검색 한 번 → 반론 정리, 모델 호출 2번 (2026-12-12). 회사를 열어 보는 차례를 없애려고 get_company를 주지 않는다.
+    # 아이디어 본문은 부모가 설명에 넣으므로 get_idea도 주지 않는다
+    ro = [t for t in read_tools(inf.app_pool, "red_team") if t.name in ("search_startups", "search_korea")]
     return {
         "name": "red-team",
         "description": "검증 초안의 판정을 뒤집을 가장 강한 반대 근거를 따로 찾는다. 아이디어 본문과 판정 초안만 넘긴다.",

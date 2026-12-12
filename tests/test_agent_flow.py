@@ -187,11 +187,18 @@ def _memo(url="https://example.com/a"):
             "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"},
             "unknowns": ["H1"],
             "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
-            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
+            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1},
+            "build_brief": {"product": "AI 비용 대시보드를 중소기업 CFO에게", "first_user": "CFO가 월 AI 비용을 본다",
+                            "scope_in": ["비용 수집"], "stack": "Python",
+                            "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H1"]}],
+                            "needs_from_me": ["CFO 인터뷰"], "estimate": "3개월"}}
 
 
 def test_validate_web_evidence_red_team_and_memo(setup):
+    """검증 메모는 최종 출력이다 (save_memo 승인 도구 없음, 2026-12-12).
+    서버 검사 실패 → 같은 thread에 사유 → 고친 메모 → 사람 승인 대기 → 승인하면 저장 (에이전트 재개 없음)."""
     settings, inf, dsn = setup
+    settings.secrets.pop("KIPRIS_SERVICE_KEY", None)
     with psycopg.connect(dsn) as c:
         c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
     web_msg = _msg([
@@ -207,30 +214,60 @@ def test_validate_web_evidence_red_team_and_memo(setup):
         _msg([{"type": "text", "text": json.dumps({"objections": [
             {"strength": "중", "target_hypothesis": "H4", "objection": "o", "evidence_kind": "none"}]},
             ensure_ascii=False)}]),                                       # 반론 서브에이전트
-        _tool("save_memo", {"idea_id": 1, "memo": _memo("https://nowhere.example")}),   # 저장 안 된 URL
-        _tool("save_memo", {"idea_id": 1, "memo": _memo()}),
+        _msg([{"type": "text", "text": json.dumps(_memo("https://nowhere.example"), ensure_ascii=False)}]),  # 저장 안 된 URL
+        _msg([{"type": "text", "text": json.dumps(_memo(), ensure_ascii=False)}]),
     ]
     runner = Runner(settings, inf)
     run_id = runner.start_validate(1)
+    assert not SCRIPT
+    assert not SCRIPT
     with psycopg.connect(dsn) as c:
         web = c.execute("SELECT url, data->>'query' FROM web_evidence WHERE run_id = %s", (run_id,)).fetchall()
         acts = c.execute("SELECT id, kind, status, data FROM agent_actions WHERE run_id = %s ORDER BY id",
                          (run_id,)).fetchall()
+        action, saved = c.execute("SELECT r.action, i.data->'memo' FROM agent_runs r, ideas i "
+                                  "WHERE r.id = %s AND i.id = 1", (run_id,)).fetchone()
     assert web == [("https://example.com/a", "ai spend")]
     assert [(a[1], a[2]) for a in acts] == [("memo", "rejected"), ("memo", "proposed")]
     assert "저장된 웹 검색 결과" in acts[0][3]["auto_decision"]["message"]
-    assert acts[1][3]["judge"]["web_evidence"] == 1
-    # 반론 결과가 task ToolMessage로 부모에게 돌아갔다
+    assert acts[1][3]["judge"]["web_evidence"] == 1 and acts[1][3]["args"]["idea_id"] == 1
+    assert action == "proposal" and saved is None          # 승인 전에는 저장하지 않는다
+    # 반론 결과가 task ToolMessage로 부모에게 돌아갔고, 실패 사유가 같은 thread에 사용자 메시지로 갔다
     assert "objections" in json.dumps(PAYLOADS[3]["messages"], ensure_ascii=False)
+    assert "서버 검증 실패" in json.dumps(PAYLOADS[4]["messages"][-1], ensure_ascii=False)
     names = {t.get("name") for t in PAYLOADS[0]["tools"]}
-    assert {"task", "write_todos", "web_search", "get_idea", "save_memo"} <= names
+    assert {"task", "write_todos", "web_search", "get_idea", "search_papers"} <= names
+    assert not names & {"save_memo", "search_patents", "get_patent"}     # 키가 없으면 특허 도구도 없다
+    assert "KIPRIS 키 없음" in json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
+    first = json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
+    assert "서버가 미리 읽어 둔" in first and "[get_idea]" in first and "source_data" in first   # 미리 넣기
+    red_tools = {t.get("name") for t in PAYLOADS[2]["tools"]}                                    # 반론 서브에이전트
+    assert {"search_startups", "search_korea", "web_search"} <= red_tools
+    assert not red_tools & {"get_company", "get_idea"}
 
-    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(_memo(), ensure_ascii=False)}])]
-    runner.decide(acts[1][0], {"type": "approve"})
+    runner.decide(acts[1][0], {"type": "approve"})          # 모델을 다시 부르지 않는다 (SCRIPT가 비어 있다)
     with psycopg.connect(dsn) as c:
-        verdict = c.execute("SELECT data->'memo'->>'verdict' FROM ideas WHERE id = 1").fetchone()[0]
+        verdict, kw = c.execute("SELECT data->'memo'->>'verdict', data->'watch_keywords' FROM ideas WHERE id = 1").fetchone()
         action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
-    assert verdict == "조건부" and action == "memo" and v == "조건부"
+        status = c.execute("SELECT status FROM agent_actions WHERE id = %s", (acts[1][0],)).fetchone()[0]
+    assert verdict == "조건부" and action == "memo" and v == "조건부" and status == "approved"
+
+
+def test_validate_auto_approve_saves_memo(setup):
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
+    memo = _memo()
+    memo["hypotheses"][1]["evidence"] = memo["hypotheses"][1]["evidence"][:1]     # 장부 근거만
+    memo["watch_keywords"] = ["AI spend outcomes"]
+    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(memo, ensure_ascii=False)}])]
+    run_id = Runner(settings, inf).start_validate(1)
+    with psycopg.connect(dsn) as c:
+        verdict, kw = c.execute("SELECT data->'memo'->>'verdict', data->'watch_keywords' FROM ideas WHERE id = 1").fetchone()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+        acts = c.execute("SELECT status FROM agent_actions WHERE run_id = %s", (run_id,)).fetchall()
+    assert verdict == "조건부" and kw == ["AI spend outcomes"] and action == "memo" and acts == [("approved",)]
 
 
 def test_watch_match_and_memo_patch(setup):

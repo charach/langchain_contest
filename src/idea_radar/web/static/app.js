@@ -59,6 +59,22 @@
   window.addEventListener("hashchange", openHash);
 
   // ── 결정 버튼은 두 번 눌리지 않게 ──
+  // [지시서 복사]: LAN의 http에서는 navigator.clipboard가 없으므로 textarea 선택 + execCommand로 대신한다
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-copy]");
+    if (!b) return;
+    var t = document.getElementById(b.getAttribute("data-copy"));
+    if (!t) return;
+    var done = function () { var o = b.textContent; b.textContent = "복사했다"; setTimeout(function () { b.textContent = o; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(t.value).then(done);
+    } else {
+      var d = t.closest("details"); var wasOpen = d && d.open; if (d) d.open = true;
+      t.select(); try { document.execCommand("copy"); done(); } catch (err) { /* 선택된 채로 둔다 */ }
+      if (d && !wasOpen) d.open = false;
+    }
+  });
+
   document.addEventListener("submit", function (e) {
     var f = e.target;
     if (!f.action || f.action.indexOf("/decide") < 0) return;

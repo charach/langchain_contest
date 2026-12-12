@@ -133,7 +133,7 @@
 {%- endmacro %}
 
 {# 검증 메모 본문: 가설 표 · 반론 · 이미 있는 회사 · 다음 실험 · 선행 특허·논문 · 모르는 것 · 한계 · 자기 점검 #}
-{% macro memo_body(m, items, companies, web_titles, anchor='memo') -%}
+{% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None) -%}
   {% set hyps = m.hypotheses or [] %}
   <section class="sec">
     <div class="sec-head"><h3 class="sec-h">가설별 판단</h3>
@@ -207,6 +207,28 @@
       {% endfor %}
     </ol>
   </section>
+
+  {% set bb = m.build_brief %}
+  {% if bb %}
+  <section class="sec" id="{{ anchor }}-brief">
+    <div class="sec-head"><h3 class="sec-h">Claude 작업 지시서</h3>
+      <span class="muted">Claude Code에 붙여 넣는다{% if bb.estimate %} · {{ bb.estimate }}{% endif %}</span></div>
+    <p><strong>{{ bb.product }}</strong></p>
+    {% if bb.first_user %}<p><span class="lbl">첫 사용자</span> · {{ bb.first_user }}</p>{% endif %}
+    <ol class="checklist">
+      {% for st in bb.steps or [] %}
+        <li><span class="box" aria-hidden="true"></span>
+          <div class="ex"><span class="ex-head"><strong>{{ st.goal }}</strong>{% for h in st.checks or [] %}<span class="mono">{{ h }}</span>{% endfor %}</span>
+          {% if st.done_when %}<span>끝 기준 · {{ st.done_when }}</span>{% endif %}</div></li>
+      {% endfor %}
+    </ol>
+    {% if bb.needs_from_me %}<p><span class="lbl">내가 직접 구할 것</span> · {{ bb.needs_from_me | join(' · ') }}</p>{% endif %}
+    <details class="more"><summary>붙여 넣을 지시서 보기</summary>
+      <textarea class="brief-md" id="{{ anchor }}-brief-md" readonly rows="16">{{ bb | brief_md(idea) }}</textarea>
+    </details>
+    <p><button type="button" class="btn" data-copy="{{ anchor }}-brief-md">지시서 복사</button></p>
+  </section>
+  {% endif %}
 
   {% set pa = m.prior_art or {} %}
   {% set sc = m.self_check or {} %}

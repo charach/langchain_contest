@@ -43,7 +43,8 @@ log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 KST = ZoneInfo("Asia/Seoul")
 PROFILE_LABELS = {"interests": "관심 분야", "customers": "고객 유형", "not_interested": "관심 없음",
-                  "skills": "기술", "directions": "후보 방향"}
+                  "skills": "기술", "directions": "후보 방향",
+                  "how_i_build": "만드는 방식"}
 REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
 DECISIONS = ("approve", "edit", "reject")
 STEPS_CACHE_MAX = 32   # 기억해 두는 실행 수 (판단 단계)
@@ -134,7 +135,7 @@ def _pretty(v: Any) -> str:
 def make_templates() -> Jinja2Templates:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(HERE / "templates")), autoescape=True,
                              trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
-    env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=fmt.amount, safe_url=_safe_url, host=_host, pretty=_pretty,
+    env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=fmt.amount, brief_md=fmt.brief_markdown, safe_url=_safe_url, host=_host, pretty=_pretty,
                        elapsed=_elapsed, kfmt=_kfmt)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL, QUIET_ACTIONS=data.QUIET_ACTIONS,
                        VERDICT_CLASS=data.VERDICT_CLASS,

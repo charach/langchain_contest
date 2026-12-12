@@ -219,8 +219,9 @@ def search_korea(conn: psycopg.Connection, query: str, limit: int = 8) -> dict:
         "query": query,
         "terms": terms,
         "index_size": size,
-        "results": [{"item_id": r["id"], "source": r["source_id"], "url": _url(r["url"]), "title": r["title"],
-                     "summary": _clip(r["summary"], 200), "published": r["published_at"], "score": r["score"]}
+        # URL은 뺀다: 근거는 item_id로 달고, 기사 주소는 get_company·화면이 보여 준다 (검증 1회 토큰을 줄인다)
+        "results": [{"item_id": r["id"], "source": r["source_id"], "title": r["title"],
+                     "summary": _clip(r["summary"], 160), "published": r["published_at"], "score": r["score"]}
                     for r in rows],
     })
 

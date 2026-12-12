@@ -6,7 +6,8 @@ examples/scenario.yaml의 단계를 차례로 돈다. LLM 호출은 환경 변�
 - IDEA_RADAR_LLM_MODE=record: 실제 API를 부르며 응답을 녹화
 - IDEA_RADAR_LLM_MODE=replay: 녹화 파일만으로 재생 (키 없이)
 
-승인은 기본이 judge 통과 시 자동이다. 사람 승인 모드(agent.auto_approve: false)에서는 시나리오의 approve 단계가 사람 대신 한다.
+승인은 기본이 judge 통과 시 자동이다. 시나리오의 approval 단계({mode: human|auto})로 그 뒤 실행의 승인 방식을 바꾼다.
+사람 승인 모드에서는 approve·reject 단계가 사람 대신 결정한다 (실행 기록에 "사용자 거절"을 남기려고 쓴다).
 """
 
 from __future__ import annotations
@@ -109,16 +110,27 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
                 res = {"run_id": runner.start_explore(int(arg["company_id"]))}
             elif name == "validate":
                 res = {"run_id": runner.start_validate(int(arg["idea_id"]))}
-            elif name == "approve":
-                ids = _pending_of_last_run(inf)
-                for aid in ids:
-                    runner.decide(aid, {"type": "approve"})
-                res = {"approved": ids}
-            elif name == "reject":
-                ids = _pending_of_last_run(inf)
-                for aid in ids:
-                    runner.decide(aid, {"type": "reject", "message": arg.get("message", "예제 시나리오에서 거절")})
-                res = {"rejected": ids}
+            elif name == "approval":
+                mode = arg.get("mode")
+                if mode not in ("human", "auto"):
+                    raise ValueError(f"approval mode는 human|auto: {mode}")
+                agent = {**runner.s.raw["agent"], "auto_approve": mode == "auto"}
+                runner.s = dataclasses.replace(runner.s, raw={**runner.s.raw, "agent": agent})
+                res = {"auto_approve": mode == "auto"}
+            elif name in ("approve", "reject"):
+                decision = {"type": name}
+                if name == "reject":
+                    decision["message"] = arg.get("message", "예제 시나리오에서 거절")
+                decided: list[int] = []
+                # 결정 뒤 재개한 에이전트가 같은 실행에서 다시 제안하면 같은 결정을 한 번 더 한다 (최대 2회)
+                for _ in range(2):
+                    ids = _pending_of_last_run(inf)
+                    for aid in ids:
+                        runner.decide(aid, decision)
+                    decided += ids
+                    if not ids:
+                        break
+                res = {"approved" if name == "approve" else "rejected": decided}
             elif name == "match-watch":
                 res = {"events": events.match_watch(conn, since_days=int(arg.get("days", 3650)))}
             elif name == "run-events":
@@ -133,6 +145,10 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
                                                                     "cost_usd": float(last[2] or 0)}}
             log(f"[{i}] {name}: {res}")
             out.append(res)
+    with db.connect(settings.dsn) as conn:
+        left = [r[0] for r in conn.execute("SELECT id FROM agent_actions WHERE status = 'proposed'").fetchall()]
+    if left:
+        log(f"결정하지 않은 제안이 남았다: {left} (시나리오에 approve·reject 단계를 더한다)")
     if recording.mode() == "record":
         _save_prior_art(settings)
     return out

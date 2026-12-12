@@ -1,8 +1,21 @@
-# 예제 시나리오: 탐색(카드 → 자동 등록) → 검증(메모 자동 저장) → 감시 매칭 → 감시(변경 자동 반영)
-# 제안은 judge를 통과하면 서버가 자동 승인한다 (agent.auto_approve). 사람 승인 모드에서는 각 실행 뒤에 approve 단계를 넣는다.
-# company_id는 examples/ledger.json의 id다.
+# 예제 시나리오 (DESIGN §8). 실행 기록에 행동·침묵·보류·승인 거절이 모두 남게 짠다 (CONTEST 제출물).
+# company_id는 examples/ledger.json의 id, 프로필은 examples/profile.yaml이다.
+# 제안은 judge를 통과하면 서버가 자동 승인한다 (agent.auto_approve). approval 단계로 사람 승인 모드로 바꾸면
+# approve·reject 단계가 사람 대신 결정한다.
 steps:
+  # E1 행동: 작업 영상 동작 분석(제조 현장, 관심 분야) → 카드 + 내 아이디어 후보 자동 등록 + 사전 검증 대기
   - explore: {company_id: 183}
+  # V1 검증: 그 후보의 사전 검증 → 검증 메모 (judge 통과 시 자동 저장, 감시 검색어 포함)
   - run-events: {kinds: [validate], limit: 1}
+  # E5 침묵 (개인화: 선호): 암호화폐 리서치·거래 Web3 플랫폼. 프로필 "관심 없음: 크립토"
+  - explore: {company_id: 122}
+  # 보류: 의료 전문직 경력 지원. 제품 이름·기능이 기사에 없다 (정보 부족, 다음 기사가 오면 다시 본다)
+  - explore: {company_id: 171}
+  # 승인 거절: 사람 승인 모드로 바꿔 공장 문서 아카이브 분석 회사를 탐색하고, 아이디어 후보 제안을 사람이 거절한다
+  - approval: {mode: human}
+  - explore: {company_id: 187}
+  - reject: {message: "공장 아카이브 분석은 고객사 문서를 밖으로 가져와야 해서 지금은 하지 않는다. 비슷한 후보도 내지 말 것"}
+  - approval: {mode: auto}
+  # W1 감시: 메모의 감시 검색어로 장부를 찾아 겹칠 만한 회사 → 감시 에이전트가 메모 변경을 제안 (judge 통과 시 자동 반영)
   - match-watch: {days: 3650}
   - run-events: {kinds: [watch], limit: 1}
