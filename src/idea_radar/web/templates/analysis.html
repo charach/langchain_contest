@@ -86,14 +86,14 @@
       <text class="opp-title" x="{{ op.r }}" y="{{ op.b + 32 }}" text-anchor="end">해외에서 투자받은 회사 수 →</text>
       <text class="opp-title" x="{{ op.l }}" y="{{ op.t - 2 }}">↑ 한국 공백률 (보정)</text>
       <text class="opp-qlab" x="{{ op.r - 6 }}" y="{{ op.t + 14 }}" text-anchor="end">기회</text>
+      {% for p in op.points %}<line class="opp-ci{{ ' fit' if p.rec }}" x1="{{ p.cx }}" x2="{{ p.cx }}" y1="{{ p.yhi }}" y2="{{ p.ylo }}"></line>{% endfor %}
       {% for p in op.points %}
         <a href="{{ link(**{op.key: p.id}) }}">
           <g class="opp-pt{{ ' fit' if p.rec }}{{ ' on' if (op.key == 'theme' and sel.theme == p.id) or (op.key == 'category' and sel.category == p.id) }}">
             <title>{{ p.name }} · 회사 {{ p.n }}곳 (추천 {{ p.rec }}) · 한국 비교 {{ p.checked }}곳 중 없음 {{ p.none }}, 비슷함 {{ p.similar }} · 보정 공백률 {{ '%.0f' | format(p.gap * 100) }}% (80% 구간 {{ '%.0f' | format(p.lo * 100) }}–{{ '%.0f' | format(p.hi * 100) }}%){% if p.median_amount %} · 금액 중앙값 {{ p.median_amount | amount }}{% endif %}</title>
-            <line class="opp-ci" x1="{{ p.cx }}" x2="{{ p.cx }}" y1="{{ p.yhi }}" y2="{{ p.ylo }}"></line>
             <circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="6"></circle>
             <circle class="opp-hit" cx="{{ p.cx }}" cy="{{ p.cy }}" r="12"></circle>
-            {% if p.label %}<text class="opp-lab" x="{{ p.cx + 9 }}" y="{{ p.cy + 4 }}">{{ p.name }}</text>{% endif %}
+            {% if p.label %}<text class="opp-lab" x="{{ p.cx - 9 if p.left else p.cx + 9 }}" y="{{ p.cy + 4 }}"{% if p.left %} text-anchor="end"{% endif %}>{{ p.name }}</text>{% endif %}
           </g>
         </a>
       {% endfor %}

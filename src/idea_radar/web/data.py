@@ -760,6 +760,8 @@ def _opportunity(rows: list[dict], info: dict) -> dict | None:
             continue
         p["label"] = True
         placed.append((p["cx"], p["cy"]))
+    for p in pts:   # 오른쪽 끝 점은 이름을 왼쪽에 붙여 잘리지 않게
+        p["left"] = p["cx"] > W * 0.72
     step = 0.1 if y_max <= 0.6 else 0.2
     yticks = [{"v": f"{t * 100:.0f}%", "y": sy(t)} for t in [i * step for i in range(int(y_max / step) + 1)]]
     xstep = 5 if x_max <= 40 else 10

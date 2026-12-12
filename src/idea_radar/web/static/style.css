@@ -768,7 +768,7 @@ tr.more-row td { border-bottom: 0; }
 .opp-pt circle { fill: var(--st-other); stroke: var(--surface); stroke-width: 2; }
 .opp-pt.fit circle { fill: var(--st-3); }
 .opp-ci { stroke: var(--st-other); stroke-width: 2; stroke-linecap: round; }
-.opp-pt.fit .opp-ci { stroke: var(--st-1); }
+.opp-ci.fit { stroke: var(--st-1); }
 .opp-lab { font-size: 12px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 .opp-pt:hover circle:not(.opp-hit), .opp-pt.on circle:not(.opp-hit) { fill: var(--st-4); }
 .opp-pt circle.opp-hit { fill: transparent; stroke: none; }   /* 누르기 쉬운 넓은 영역 (보이지 않음) */
