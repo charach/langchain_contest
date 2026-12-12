@@ -775,3 +775,82 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
         "sel": {"category": category, "theme": theme, "customer": customer, "country": country,
                 "theme_name": info.get(theme, {}).get("name") if theme else None},
     }
+
+
+# ── 회사 장부 (2026-12-12 사용자 요청: 모은 회사를 나중에 꺼내 보는 화면, 검색) ──
+
+COMPANY_RECS = {"": "전체", "추천": "추천", "혁신": "혁신", "보류": "보류", "제외": "제외"}
+COMPANY_PERIODS = {"": ("전체", None), "7": ("최근 7일", 7), "30": ("최근 30일", 30), "90": ("최근 90일", 90)}
+COMPANY_SORTS = {"new": "새로 들어온 순", "amount": "투자 금액 순", "name": "이름 순"}
+COMPANY_MARKS = {"": "전체", "card": "카드로 낸 회사", "idea": "아이디어가 나온 회사"}
+
+
+def companies_ledger(conn: psycopg.Connection, q: str = "", rec: str = "", category: str = "", country: str = "",
+                     period: str = "", mark: str = "", sort: str = "new") -> dict:
+    """판정을 통과한 회사 전부(보존 언급이 있는 회사). 값은 가장 최근 보존 언급에서 읽고, 기사는 모두 붙인다.
+    q는 이름·한 줄 요약·고객·키워드·산업·주제·제품·사업·투자자·추천 이유에서 단어가 모두 들어 있는 회사."""
+    days = COMPANY_PERIODS.get(period, ("", None))[1]
+    rows = _cur(conn).execute(
+        """
+        SELECT c.id, c.display_name, c.rec, c.kr_similar, c.first_seen_at, c.last_seen_at,
+               coalesce(c.country, m.country, m.data->>'country') AS country, t.name AS theme,
+               c.data->>'rec_reason' AS rec_reason, c.data->>'kr_reason' AS kr_reason,
+               c.data->'profile'->'product'->>'text' AS product, c.data->'profile'->'business'->>'text' AS business,
+               c.data->>'homepage_url' AS homepage, m.data AS m,
+               (SELECT json_agg(json_build_object('title', i.title, 'url', i.url, 'source', i.source_id,
+                                                  'at', coalesce(i.published_at, i.fetched_at))
+                                ORDER BY coalesce(i.published_at, i.fetched_at) DESC)
+                  FROM mentions mm JOIN items i ON i.id = mm.item_id
+                  WHERE mm.company_id = c.id AND mm.decision = 'kept') AS articles,
+               r.id AS run_id, r.action AS run_action,
+               (SELECT json_agg(json_build_object('id', i.id, 'title', i.data->>'title') ORDER BY i.id)
+                  FROM ideas i JOIN agent_runs rr ON rr.id = (i.data->>'from_run_id')::bigint
+                  JOIN events ee ON ee.id = rr.event_id
+                  WHERE ee.company_id = c.id AND coalesce((i.data->>'candidate')::boolean, false) = false) AS ideas
+        FROM companies c
+        JOIN LATERAL (SELECT country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
+                      ORDER BY id DESC LIMIT 1) m ON true
+        LEFT JOIN themes t ON t.id = c.theme_id
+        LEFT JOIN LATERAL (SELECT r.id, r.action FROM agent_runs r JOIN events e ON e.id = r.event_id
+                           WHERE e.company_id = c.id AND e.kind = 'explore'
+                           ORDER BY (r.action = 'card') DESC, r.id DESC LIMIT 1) r ON true
+        WHERE (%s::int IS NULL OR c.first_seen_at > now() - make_interval(days => %s::int))
+        """, (days, days)).fetchall()
+    out = []
+    for r in rows:
+        m = r.pop("m") or {}
+        r.update(one_liner=m.get("one_liner_ko"), category=m.get("category") or "기타",
+                 customer=m.get("target_customer_ko"), keywords=m.get("keywords_ko") or [],
+                 round=fmt.round_ko(m.get("round")) or None, amount_usd=m.get("amount_usd"),
+                 investors=m.get("investors") or [], award=m.get("award_prize"),
+                 country=(r["country"] or "").upper() or None,
+                 articles=[{**a, "url": ledger._url(a.get("url"))} for a in r["articles"] or []],
+                 ideas=r["ideas"] or [])
+        try:
+            r["amount_usd"] = float(r["amount_usd"]) if r["amount_usd"] is not None else None
+        except (TypeError, ValueError):
+            r["amount_usd"] = None
+        r["text"] = " ".join(str(x) for x in [
+            r["display_name"], r["one_liner"], r["customer"], " ".join(r["keywords"]), r["category"], r["theme"],
+            r["product"], r["business"], " ".join(map(str, r["investors"])), r["rec_reason"], r["homepage"]] if x)
+        out.append(r)
+    categories = sorted({r["category"] for r in out}, key=lambda c: (c == "기타", c))
+    country_n: dict[str, int] = {}
+    for r in out:
+        if r["country"]:
+            country_n[r["country"]] = country_n.get(r["country"], 0) + 1
+    words = search_words(q)
+    picked = [r for r in out
+              if (not rec or r["rec"] == rec) and (not category or r["category"] == category)
+              and (not country or r["country"] == country)
+              and (mark != "card" or r["run_action"] == "card") and (mark != "idea" or r["ideas"])
+              and all(w in r["text"].lower() for w in words)]
+    if sort == "amount":
+        picked.sort(key=lambda r: (r["amount_usd"] is None, -(r["amount_usd"] or 0)))
+    elif sort == "name":
+        picked.sort(key=lambda r: r["display_name"].lower())
+    else:
+        picked.sort(key=lambda r: (r["first_seen_at"].timestamp() if r["first_seen_at"] else 0, r["id"]), reverse=True)
+    return {"companies": picked, "total": len(out), "categories": categories,
+            "countries": sorted(country_n, key=lambda c: (-country_n[c], c)),
+            "rec_counts": {k: sum(1 for r in out if r["rec"] == k) for k in COMPANY_RECS if k}}

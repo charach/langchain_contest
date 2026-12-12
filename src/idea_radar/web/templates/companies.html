@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_rows.html" as rows with context %}
+{% block title %}회사 장부 · 아이디어 레이더{% endblock %}
+{% block content %}
+<header class="ph ruled">
+  <div class="ph-text">
+    <h1>회사 장부</h1>
+    <p class="sub">판정을 통과한 회사 <strong>{{ total }}</strong>곳{% if shown != total %} 중 <strong>{{ shown }}</strong>곳{% endif %}.
+      줄을 누르면 소개·한국 비교·기사가 펼쳐진다.</p>
+  </div>
+  <label class="search">
+    <span>검색</span>
+    <input id="q" type="search" placeholder="이름, 아이템, 고객, 키워드, 투자자 (Enter: 전체에서)" autocomplete="off" value="{{ f.q }}" data-server-search>
+    <kbd>/</kbd>
+  </label>
+</header>
+
+<form class="co-filter" method="get" action="/companies">
+  {% if f.q %}<input type="hidden" name="q" value="{{ f.q }}">{% endif %}
+  <label>판정 <select name="rec">{% for k, v in RECS.items() %}<option value="{{ k }}"{% if f.rec == k %} selected{% endif %}>{{ v }}{% if k %} {{ rec_counts.get(k, 0) }}{% endif %}</option>{% endfor %}</select></label>
+  <label>산업 <select name="category"><option value="">전체</option>{% for c in categories %}<option{% if f.category == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label>나라 <select name="country"><option value="">전체</option>{% for c in countries %}<option value="{{ c }}"{% if f.country == c %} selected{% endif %}>{{ c | country }}</option>{% endfor %}</select></label>
+  <label>기간 <select name="period">{% for k, v in PERIODS.items() %}<option value="{{ k }}"{% if f.period == k %} selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></label>
+  <label>표시 <select name="mark">{% for k, v in MARKS.items() %}<option value="{{ k }}"{% if f.mark == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  <label>정렬 <select name="sort">{% for k, v in SORTS.items() %}<option value="{{ k }}"{% if f.sort == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+  <button class="btn sm">적용</button>
+  {% if f.q or f.rec or f.category or f.country or f.period or f.mark %}<a class="btn sm ghost" href="/companies">조건 지우기</a>{% endif %}
+</form>
+
+<section class="panel pad co-list">
+  {% for r in page_rows %}{{ rows.ledger_row(r) }}{% endfor %}
+  {{ rows.more(more) }}
+  {% if not page_rows %}<div class="empty"><b>조건에 맞는 회사가 없다</b></div>{% endif %}
+  <div id="no-match" class="empty" hidden><b>이 쪽에 맞는 회사가 없다</b><span>Enter를 누르면 전체에서 찾는다</span></div>
+</section>
+{% endblock %}

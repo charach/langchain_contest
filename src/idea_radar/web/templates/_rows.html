@@ -81,3 +81,44 @@
     {% else %}<a class="more-link" data-more="{{ m.next }}" href="{{ m.full }}">더 보기 · {{ m.left }}건 남음</a>{% endif %}
   {% endif %}
 {% endmacro %}
+
+{# 회사 장부 한 줄: 누르면 소개·한국 비교·기사·카드·아이디어가 펼쳐진다 #}
+{% macro ledger_row(r) %}
+  <details class="co-row" data-item data-text="{{ r.text }}">
+    <summary>
+      <span class="co-name"><b>{{ r.display_name }}</b>
+        {% if r.rec == '추천' %}<span class="b b-go" title="C단계 추천">추천</span>{% elif r.rec == '혁신' %}<span class="b b-go-o" title="C단계 혁신">혁신</span>{% elif r.rec == '보류' %}<span class="b b-dash">보류</span>{% elif r.rec == '제외' %}<span class="b b-line">제외</span>{% endif %}
+        {% if r.run_action == 'card' %}<span class="b b-accent" title="탐색 에이전트가 카드로 냈다">카드</span>{% endif %}
+        {% if r.ideas %}<span class="b bold b-accent" title="이 회사에서 내 아이디어가 나왔다">아이디어 {{ r.ideas | length }}</span>{% endif %}
+      </span>
+      <span class="co-line">{{ r.one_liner or '—' }}</span>
+      <span class="co-meta mono small">{{ r.category }}{% if r.country %} · {{ r.country | country }}{% endif %}{% if r.round %} · {{ r.round }}{% endif %}{% if r.amount_usd %} · {{ r.amount_usd | amount }}{% endif %} · {{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</span>
+    </summary>
+    <div class="co-body">
+      <dl class="co-dl">
+        {% if r.customer %}<dt>고객</dt><dd>{{ r.customer }}</dd>{% endif %}
+        {% if r.product %}<dt>제품</dt><dd>{{ r.product }}</dd>{% endif %}
+        {% if r.business %}<dt>사업</dt><dd>{{ r.business }}</dd>{% endif %}
+        {% if r.keywords %}<dt>키워드</dt><dd>{% for k in r.keywords %}<span class="chip sm">{{ k }}</span> {% endfor %}</dd>{% endif %}
+        {% if r.theme %}<dt>주제</dt><dd>{{ r.theme }}</dd>{% endif %}
+        {% if r.investors %}<dt>투자자</dt><dd>{{ r.investors | join(', ') }}</dd>{% endif %}
+        {% if r.award %}<dt>수상</dt><dd>{{ r.award }}</dd>{% endif %}
+        {% if r.rec_reason %}<dt>추천 판단</dt><dd>{{ r.rec_reason }}</dd>{% endif %}
+        {% if r.kr_similar %}<dt>한국 비교</dt><dd><b>{{ r.kr_similar }}</b>{% if r.kr_reason %} — {{ r.kr_reason }}{% endif %}</dd>{% endif %}
+        {% set hp = r.homepage | safe_url %}{% if hp %}<dt>홈페이지</dt><dd><a href="{{ hp }}" target="_blank" rel="noopener">{{ hp | host }} ↗</a></dd>{% endif %}
+      </dl>
+      {% if r.articles %}
+        <p class="cap">기사 {{ r.articles | length }}</p>
+        <ul class="co-arts">
+          {% for a in r.articles %}{% set u = a.url | safe_url %}
+            <li><span class="mono xs muted">{{ a.source }}{% if a.at %} · {{ a.at[:10] }}{% endif %}</span> {% if u %}<a href="{{ u }}" target="_blank" rel="noopener">{{ a.title or u }} ↗</a>{% else %}{{ a.title }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      <p class="co-links small">
+        {% if r.run_id %}{% if r.run_action == 'card' %}<a href="/?run={{ r.run_id }}">카드 보기</a>{% else %}<a href="/runs/{{ r.run_id }}">탐색 기록 ({{ r.run_action or '진행 중' }})</a>{% endif %}{% else %}<span class="muted">에이전트가 아직 보지 않았다</span>{% endif %}
+        {% for i in r.ideas %} · <a href="/ideas/{{ i.id }}">아이디어: {{ i.title }}</a>{% endfor %}
+      </p>
+    </div>
+  </details>
+{% endmacro %}

@@ -104,7 +104,8 @@ def _wait(app):
 
 def test_pages_render_and_escape(web):
     client, _, _, _ = web
-    for path in ["/", "/ideas", "/ideas/5", "/ideas/5?view=memo", "/pending", "/runs", "/runs/1", "/runs/3", "/profile"]:
+    for path in ["/", "/ideas", "/ideas/5", "/ideas/5?view=memo", "/pending", "/runs", "/runs/1", "/runs/3", "/profile",
+                 "/companies"]:
         r = client.get(path)
         assert r.status_code == 200, path
         assert EVIL not in r.text, path            # 기사·에이전트 글은 이스케이프된다
@@ -214,6 +215,33 @@ def test_manual_idea_and_edit(web):
     assert events == [("validate", "pending", "manual")]      # 대기 중이면 다시 넣지 않는다
     r = client.post("/ideas", data={"title": "  "}, follow_redirects=False)
     assert "err=" in r.headers["location"]
+
+
+def test_companies_ledger_search_and_filters(web):
+    """회사 장부: 판정 통과 회사 전부, 검색(한 줄 요약·키워드 등), 필터, 무한 스크롤 조각."""
+    client, _, dsn, _ = web
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO companies (id, name_key, display_name, rec, first_seen_at) VALUES "
+                  "(3, 'fab', 'FabEye', '추천', now() - interval '2 days'), (4, 'cash', 'CashBot', '제외', now() - interval '200 days')")
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title) VALUES "
+                  "(20, 'bridge', 'funding_news', 'https://x.example/a?utm_source=y', 'h20', 'FabEye raises seed')")
+        c.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES "
+                  "(20, 0, 3, 'kept', %s), (20, 1, 4, 'kept', %s)",
+                  (Jsonb({"one_liner_ko": "공장 영상으로 조립 오류를 찾는다", "keywords_ko": ["조립 검사"], "category": "제조",
+                          "target_customer_ko": "중소 제조사", "amount_usd": 2000000, "round": "seed"}),
+                   Jsonb({"one_liner_ko": "가상자산 거래를 돕는다", "category": "핀테크", "investors": ["Acme VC"]})))
+    page = client.get("/companies").text
+    assert "FabEye" in page and "CashBot" in page and "Larridin" in page and "중소 제조사" in page
+    assert "https://x.example/a" in page and "utm_source" not in page              # 기사 링크는 추적 쿼리를 뗀다
+    r = client.get("/companies", params={"q": "조립 검사"}).text
+    assert "FabEye" in r and "CashBot" not in r
+    assert "CashBot" in client.get("/companies", params={"q": "acme"}).text        # 투자자로도 찾는다
+    r = client.get("/companies", params={"rec": "추천", "period": "30"}).text
+    assert "FabEye" in r and "CashBot" not in r and "Larridin" not in r
+    assert "<b>FabEye</b>" not in client.get("/companies", params={"category": "핀테크"}).text   # 같은 기사 제목에는 나온다
+    frag = client.get("/companies", params={"part": "rows", "offset": 0}).text
+    assert "co-row" in frag and "<html" not in frag
+    assert client.get("/companies", params={"rec": "nope", "sort": "x"}).status_code == 200
 
 
 def test_profile_save(web):

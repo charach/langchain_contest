@@ -736,3 +736,20 @@ tr.more-row td { border-bottom: 0; }
 
 /* 넘기기·보관 이유 한 줄 (취향 정리 입력) */
 .react-note { width: 11em; font-size: .85em; padding: 2px 6px; }
+
+/* 회사 장부 */
+.co-filter { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 12px; font-size: .9em; }
+.co-filter select { margin-left: 4px; }
+.co-row { border-bottom: 1px solid var(--line-soft); }
+.co-row > summary { display: grid; grid-template-columns: minmax(12em, 18em) 1fr auto; gap: 4px 14px; align-items: baseline;
+  padding: 8px 4px; cursor: pointer; list-style: none; }
+.co-row > summary::-webkit-details-marker { display: none; }
+.co-row[open] > summary { background: var(--surface-2); }
+.co-name { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
+.co-meta { color: var(--ink-muted); white-space: nowrap; }
+.co-body { padding: 4px 8px 14px; }
+.co-dl { display: grid; grid-template-columns: 6.5em 1fr; gap: 4px 12px; margin: 0 0 8px; }
+.co-dl dt { color: var(--ink-muted); }
+.co-dl dd { margin: 0; }
+.co-arts { margin: 4px 0 8px; padding-left: 1.2em; }
+@media (max-width: 760px) { .co-row > summary { grid-template-columns: 1fr; } .co-meta { white-space: normal; } }

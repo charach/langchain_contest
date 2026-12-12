@@ -743,6 +743,35 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         return render(request, "analysis.html", {**d, "scopes": data.ANALYSIS_SCOPES,
                                                  "periods": data.ANALYSIS_PERIODS, "link": link})
 
+    # ── 회사 장부 ──
+
+    @app.get("/companies", response_class=HTMLResponse)
+    def companies_page(request: Request, q: str = "", rec: str = "", category: str = "", country: str = "",
+                       period: str = "", mark: str = "", sort: str = "new", n: int = LIST_PAGE,
+                       part: str = "", offset: int = 0):
+        """모은 회사 전부를 검색·필터로 꺼내 보는 화면 (2026-12-12 사용자 요청). 줄을 누르면 소개·기사가 펼쳐진다."""
+        q = q.strip()[:100]
+        rec = rec if rec in data.COMPANY_RECS else ""
+        period = period if period in data.COMPANY_PERIODS else ""
+        mark = mark if mark in data.COMPANY_MARKS else ""
+        sort = sort if sort in data.COMPANY_SORTS else "new"
+        params = {"q": q, "rec": rec, "category": category, "country": country, "period": period, "mark": mark,
+                  "sort": None if sort == "new" else sort}
+        with conn() as c:
+            d = data.companies_ledger(c, q, rec, category, country, period, mark, sort)
+        total = len(d["companies"])
+        if part == "rows":   # 무한 스크롤 조각
+            a, b = _window(total, 0, offset, True)
+            return templates.TemplateResponse(request, "_more.html", {
+                "page_rows": d["companies"][a:b], "row_macro": "ledger_row",
+                "more": _more("/companies", params, "rows", b, total)})
+        _, b = _window(total, n, 0, False)
+        return render(request, "companies.html", {
+            **d, "page_rows": d["companies"][:b], "more": _more("/companies", params, "rows", b, total),
+            "shown": total, "f": {**params, "sort": sort}, "RECS": data.COMPANY_RECS,
+            "PERIODS": data.COMPANY_PERIODS, "SORTS": data.COMPANY_SORTS, "MARKS": data.COMPANY_MARKS,
+            "qs": lambda **over: "/companies" + _qs(params, **over)})
+
     # ── 프로필 ──
 
     @app.get("/profile", response_class=HTMLResponse)

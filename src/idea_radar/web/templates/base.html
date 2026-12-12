@@ -39,6 +39,9 @@
       <span>승인 대기</span>{% if nav.pending %}<span class="pill">{{ nav.pending }}</span>{% endif %}<span class="hint">g p</span>
     </a>
     {% endif %}
+    <a href="/companies"{% if page == 'companies' %} aria-current="page"{% endif %}>
+      <span>회사 장부</span><span class="hint">g o</span>
+    </a>
     <a href="/analysis"{% if page == 'analysis' %} aria-current="page"{% endif %}>
       <span>분석</span><span class="hint">g n</span>
     </a>
