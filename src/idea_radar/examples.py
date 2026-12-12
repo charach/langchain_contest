@@ -28,7 +28,7 @@ def _clip(s: Any, n: int) -> str | None:
     return None if s is None else str(s)[:n]
 
 
-def export(conn: psycopg.Connection, n: int = 50, kr_items: int = 150, path: Path | None = None) -> Path:
+def export(conn: psycopg.Connection, n: int = 300, kr_items: int = 150, path: Path | None = None) -> Path:
     cur = conn.cursor(row_factory=dict_row)
     # 에이전트가 이미 본 회사 → 추천 → 보류 → 제외 순으로 n곳
     ids = [r["id"] for r in cur.execute(

@@ -481,7 +481,7 @@ COMMANDS = {
     "export-runs": (cmd_export_runs, "실행 기록 JSON (DB 기록 + LangSmith trace 사본, 기사 원문 없이)"),
     "export-examples": (cmd_export_examples, "공개용 예제 장부(examples/ledger.json)를 만든다 (기사 원문 없이)"),
     "load-examples": (cmd_load_examples, "예제 장부를 빈 DB에 넣는다"),
-    "replay": (cmd_replay, "새 DB(<db>_replay)에 예제를 넣고 시나리오를 돈다 (IDEA_RADAR_LLM_MODE=record|replay)"),
+    "replay": (cmd_replay, "새 DB(<db>_replay)에 예제를 넣고 시나리오를 실제 API로 돈다 (ANTHROPIC_API_KEY 필요)"),
 }
 
 
@@ -522,7 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--run", type=int, action="append", help="agent_runs id (여러 번)")
             p.add_argument("--no-langsmith", action="store_true")
         if name == "export-examples":
-            p.add_argument("--n", type=int, default=50)
+            p.add_argument("--n", type=int, default=300)
         if name == "replay":
             p.add_argument("--scenario", help="시나리오 YAML (기본 examples/scenario.yaml)")
             p.add_argument("--here", action="store_true", help="새 DB 대신 지금 DB(비어 있어야 함)에 넣는다")

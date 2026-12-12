@@ -52,15 +52,13 @@ uv run pytest
 ## 재현 (심사용)
 
 ```sh
-make replay-recorded          # 키 없이: 예제 장부 + 녹화한 LLM 응답으로 시나리오 재생
-make replay                   # ANTHROPIC_API_KEY로 실제 실행
-make record                   # 실제 실행하며 녹화 (examples/recording.jsonl)
+make replay                   # 예제 장부로 시나리오를 실제 API로 실행 (ANTHROPIC_API_KEY, 약 $1~2)
 docker compose up -d --build  # postgres:18 + 웹 화면 (http://localhost:8000)
-make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
+make docker-replay            # 컨테이너 안에서 같은 시나리오 (IDEA_RADAR_SECRETS_FILE=키 파일 경로)
 ```
 
 시나리오(`examples/scenario.yaml`)는 카드 → 검증 메모 → 침묵(관심 없음) → 보류(정보 부족) → 승인 거절(사람 승인 모드) → 감시 순서로, 실행 기록에 행동·침묵·보류·승인 거절이 모두 남는다.
-`examples/ledger.json`은 회사 50곳의 예제 장부다. 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).
+`examples/ledger.json`은 회사 252곳의 예제 장부다 (수집을 허가한 소스만). 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).
 
 키는 `~/.config/langchain-contest/secrets.env`에 `KEY=VALUE`로 둔다 (`ANTHROPIC_API_KEY`, `LANGSMITH_API_KEY`, `KIPRIS_SERVICE_KEY`, `OPENALEX_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
 텔레그램: @BotFather에서 봇을 만들어 토큰을 `TELEGRAM_BOT_TOKEN`에 넣고, 봇에게 아무 말이나 보낸 뒤 `idea-radar telegram-chat-id`로 나온 id를 `TELEGRAM_CHAT_ID`에 넣는다.

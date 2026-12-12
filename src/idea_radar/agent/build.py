@@ -99,10 +99,9 @@ def infra(settings: Settings, setup: bool = True):
 def chat_model(settings: Settings, task: str) -> ChatAnthropic:
     """task: explore/validate/watch/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
     a = settings["agent"]
-    from ..recording import chat_class, mode
-    return chat_class()(
+    return ChatAnthropic(
         model=a["model"],
-        api_key=settings.secret("ANTHROPIC_API_KEY") or ("replay" if mode() == "replay" else None),
+        api_key=settings.secret("ANTHROPIC_API_KEY"),
         max_tokens=a["max_tokens"],
         # 승인을 기다리는 동안 코드가 바뀌어 도구 목록이 달라지면, 그 전 thinking 블록은 다른 대화에 묶인 것이 되어
         # 이어 돌릴 때 400이 났다 (2026-12-11 검증 4건). drop_block이면 API가 그 블록만 빼고 이어 간다.

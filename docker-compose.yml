@@ -1,4 +1,4 @@
-# 심사·재현용: postgres:18 + 앱. 키는 secrets.env(선택)로, 없으면 replay-recorded만 된다.
+# 심사·재현용: postgres:18 + 앱. ANTHROPIC_API_KEY를 담은 secrets.env 경로를 IDEA_RADAR_SECRETS_FILE로 준다.
 services:
   db:
     image: postgres:18
