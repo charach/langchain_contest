@@ -150,6 +150,10 @@ def test_proposal_checks_live_in_judge(conn):
                                               idea_id=None, run_id=999)[1].summary()
     kind, r = judge.judge_proposal(conn, "delete_file", {}, company_id=1, idea_id=None, run_id=999)
     assert kind == "memory" and not r.passed
+    # 감시 침묵을 메모 변경 도구로 내면 거절한다 (빈 변경이 메모에 붙던 문제, 2026-12-12 재생)
+    kind, r = judge.judge_proposal(conn, "propose_memo_update", {"idea_id": 1, "change": {"action": "침묵", "reason": "무관"}},
+                                   company_id=1, idea_id=1, run_id=999)
+    assert kind == "memo_patch" and "제안일 때만" in r.summary()
 
 
 def test_card_final_needs_approved_proposal(conn):

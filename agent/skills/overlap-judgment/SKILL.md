@@ -25,7 +25,7 @@ description: 감시 작업에서 새로 들어온 회사가 내 아이디어와 
 
 ## 출력
 
-- 침묵: 바로 최종 출력(`action: 침묵`, `reason`).
+- 침묵: 도구 없이 바로 최종 출력(`action: 침묵`, `reason`). `propose_memo_update`를 침묵으로 부르지 않는다 (서버가 거절한다).
 - 제안: `propose_memo_update(idea_id, change)`로 제안한다. `change`는 최종 출력과 같은 형식이다 (`action: 제안`, `match`, `affected`, `memo_patch`).
   - "서버 검증 실패"로 거절되면 지적된 부분만 고쳐 한 번 다시 제안한다. 사용자가 거절하면 다시 제안하지 않고 침묵으로 끝낸다.
   - 결과를 받은 뒤 같은 내용을 최종 출력으로 낸다.

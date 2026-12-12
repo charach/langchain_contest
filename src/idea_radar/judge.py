@@ -330,6 +330,8 @@ def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_i
         except ValidationError as e:
             return kind, _invalid("변경점", e)
         res = judge_watch(conn, change, company_id, idea_id)
+        if change.action != "제안":   # 침묵을 제안 도구로 내면 빈 변경이 메모에 붙고 실행이 메모 갱신으로 기록됐다 (2026-12-12 재생)
+            res.fail("propose_memo_update는 제안일 때만 부른다 (침묵이면 도구 없이 최종 출력으로 낸다)")
         if args.get("idea_id") != idea_id:
             res.fail(f"이 감시의 아이디어는 idea_id={idea_id}다")
         return kind, res
