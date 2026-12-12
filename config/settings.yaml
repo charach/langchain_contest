@@ -105,7 +105,7 @@ watch_terms:
   cycle_limit: 20
 watch:
   since_days: 14             # 이 기간 안에 처음 들어온 회사만 본다
-  min_hits: 2                # 맞은 검색어 수 (문제·방식 쪽 1개 이상 포함)
+  min_hits: 1                # 맞은 검색어 수 (문제·방식 쪽 1개 이상은 늘 필요). 해외 회사는 한국 고객 쪽 말이 거의 안 맞아 1로 둔다
   max_per_idea: 3            # 한 번에 아이디어 하나당 감시 이벤트 상한
 
 # Claude 작업 지시서 (DESIGN §2 ③): 검증 메모가 저장된 뒤 Sonnet 1회. 도구·웹 검색 없음

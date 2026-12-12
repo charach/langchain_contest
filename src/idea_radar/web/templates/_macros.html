@@ -254,7 +254,7 @@
       {% if watch and watch.problem %}
         <h4 class="sec-hl">감시 검색어</h4>
         <div class="chips">{% for k in watch.problem %}<span class="chip sm">{{ k }}</span>{% endfor %}{% for k in watch.customer or [] %}<span class="chip sm b-line" title="고객 쪽">{{ k }}</span>{% endfor %}</div>
-        <p class="xs muted">새로 들어온 회사의 한 줄 요약·키워드에서 앞쪽(문제·방식) 말이 1개 이상, 모두 합쳐 2개 이상 맞으면 감시 에이전트가 본다.</p>
+        <p class="xs muted">새로 들어온 회사의 한 줄 요약·키워드에서 앞쪽(문제·방식) 말이 1개 이상 맞으면 감시 에이전트가 본다. 뒤쪽(고객)은 순서를 정할 때만 쓴다.</p>
       {% endif %}
     </div>
   </section>

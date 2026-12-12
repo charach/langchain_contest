@@ -36,7 +36,7 @@ def _hit(term: str, doc: str) -> bool:
     return all(w in doc for w in term.lower().split())
 
 
-def match_watch(conn: psycopg.Connection, since_days: int = 14, min_hits: int = 2,
+def match_watch(conn: psycopg.Connection, since_days: int = 14, min_hits: int = 1,
                 max_per_idea: int = 3) -> list[tuple[int, int]]:
     """최근 들어온 회사 × 감시 검색어가 있는 아이디어 → watch 이벤트 (DESIGN §2 ④, LLM 없음).
     회사의 한국어 칸(한 줄 요약·대상 고객·키워드·산업)에서만 찾는다. 문제·방식 쪽이 1개 이상 맞고
