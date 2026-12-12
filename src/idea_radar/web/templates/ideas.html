@@ -208,7 +208,7 @@
 
     {% if shown_memo %}
       {% if d.build_brief_error and not d.build_brief %}<p class="muted small">작업 지시서를 쓰지 못했다: {{ d.build_brief_error }}</p>{% endif %}
-      {{ ui.memo_body(shown_memo, items, companies, web_titles, idea=d, brief=d.build_brief if memo else none) }}
+      {{ ui.memo_body(shown_memo, items, companies, web_titles, idea=d, brief=d.build_brief if memo else none, watch=d.watch_terms if memo else none) }}
     {% else %}
       <section class="sec tight"><h3 class="sec-h">검증 메모</h3><p class="muted">아직 검증 메모가 없다.</p></section>
     {% endif %}

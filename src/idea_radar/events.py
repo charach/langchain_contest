@@ -2,8 +2,8 @@
 
 - explore 이벤트는 파이프라인이 B단계 뒤에 만든다 (새 추천 회사).
 - validate 이벤트는 화면에서 아이디어를 등록·수정할 때, 그리고 카드 후보가 승인될 때 만든다.
-- watch 이벤트는 여기서 만든다: 검증 메모의 watch_keywords로 장부를 검색해, 최근 들어온 회사 중
-  검색어가 충분히 맞는 것만 고른다 (LLM 없이 싸게 거르고, 진짜 겹치는지는 감시 에이전트가 판단한다).
+- watch 이벤트는 여기서 만든다: 아이디어의 감시 검색어(watch_terms, 한국어 고객·문제 쪽)로 최근 들어온 회사의
+  한국어 칸을 찾아, 문제·방식 쪽이 맞는 것만 고른다 (LLM 없이 싸게 거르고, 진짜 겹치는지는 감시 에이전트가 판단한다).
 """
 
 from __future__ import annotations
@@ -13,11 +13,8 @@ from dataclasses import dataclass, field
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import ledger
 from .budget import BudgetExceeded
 
-MIN_TERM_RATIO = 0.6      # 검색어 단어 중 이 비율 이상이 맞아야 후보
-MAX_WATCH_PER_IDEA = 3    # 한 번에 아이디어 하나당 감시 이벤트 상한
 
 
 def register_manual_idea(conn: psycopg.Connection, fields: dict, via: str | None = None) -> int:
@@ -34,35 +31,50 @@ def register_manual_idea(conn: psycopg.Connection, fields: dict, via: str | None
     return idea_id
 
 
-def match_watch(conn: psycopg.Connection, since_days: int = 14) -> list[tuple[int, int]]:
-    """최근 since_days 안에 처음 본 회사 × 감시 키워드가 있는 아이디어 → watch 이벤트 (이미 있으면 건너뜀)."""
+def _hit(term: str, doc: str) -> bool:
+    """검색어의 단어가 모두 들어 있으면 맞은 것으로 센다 (대소문자 무시)."""
+    return all(w in doc for w in term.lower().split())
+
+
+def match_watch(conn: psycopg.Connection, since_days: int = 14, min_hits: int = 2,
+                max_per_idea: int = 3) -> list[tuple[int, int]]:
+    """최근 들어온 회사 × 감시 검색어가 있는 아이디어 → watch 이벤트 (DESIGN §2 ④, LLM 없음).
+    회사의 한국어 칸(한 줄 요약·대상 고객·키워드·산업)에서만 찾는다. 문제·방식 쪽이 1개 이상 맞고
+    전체로 min_hits개 이상 맞아야 후보다. 같은 회사×아이디어는 한 번만 만든다. 기본값은 settings.yaml watch와 같다."""
     ideas = conn.execute(
-        """SELECT i.id, i.data->'watch_keywords', e.company_id
+        """SELECT i.id, i.data->'watch_terms', e.company_id
            FROM ideas i LEFT JOIN agent_runs r ON r.id = (i.data->>'from_run_id')::bigint
            LEFT JOIN events e ON e.id = r.event_id
-           WHERE i.active AND jsonb_array_length(coalesce(i.data->'watch_keywords', '[]'::jsonb)) > 0"""
+           WHERE i.active AND jsonb_array_length(coalesce(i.data->'watch_terms'->'problem', '[]'::jsonb)) > 0"""
     ).fetchall()
-    recent = {r[0] for r in conn.execute(
-        "SELECT id FROM companies WHERE first_seen_at > now() - make_interval(days => %s)", (since_days,))}
+    if not ideas:
+        return []
+    docs = {cid: (doc or "").lower() for cid, doc in conn.execute(
+        """SELECT c.id, string_agg(concat_ws(' ', m.data->>'one_liner_ko', m.data->>'target_customer_ko',
+                                             m.data->>'keywords_ko', m.data->>'category'), ' ')
+           FROM companies c JOIN mentions m ON m.company_id = c.id AND m.decision = 'kept'
+           WHERE c.first_seen_at > now() - make_interval(days => %s)
+           GROUP BY c.id""", (since_days,))}
     created = []
-    for idea_id, keywords, source_company in ideas:
-        scores: dict[int, float] = {}
-        for kw in keywords or []:
-            res = ledger.search_startups(conn, kw, limit=30)
-            n = max(1, len(res.get("terms") or []))
-            for r in res.get("results", []):
-                cid = r["company_id"]
-                if cid in recent and cid != source_company and r["score"] / n >= MIN_TERM_RATIO:
-                    scores[cid] = max(scores.get(cid, 0), r["score"] / n)
+    for idea_id, terms, source_company in ideas:
+        customer, problem = (terms or {}).get("customer") or [], (terms or {}).get("problem") or []
+        scored: list[tuple[int, int, list[str]]] = []
+        for cid, doc in docs.items():
+            if cid == source_company:
+                continue
+            hp = [t for t in problem if _hit(t, doc)]
+            hc = [t for t in customer if _hit(t, doc)]
+            if hp and len(hp) + len(hc) >= min_hits:
+                scored.append((len(hp) + len(hc), cid, hp + hc))
         existing = {r[0] for r in conn.execute(
             "SELECT company_id FROM events WHERE kind = 'watch' AND idea_id = %s", (idea_id,))}
-        for cid, _ in sorted(scores.items(), key=lambda x: -x[1])[:MAX_WATCH_PER_IDEA]:
+        for n, cid, hits in sorted(scored, key=lambda x: -x[0])[:max_per_idea]:
             if cid in existing:
                 continue
             row = conn.execute(
                 "INSERT INTO events (kind, company_id, idea_id, data) VALUES ('watch', %s, %s, %s) "
                 "ON CONFLICT DO NOTHING RETURNING id",
-                (cid, idea_id, Jsonb({"score": scores[cid]})),
+                (cid, idea_id, Jsonb({"score": n, "hits": hits})),
             ).fetchone()
             if row:
                 created.append((cid, idea_id))

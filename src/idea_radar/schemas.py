@@ -119,6 +119,12 @@ class SelfCheck(BaseModel):
     notes: str = ""
 
 
+class WatchTerms(BaseModel):
+    """감시 검색어 (watchterms.py가 메모 저장 뒤 Haiku로 쓴다). 회사의 한국어 한 줄 요약·키워드에서 찾는다."""
+    customer: list[str] = Field(description="누구에게: 업종·고객층·현장 2~5개 (1~3단어)")
+    problem: list[str] = Field(description="무엇을 어떻게: 이 아이디어만의 문제·방식 3~6개 (1~3단어)")
+
+
 class BuildStep(BaseModel):
     goal: str = Field(description="이 단계에서 Claude가 만들 것 (한두 문장)")
     done_when: str = Field(description="끝났다고 볼 기준: 누가 무엇을 할 수 있으면 되는가")
@@ -151,9 +157,7 @@ class ValidateOutput(BaseModel):
     next_experiments: list[Experiment] = Field(description="가장 약한 가설을 가장 싸게 확인하는 방법 3개")
     coverage_note: str = Field(description="장부의 범위와 한계 (나라 수·기간, 투자받은 회사만 있음 등)")
     self_check: SelfCheck
-    watch_keywords: list[str] = Field(default_factory=list, description=(
-        "감시용 영어 검색어 3~6개. 새로 들어온 해외 회사가 이 아이디어와 겹치는지 찾는 데 쓴다 "
-        "(고객·문제·방식을 나타내는 짧은 말, 예: 'motion study video', 'manual assembly time study')"))
+
 
 
 # ── 감시 ──

@@ -47,7 +47,7 @@ def export(settings: config.Settings, kind: str, n: int = 40) -> Path:
         elif kind == "overlap":
             header = ["company_id", "idea_id", "company", "idea_title", "score", "label"]
             data = []
-            ideas = c.execute("SELECT id, data->>'title', data->'watch_keywords' FROM ideas WHERE active").fetchall()
+            ideas = c.execute("SELECT id, data->>'title', data->'watch_terms'->'problem' FROM ideas WHERE active").fetchall()
             per = max(1, n // max(1, len(ideas)))
             for idea_id, title, kws in ideas:
                 seen: dict[int, tuple] = {}
@@ -240,7 +240,7 @@ def baseline_memo(settings: config.Settings, conn: psycopg.Connection, idea_id: 
 
     idea = ledger.get_idea(conn, idea_id)
     hits: dict[int, dict] = {}
-    for kw in (conn.execute("SELECT data->'watch_keywords' FROM ideas WHERE id = %s", (idea_id,)).fetchone()[0]
+    for kw in (conn.execute("SELECT data->'watch_terms'->'problem' FROM ideas WHERE id = %s", (idea_id,)).fetchone()[0]
                or [idea.get("title", "")]):
         for r in ledger.search_startups(conn, kw, limit=5)["results"]:
             hits.setdefault(r["company_id"], r)

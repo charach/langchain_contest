@@ -206,10 +206,8 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
 
 
 def apply_memo(conn, idea_id: int, memo: dict, run_id: int) -> bool:
-    """승인된 검증 메모를 아이디어에 저장한다. 감시 검색어(events.match_watch)는 승인된 메모와 함께만 둔다."""
+    """승인된 검증 메모를 아이디어에 저장한다. 감시 검색어·작업 지시서는 저장 뒤 서버가 따로 쓴다 (runner._after_memo)."""
     patch = {"memo": {**memo, "run_id": run_id}}
-    if memo.get("watch_keywords"):
-        patch["watch_keywords"] = memo["watch_keywords"]
     return conn.execute(
         """UPDATE ideas SET data = data || %s::jsonb, updated_at = now()
            WHERE id = %s AND (active OR data->>'candidate' = 'true')""",

@@ -100,7 +100,9 @@ def cmd_validate(settings: config.Settings, args: argparse.Namespace) -> int:
 def cmd_match_watch(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import events
     with db.connect(settings.dsn, autocommit=True) as conn:
-        made = events.match_watch(conn, since_days=args.days)
+        w = settings["watch"]
+        made = events.match_watch(conn, since_days=args.days if args.days is not None else int(w["since_days"]),
+                                  min_hits=int(w["min_hits"]), max_per_idea=int(w["max_per_idea"]))
     print(f"감시 이벤트 {len(made)}건: {made}")
     return 0
 
@@ -283,6 +285,19 @@ def cmd_analyze(settings: config.Settings, args: argparse.Namespace) -> int:
     return 1 if failed and not ok else 0
 
 
+def cmd_watch_terms(settings: config.Settings, args: argparse.Namespace) -> int:
+    """감시 검색어 (DESIGN §2 ④). 기본은 메모가 있는데 검색어가 없거나 낡은 아이디어."""
+    from . import watchterms
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        if args.idea_id:
+            out = watchterms.write(conn, settings, args.idea_id)
+            print(f"아이디어 {args.idea_id} 감시 검색어: 고객 {out['customer']} / 문제 {out['problem']} (${out['cost_usd']:.4f})")
+            return 0
+        ok, failed = watchterms.run_due(conn, settings, limit=args.limit)
+    print(f"감시 검색어 {ok}건, 실패 {failed}건" if ok or failed else "감시 검색어를 쓸 아이디어 없음")
+    return 1 if failed and not ok else 0
+
+
 def cmd_brief(settings: config.Settings, args: argparse.Namespace) -> int:
     """Claude 작업 지시서 (DESIGN §2 ③). 기본은 메모가 있는데 지시서가 없거나 낡은 아이디어."""
     from . import brief
@@ -329,14 +344,15 @@ def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
-    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 → 작업 지시서.
+    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 검색어 → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 → 작업 지시서.
     한 프로세스에서 순서대로 돌리므로 수집 중인 기사를 A단계가 가져가는 일이 없다. 각 단계는 주간 예산을 거친다."""
     ns = argparse.Namespace
     steps = []
     if not args.skip_collect:
         steps.append(("수집", cmd_collect, ns(only=args.only)))
     steps.append(("배치", cmd_pipeline_run, ns()))
-    steps.append(("감시 매칭", cmd_match_watch, ns(days=14)))
+    steps.append(("감시 검색어", cmd_watch_terms, ns(idea_id=None, limit=None)))
+    steps.append(("감시 매칭", cmd_match_watch, ns(days=None)))
     if not args.no_agent:
         steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
     steps.append(("아이디어 분석", cmd_analyze, ns(idea_id=None, limit=None)))
@@ -423,7 +439,8 @@ COMMANDS = {
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
     "validate": (cmd_validate, "내 아이디어 1개로 검증 에이전트를 돌린다 (주간 예산 확인 후)"),
-    "match-watch": (cmd_match_watch, "검증 메모의 감시 키워드로 최근 회사 중 감시 대상을 골라 이벤트를 만든다"),
+    "match-watch": (cmd_match_watch, "아이디어의 감시 검색어로 최근 회사 중 감시 대상을 골라 이벤트를 만든다 (LLM 없음)"),
+    "watch-terms": (cmd_watch_terms, "검증 메모로 한국어 감시 검색어를 쓴다 (Haiku). 기본은 없거나 낡은 것, idea_id를 주면 그 아이디어"),
     "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트를 처리한다 (주간 예산 안에서)"),
     "retry-failed": (cmd_retry_failed, "오류로 실패한 에이전트 이벤트를 대기로 되돌린다 (새 thread로 다시 돈다)"),
     "eval-export": (cmd_eval_export, "평가 라벨 파일(data/eval/*.csv)을 만든다"),
@@ -467,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("kind", choices=["explore", "overlap", "pairwise"])
             p.add_argument("--limit", type=int)
         if name == "match-watch":
-            p.add_argument("--days", type=int, default=14)
+            p.add_argument("--days", type=int, help="최근 며칠 안에 들어온 회사 (기본: settings.yaml watch.since_days)")
         if name == "run-events":
             p.add_argument("--limit", type=int, default=10)
         if name == "retry-failed":
@@ -488,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--here", action="store_true", help="새 DB 대신 지금 DB(비어 있어야 함)에 넣는다")
         if name == "pipeline-submit":
             p.add_argument("--stage", action="append", choices=["a", "c", "b", "t"], help="이 단계만 (여러 번 줄 수 있다)")
-        if name in ("analyze", "brief"):
+        if name in ("analyze", "brief", "watch-terms"):
             p.add_argument("idea_id", type=int, nargs="?")
             p.add_argument("--limit", type=int, help="최대 건수 (기본: settings.yaml analysis·brief의 cycle_limit)")
         if name == "digest":

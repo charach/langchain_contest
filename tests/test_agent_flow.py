@@ -256,7 +256,6 @@ def test_validate_auto_approve_saves_memo(setup):
         c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
     memo = _memo()
     memo["hypotheses"][1]["evidence"] = memo["hypotheses"][1]["evidence"][:1]     # 장부 근거만
-    memo["watch_keywords"] = ["AI spend outcomes"]
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(memo, ensure_ascii=False)}])]
     from test_brief import OUT as BRIEF
     from test_analysis import FakeClient
@@ -264,11 +263,11 @@ def test_validate_auto_approve_saves_memo(setup):
     runner.brief_client = FakeClient(BRIEF)
     run_id = runner.start_validate(1)
     with psycopg.connect(dsn) as c:
-        verdict, kw = c.execute("SELECT data->'memo'->>'verdict', data->'watch_keywords' FROM ideas WHERE id = 1").fetchone()
+        verdict = c.execute("SELECT data->'memo'->>'verdict' FROM ideas WHERE id = 1").fetchone()[0]
         assert c.execute("SELECT data->'build_brief'->>'product' FROM ideas WHERE id = 1").fetchone()[0] == BRIEF["product"]
         action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
         acts = c.execute("SELECT status FROM agent_actions WHERE run_id = %s", (run_id,)).fetchall()
-    assert verdict == "조건부" and kw == ["AI spend outcomes"] and action == "memo" and acts == [("approved",)]
+    assert verdict == "조건부" and action == "memo" and acts == [("approved",)]
 
 
 def test_watch_match_and_memo_patch(setup):
@@ -276,9 +275,17 @@ def test_watch_match_and_memo_patch(setup):
     from idea_radar import events
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("UPDATE companies SET first_seen_at = now()")
-        c.execute("UPDATE items SET summary = %s WHERE id = 10", (BODY,))
+        c.execute("UPDATE mentions SET data = %s WHERE item_id = 10", (Jsonb({
+            "one_liner_ko": "기업의 AI 지출과 성과를 함께 측정해 준다", "keywords_ko": ["AI 지출", "성과 측정"],
+            "target_customer_ko": "대기업 재무 담당", "category": "AI·데이터"}),))
+        c.execute("INSERT INTO companies (id, name_key, display_name) VALUES (3, 'noise', 'Noise')")
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title) VALUES "
+                  "(11, 'bridge', 'funding_news', 'u2', 'h2', 'AI spend outcomes in enterprise')")   # 기사 제목은 안 본다
+        c.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (11, 0, 3, 'kept', %s)",
+                  (Jsonb({"one_liner_ko": "대기업 인사 담당자에게 급여 관리를 제공한다", "category": "HR"}),))   # 고객 쪽만 맞음
+        c.execute("UPDATE companies SET first_seen_at = now()")
         c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'manual', %s)", (Jsonb({
-            "title": "AI 비용", "watch_keywords": ["AI spend outcomes"],
+            "title": "AI 비용", "watch_terms": {"customer": ["대기업", "재무"], "problem": ["AI 지출", "ROI"]},
             "memo": {"verdict": "조건부", "hypotheses": [{"id": "H4"}]}}),))
         assert events.match_watch(c) == [(1, 1)]
         assert events.match_watch(c) == []          # 같은 회사×아이디어는 한 번만

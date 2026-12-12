@@ -96,6 +96,18 @@ analysis:
   estimate_usd: 0.15         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
   cycle_limit: 10            # 회차마다 채우는 최대 건수
 
+# 감시 검색어 (DESIGN §2 ④): 메모 저장 뒤 Haiku 1회. 매칭(events.match_watch)은 LLM 없이 watch 설정으로
+watch_terms:
+  model: claude-haiku-5-5
+  effort: low
+  max_tokens: 2000
+  estimate_usd: 0.005
+  cycle_limit: 20
+watch:
+  since_days: 14             # 이 기간 안에 처음 들어온 회사만 본다
+  min_hits: 2                # 맞은 검색어 수 (문제·방식 쪽 1개 이상 포함)
+  max_per_idea: 3            # 한 번에 아이디어 하나당 감시 이벤트 상한
+
 # Claude 작업 지시서 (DESIGN §2 ③): 검증 메모가 저장된 뒤 Sonnet 1회. 도구·웹 검색 없음
 brief:
   model: claude-sonnet-5-5

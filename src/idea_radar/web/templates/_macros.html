@@ -133,7 +133,7 @@
 {%- endmacro %}
 
 {# 검증 메모 본문: 가설 표 · 반론 · 이미 있는 회사 · 다음 실험 · 선행 특허·논문 · 모르는 것 · 한계 · 자기 점검 #}
-{% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None, brief=None) -%}
+{% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None, brief=None, watch=None) -%}
   {% set hyps = m.hypotheses or [] %}
   <section class="sec">
     <div class="sec-head"><h3 class="sec-h">가설별 판단</h3>
@@ -251,9 +251,10 @@
     <div class="sec tight">
       <h3 class="sec-h">자기 점검</h3>
       <p>{% if sc.passed %}<span class="b bold b-go">통과</span>{% else %}<span class="b bold b-drop">미통과</span>{% endif %} {{ sc.rounds or 0 }}회 점검{% if sc.notes %}. {{ sc.notes }}{% endif %}</p>
-      {% if m.watch_keywords %}
-        <h4 class="sec-hl">감시 키워드</h4>
-        <div class="chips">{% for k in m.watch_keywords %}<span class="chip sm">{{ k }}</span>{% endfor %}</div>
+      {% if watch and watch.problem %}
+        <h4 class="sec-hl">감시 검색어</h4>
+        <div class="chips">{% for k in watch.problem %}<span class="chip sm">{{ k }}</span>{% endfor %}{% for k in watch.customer or [] %}<span class="chip sm b-line" title="고객 쪽">{{ k }}</span>{% endfor %}</div>
+        <p class="xs muted">새로 들어온 회사의 한 줄 요약·키워드에서 앞쪽(문제·방식) 말이 1개 이상, 모두 합쳐 2개 이상 맞으면 감시 에이전트가 본다.</p>
       {% endif %}
     </div>
   </section>
