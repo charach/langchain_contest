@@ -29,6 +29,7 @@ KST = ZoneInfo("Asia/Seoul")
 API = "https://api.telegram.org"
 MAX_TEXT = 3900            # 텔레그램 한 메시지 4096자, 여유를 둔다
 TITLE_MAX = 80
+MIN_IDEA_CHARS = 6        # 공백 뺀 글자 수가 이보다 적으면 ("하이" 같은 인사) 아이디어로 등록하지 않는다
 HELP = ("아이디어를 보내면 내 아이디어로 등록하고, 내 DB로 분석한 글을 답장으로 보낸다.\n"
         "첫 줄은 제목, 나머지는 문제 설명이다.\n"
         "매주 월요일 오전 9시에 새로 들어온 아이디어를 보낸다.")
@@ -146,8 +147,7 @@ def digest_due(conn: psycopg.Connection, settings: Settings, now: datetime) -> b
 ROUND_KO = {"pre-seed": "프리시드", "seed": "시드", "series_a": "시리즈 A", "series_b": "시리즈 B",
             "series_c": "시리즈 C", "series_d": "시리즈 D", "series_e_plus": "시리즈 E+", "bridge": "브리지",
             "growth": "그로스", "grant": "보조금", "debt": "대출"}
-CARD_KIND_KO = {"사업": "할 수 있는 사업", "아이디어": "새 아이디어", "혁신": "혁신 · 참고용"}
-WHY_KO = {"사업": "왜 할 수 있는 사업인가", "혁신": "무엇이 혁신적인가"}
+CARD_KINDS = ("사업", "아이디어", "혁신")
 
 
 def _e(text: Any) -> str:
@@ -171,44 +171,31 @@ def _plain(msg: str) -> str:
     return html.unescape(re.sub(r"</?[a-z]+>", "", msg))
 
 
-def _verdict_line(verdict: str | None, condition: str | None) -> str:
-    if not verdict:
-        return "검증 대기"
-    return f"검증 <b>{_e(verdict)}</b>" + (f" — {_e(_clip(condition, 160))}" if condition else "")
-
-
 def _card_message(card: dict, idea: dict | None, base: str) -> str:
-    """카드 1장 = 회사 1곳 = 메시지 1통."""
+    """카드 1장 = 회사 1곳 = 메시지 1통. 핵심만: 회사·나라·투자, 종류·한 줄 소개, 나온 아이디어와 판정, 링크."""
     out = card["output"] or {}
     m = card["mention"] or {}
     kind = out.get("card_kind")
     money = " ".join(x for x in (ROUND_KO.get(m.get("round") or "", m.get("round") or ""),
                                  _amount(m.get("amount_usd"))) if x)
     meta = " · ".join(x for x in (countries.name(card["country"]) if card["country"] else "", money) if x)
-    lines = [f"<b>{_e(card['name'])}</b>" + (f"  {_e(meta)}" if meta else "")]
-    if kind:
-        lines.append(f"<i>{_e(CARD_KIND_KO.get(kind, kind))}</i>")
-    if m.get("one_liner_ko"):
-        lines.append(_e(_clip(m["one_liner_ko"], 160)))
+    lines = [f"<b>{_e(card['name'])}</b>" + (f" · {_e(meta)}" if meta else "")]
+    one = _e(_clip(m.get("one_liner_ko"), 100))
+    if kind or one:
+        lines.append(" ".join(x for x in (f"[{_e(kind)}]" if kind else "", one) if x))
     if idea:
-        lines += ["", "<b>내 아이디어</b>", _e(_clip(idea["title"], 120)),
-                  _verdict_line(idea["verdict"], idea["condition"])]
-    if out.get("reason"):
-        lines += ["", f"<b>{WHY_KO.get(kind, '왜 볼 만한가')}</b>", _e(_clip(out["reason"], 320))]
+        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(idea['verdict'] or '검증 대기')}")
     if base:
-        lines += ["", f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}"]
+        lines.append(f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}")
     return "\n".join(lines)
 
 
 def _idea_message(idea: dict, base: str) -> str:
     """카드 없이 들어온 아이디어 (직접 등록·텔레그램) 1개 = 메시지 1통."""
-    origin = "텔레그램" if idea["via"] == "telegram" else ("직접 등록" if idea["source"] == "manual" else "카드에서")
-    lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 120))}</b>", f"<i>내 아이디어 · {origin}</i>"]
-    if idea["problem"]:
-        lines.append(_e(_clip(idea["problem"], 200)))
-    lines.append(_verdict_line(idea["verdict"], idea["condition"]))
+    lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 60))}</b>",
+             f"[내 아이디어] {_e(idea['verdict'] or '검증 대기')}"]
     if base:
-        lines += ["", f"{base}/ideas/{idea['id']}"]
+        lines.append(f"{base}/ideas/{idea['id']}")
     return "\n".join(lines)
 
 
@@ -243,14 +230,13 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     by_run = {i["run_id"]: i for i in (dict(zip(cols, r)) for r in conn.execute(
         idea_sql + "i.data->>'from_run_id' = ANY(%s)", (run_ids,)).fetchall())} if run_ids else {}
 
-    head = [f"<b>아이디어 레이더 주간 소식</b>", f"{since.astimezone(KST):%m.%d} ~ {now.astimezone(KST):%m.%d}", ""]
     kinds = [(c["output"] or {}).get("card_kind") for c in cards]
-    counts = " · ".join(f"{k} {kinds.count(k)}" for k in CARD_KIND_KO if kinds.count(k))
+    counts = " · ".join(f"{k} {kinds.count(k)}" for k in CARD_KINDS if kinds.count(k))
+    head = [f"<b>아이디어 레이더</b> {since.astimezone(KST):%m.%d}~{now.astimezone(KST):%m.%d}"]
     if cards or new_ideas:
-        head.append(f"카드 {len(cards)}장" + (f" ({counts})" if counts else "") + f" · 새 아이디어 {len(new_ideas)}개")
-        head.append("회사마다 한 통씩 이어서 보낸다.")
+        head.append(f"카드 {len(cards)}" + (f" ({counts})" if counts else "") + f" · 새 아이디어 {len(new_ideas)}")
     else:
-        head.append("이 기간에 새 카드와 아이디어가 없다.")
+        head.append("새 카드·아이디어 없음")
     messages = ["\n".join(head)]
     messages += [_card_message(c, by_run.get(str(c["run_id"])), base) for c in cards]
     messages += [_idea_message(i, base) for i in new_ideas if i["run_id"] not in run_ids]
@@ -310,6 +296,8 @@ def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int) -> tuple[in
         note, reply = "글 아님", "글로 보내 주면 아이디어로 등록한다.\n\n" + HELP
     elif text.startswith("/"):
         note, reply = "명령", HELP
+    elif len("".join(text.split())) < MIN_IDEA_CHARS:
+        note, reply = "짧은 글", "아이디어로 보기엔 짧아서 등록하지 않았다.\n\n" + HELP
     else:
         idea_id = register_idea(conn, text)
         reply = f"등록함: {idea_fields(text)['title']}\n내 DB로 분석하는 중이다 (1분 안팎). 끝나면 보낸다."

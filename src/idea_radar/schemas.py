@@ -29,7 +29,7 @@ class Novelty(BaseModel):
 
 
 class IdeaDraft(BaseModel):
-    title: str
+    title: str = Field(description="한 줄 아이템 이름, 공백 포함 40자 이내")
     problem: str
     customer: str
     approach: str

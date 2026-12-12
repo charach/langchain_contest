@@ -90,16 +90,16 @@ def test_digest_lists_new_ideas_since_last(conn):
                   Jsonb({"title": "오래된"}), now - timedelta(days=30)))
     d = telegram.digest(conn, _settings(base_url="http://mini:8090/"), now)
     assert len(d["messages"]) == 3                                # 요약 + 아이디어마다 1통
-    assert "새 아이디어 2개" in d["messages"][0]
-    assert "<b>새 직접</b>" in d["messages"][2] and "내 아이디어 · 텔레그램" in d["messages"][2]
-    assert "검증 <b>조건부</b>" in d["messages"][1] and "http://mini:8090/ideas/" in d["messages"][1]
+    assert "새 아이디어 2" in d["messages"][0]
+    assert "<b>새 직접</b>" in d["messages"][2] and "[내 아이디어] 검증 대기" in d["messages"][2]
+    assert "[내 아이디어] 조건부" in d["messages"][1] and "http://mini:8090/ideas/" in d["messages"][1]
     assert "후보" not in d["text"] and "오래된" not in d["text"] and "<b>" not in d["text"]
-    assert "…" in d["text"]                                       # 긴 문제는 자른다
+    assert "문제" not in d["text"]                                # 문제 설명은 보내지 않는다 (핵심만)
     conn.execute("INSERT INTO digests (week, sent_at) VALUES ('2026-01-05', %s)", (now - timedelta(hours=30),))
     d2 = telegram.digest(conn, _settings(), now)
     assert "새 직접" in d2["text"] and "새 카드" not in d2["text"]  # 지난 소식 이후만
     conn.execute("UPDATE digests SET sent_at = %s", (now,))
-    assert "새 카드와 아이디어가 없다" in telegram.digest(conn, _settings(), now + timedelta(seconds=1))["text"]
+    assert "새 카드·아이디어 없음" in telegram.digest(conn, _settings(), now + timedelta(seconds=1))["text"]
 
 
 def test_digest_one_message_per_company_card(conn):
@@ -124,10 +124,10 @@ def test_digest_one_message_per_company_card(conn):
                   now - timedelta(hours=2)))
     d = telegram.digest(conn, _settings(), now)
     head, acme, deep = d["messages"]
-    assert "카드 2장 (사업 1 · 혁신 1) · 새 아이디어 1개" in head
-    assert "<b>Acme &lt;Labs&gt;</b>" in acme and "시드 $3.5M" in acme and "할 수 있는 사업" in acme
-    assert "치과 청구 대행" in acme and "검증 <b>해볼 만함</b>" in acme and "왜 할 수 있는 사업인가" in acme
-    assert "혁신 · 참고용" in deep and "무엇이 혁신적인가" in deep and "내 아이디어" not in deep
+    assert "카드 2 (사업 1 · 혁신 1) · 새 아이디어 1" in head
+    assert "<b>Acme &lt;Labs&gt;</b>" in acme and "시드 $3.5M" in acme and "[사업] 치과 청구 자동화" in acme
+    assert "→ 치과 청구 대행 · 해볼 만함" in acme and "옮길 수 있다" not in acme   # 카드 이유는 보내지 않는다
+    assert "[혁신]" in deep and "새 공정" not in deep and "→" not in deep
     api = FakeApi()
     telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
     assert len(api.sent) == 3 and all(m["parse_mode"] == "HTML" for m in api.sent)
@@ -151,7 +151,8 @@ def test_poll_registers_idea_from_my_chat_only(conn, temp_dsn):
     ups = [{"update_id": 10, "message": {"chat": {"id": CHAT}, "text": "동네 세탁소 예약 앱\n세탁소가 전화로만 예약을 받는다"}},
            {"update_id": 11, "message": {"chat": {"id": 999}, "text": "남의 글"}},
            {"update_id": 12, "message": {"chat": {"id": CHAT}, "text": "/start"}},
-           {"update_id": 13, "message": {"chat": {"id": CHAT}}}]
+           {"update_id": 13, "message": {"chat": {"id": CHAT}}},
+           {"update_id": 14, "message": {"chat": {"id": CHAT}, "text": "하이"}}]
     api = FakeApi(updates=ups)
     bot = _bot(api)
 
@@ -161,7 +162,7 @@ def test_poll_registers_idea_from_my_chat_only(conn, temp_dsn):
             yield c
 
     queued: list[int] = []
-    assert telegram.poll_once(connect, bot, CHAT, 0, queued.append) == 4
+    assert telegram.poll_once(connect, bot, CHAT, 0, queued.append) == 5
     ideas = conn.execute("SELECT id, source, data FROM ideas").fetchall()
     assert len(ideas) == 1 and queued == [ideas[0][0]]
     iid, source, data = ideas[0]
@@ -169,11 +170,12 @@ def test_poll_registers_idea_from_my_chat_only(conn, temp_dsn):
     assert data["via"] == "telegram"
     assert conn.execute("SELECT status FROM events WHERE kind = 'validate' AND idea_id = %s", (iid,)).fetchone()[0] == "pending"
     texts = [m["text"] for m in api.sent]
-    assert all(m["chat_id"] == CHAT for m in api.sent) and len(texts) == 3     # 남의 채팅에는 답하지 않는다
+    assert all(m["chat_id"] == CHAT for m in api.sent) and len(texts) == 4     # 남의 채팅에는 답하지 않는다
     assert texts[0].startswith("등록함: 동네 세탁소 예약 앱") and "첫 줄은 제목" in texts[1]
+    assert texts[3].startswith("아이디어로 보기엔 짧아서")                  # "하이"는 등록하지 않는다
     # 다음 폴링은 처리한 것 다음부터 (다시 등록하지 않는다)
     assert telegram.poll_once(connect, bot, CHAT, 0, queued.append) == 0
-    assert "offset=14" in str(api.calls[-1].url)
+    assert "offset=15" in str(api.calls[-1].url)
     assert conn.execute("SELECT count(*) FROM ideas").fetchone()[0] == 1
 
 
