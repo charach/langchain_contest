@@ -5,6 +5,7 @@ LLM은 제안만 한다. 화면에 띄울지는 여기서 정한다.
 - 웹 근거는 저장한 검색 결과에 있는가만 보고, "웹 근거"로 센다.
 - id가 실제로 있는가.
 - 같은 회사의 카드가 이미 있는가 (있으면 새 카드가 아니라 갱신), 넘긴 카드·거절한 제안에 해당하는가.
+- 에이전트의 승인 도구 호출(judge_proposal): 도구별 출력 검사 + 이 이벤트의 대상이 맞는가 + 취향 메모 쓰기 형식.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import unicodedata
 from dataclasses import dataclass, field
 
 import psycopg
+
+from pydantic import ValidationError
 
 from .schemas import ExploreOutput, ValidateOutput, WatchOutput
 
@@ -80,7 +83,8 @@ def _item_mentions_company(conn: psycopg.Connection, item_id: int, company_id: i
 def _exists(conn: psycopg.Connection, table: str, ids: list[int]) -> set[int]:
     if not ids:
         return set()
-    assert table in {"companies", "items", "ideas"}
+    if table not in {"companies", "items", "ideas"}:
+        raise ValueError(f"표 이름이 아님: {table}")
     return {r[0] for r in conn.execute(f"SELECT id FROM {table} WHERE id = ANY(%s)", (list(ids),))}
 
 
@@ -199,6 +203,113 @@ def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
             ).fetchone()
             if skipped:
                 res.fail("이미 넘긴(또는 이미 안다고 한) 카드의 회사")
+    return res
+
+
+def check_card_final(res: JudgeResult, out: ExploreOutput, had_proposal: bool) -> None:
+    """탐색 최종 출력: 사업·아이디어 카드는 propose_idea가 (자동) 승인돼 아이디어로 등록된 뒤에만 카드다.
+    제안 없이 최종 출력만 카드면 아이디어도 사전 검증도 없는 카드가 된다 (DESIGN §2 ②)."""
+    if out.action == "카드" and out.card_kind != "혁신" and not had_proposal:
+        res.fail("사업·아이디어 카드는 propose_idea로 제안해 승인된 뒤에 최종 출력으로 낸다")
+
+
+# ── 승인 도구 호출 (DESIGN §2 공통 규칙: 통과하면 자동 승인) ──
+
+MEMORY_FILE = "/memories/preferences.md"
+MEMORY_MAX_CHARS = 4000        # 취향 메모 전체 길이 상한
+MEMORY_RULE_MAX_CHARS = 200    # 규칙 한 줄 길이 상한
+_MEMORY_FORBIDDEN = re.compile(r"https?://|<|>|```")
+
+
+def judge_memory(conn: psycopg.Connection, tool: str, args: dict, run_id: int) -> JudgeResult:
+    """취향 메모(/memories/preferences.md) 쓰기. 메모는 이후 모든 실행의 지시문에 들어가므로 좁게 연다:
+    그 파일만, 한 실행에 한 번, 새 줄은 "- 규칙 (근거: …)" 한 줄(새 파일이면 '#' 제목 한 줄 더), 링크·태그 없음.
+    기사에 심은 문장이 영구 지시문이 되는 것을 막는다."""
+    res = JudgeResult()
+    path = args.get("file_path") or args.get("path")
+    if path != MEMORY_FILE:
+        res.fail(f"메모는 {MEMORY_FILE}만 고친다 ({path})")
+        return res
+    if conn.execute("SELECT 1 FROM agent_actions WHERE run_id = %s AND kind = 'memory' AND status = 'approved'",
+                    (run_id,)).fetchone():
+        res.fail("한 실행에서 메모는 한 번만 고친다")
+    if tool == "write_file":
+        before, after = "", args.get("content") or ""
+    elif tool == "edit_file":
+        before, after = args.get("old_string") or "", args.get("new_string") or ""
+        if args.get("replace_all"):
+            res.fail("replace_all로 고치지 않는다")
+        if not after.startswith(before.rstrip("\n")):
+            res.fail("메모는 줄을 더하기만 한다 (있던 줄을 지우거나 바꾸지 않는다)")
+    else:
+        res.fail(f"{tool}은(는) 메모 도구가 아니다")
+        return res
+    if len(after) > MEMORY_MAX_CHARS:
+        res.fail(f"메모가 {MEMORY_MAX_CHARS}자를 넘는다")
+    old_lines = {ln.strip() for ln in before.splitlines()}
+    added = [ln.strip() for ln in after.splitlines() if ln.strip() and ln.strip() not in old_lines]
+    rules = [ln for ln in added if not ln.startswith("#")]
+    titles = [ln for ln in added if ln.startswith("#")]
+    if len(rules) != 1:
+        res.fail(f"규칙은 한 번에 한 줄만 더한다 ({len(rules)}줄)")
+    if len(titles) > (1 if tool == "write_file" else 0):
+        res.fail("제목 줄은 새 파일에서만 한 줄 쓴다")
+    for ln in rules:
+        if not ln.startswith("- "):
+            res.fail("규칙 줄은 '- '로 시작한다")
+        if "근거:" not in ln:
+            res.fail("규칙 줄에 (근거: 넘긴 카드·거절 사유 요약)이 없다")
+        if len(ln) > MEMORY_RULE_MAX_CHARS:
+            res.fail(f"규칙 줄이 {MEMORY_RULE_MAX_CHARS}자를 넘는다")
+    for ln in added:
+        if _MEMORY_FORBIDDEN.search(ln):
+            res.fail("메모에 링크·태그·코드 블록을 넣지 않는다")
+    return res
+
+
+def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_id: int | None,
+                   idea_id: int | None, run_id: int) -> tuple[str, JudgeResult]:
+    """승인 도구 호출 하나를 검사한다. (기록 종류, 결과). 통과하면 runner가 자동 승인한다."""
+    if tool == "propose_idea":
+        kind = "idea"
+        try:
+            card = ExploreOutput.model_validate(args.get("card"))
+        except ValidationError as e:
+            return kind, _invalid("카드", e)
+        res = judge_explore(conn, card, company_id, exclude_run_id=run_id)
+        if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
+            res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
+        return kind, res
+    if tool == "save_memo":
+        kind = "memo"
+        try:
+            memo = ValidateOutput.model_validate(args.get("memo"))
+        except ValidationError as e:
+            return kind, _invalid("메모", e)
+        res = judge_validate(conn, memo, run_id)
+        if args.get("idea_id") != idea_id:
+            res.fail(f"이 검증의 아이디어는 idea_id={idea_id}다 ({args.get('idea_id')}가 아님)")
+        return kind, res
+    if tool == "propose_memo_update":
+        kind = "memo_patch"
+        try:
+            change = WatchOutput.model_validate(args.get("change"))
+        except ValidationError as e:
+            return kind, _invalid("변경점", e)
+        res = judge_watch(conn, change, company_id, idea_id)
+        if args.get("idea_id") != idea_id:
+            res.fail(f"이 감시의 아이디어는 idea_id={idea_id}다")
+        return kind, res
+    if tool in ("write_file", "edit_file"):
+        return "memory", judge_memory(conn, tool, args, run_id)
+    res = JudgeResult()
+    res.fail(f"{tool}은(는) 이 작업에서 승인하지 않는다.")
+    return "memory", res
+
+
+def _invalid(what: str, e: ValidationError) -> JudgeResult:
+    res = JudgeResult()
+    res.fail(f"{what} 형식 오류: {e.errors()[:3]}")
     return res
 
 

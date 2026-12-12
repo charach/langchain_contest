@@ -156,7 +156,7 @@
 
     {% set pv = run.pre %}
     {% if pv %}
-      {% set vk = {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(pv.memo.verdict) if pv.memo else None %}
+      {% set vk = VERDICT_CLASS.get(pv.memo.verdict) if pv.memo else None %}
       <section class="prebox{{ ' v-' ~ vk if vk }}">
         <div class="pb-main">
           <div class="pb-head"><span class="pb-label">{{ '검증 결과' if pv.active or not manual_approval else '미리 검증 결과' }}</span>
@@ -247,7 +247,7 @@
       {% set qc = namespace(d={}) %}
       {% for r in quiet %}{% set _ = qc.d.update({r.action: qc.d.get(r.action, 0) + 1}) %}{% endfor %}
       <details class="fold"{% if quiet_sel %} open{% endif %} id="quiet">
-        <summary>카드가 안 된 실행 {{ quiet | length }}건 <span class="muted">· {% for a in ('silent', 'held', 'judge_failed', 'error') if qc.d.get(a) %}{{ ACTION_LABEL[a] }} {{ qc.d[a] }}{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
+        <summary>카드가 안 된 실행 {{ quiet | length }}건 <span class="muted">· {% for a in QUIET_ACTIONS if qc.d.get(a) %}{{ ACTION_LABEL[a] }} {{ qc.d[a] }}{{ ' · ' if not loop.last }}{% endfor %}</span></summary>
         <div class="list">{% for r in quiet_page %}{{ rows.quiet_row(r) }}{% endfor %}{{ rows.more(quiet_more) }}</div>
       </details>
     {% endif %}

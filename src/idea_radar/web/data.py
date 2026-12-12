@@ -5,14 +5,13 @@ DB에서 온 글(기사·에이전트 출력)은 템플릿이 이스케이프한
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 
-from .. import ledger
-from ..pipeline.stages import _round_label
+from .. import fmt, judge, ledger
+from .. import analysis as idea_analysis_mod   # 이 모듈의 analysis() 화면 함수와 이름이 겹친다
 
 ACTION_LABEL = {
     "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
@@ -24,7 +23,8 @@ STATUS_LABEL = {"proposed": "승인 대기", "approved": "승인함", "edited": 
                 "done": "반영됨"}
 IDEA_FIELDS = [("title", "제목"), ("problem", "문제"), ("customer", "고객"), ("approach", "방식"),
                ("why_now", "왜 지금"), ("korea_diff", "한국에서의 차별점")]
-QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")
+QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")   # 카드가 안 된 실행 결과
+VERDICT_CLASS = {"해볼 만함": "go", "조건부": "cond", "접기 권장": "stop"}   # 판정 → CSS 이름
 
 
 def _cur(conn: psycopg.Connection):
@@ -74,7 +74,7 @@ def companies_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
         m = r.pop("m") or {}
         out[r["id"]] = {
             **r,
-            "one_liner": m.get("one_liner_ko"), "category": m.get("category"), "round": m.get("round"),
+            "one_liner": m.get("one_liner_ko"), "category": m.get("category"), "round": fmt.round_ko(m.get("round")) or None,
             "amount_usd": m.get("amount_usd"), "award": m.get("award_prize"),
             "customer": m.get("target_customer_ko"), "investors": m.get("investors") or [],
             "signals": r["signals"] or [],
@@ -150,6 +150,7 @@ def explore_cards(conn: psycopg.Connection) -> dict:
         judge = (last["data"].get("judge") if last else None) or data.get("judge") or {}
         item = {
             "run_id": r["id"], "event_id": r["event_id"], "action": r["action"], "started_at": r["started_at"],
+            "ended_at": r["ended_at"],
             "cost": float(r["cost_usd"] or 0), "trace_id": r["trace_id"], "company_id": r["company_id"],
             "card": card, "output": output, "judge": judge,
             "pending": last if last and last["status"] == "proposed" else None,
@@ -371,25 +372,21 @@ def idea_detail(conn: psycopg.Connection, idea_id: int) -> dict | None:
 
 # ── 아이디어 분석 (DESIGN §2 ②-1) ──
 
-ANALYSIS_SECTIONS = (("similar", "이미 있거나 비슷한 서비스"), ("strengths", "좋은 점"),
-                     ("recommend", "비슷한 아이디어·참고할 회사 추천"))
-_CITE = re.compile(r"\[C(\d+)\]")
 
 
 def idea_analysis(conn: psycopg.Connection, data: dict) -> dict | None:
     """분석 줄글을 단락별 조각으로 나눈다. [C숫자]는 각주 번호(처음 나온 순서)로 바꾸고, 각주 회사 표를 만든다.
     조각: {"text": str} 또는 {"ref": n, "company_id": id}."""
-    from .. import analysis as an
     a = data.get("analysis")
     if not a:
         return None
     order: list[int] = []
     sections = []
-    for key, label in ANALYSIS_SECTIONS:
+    for key, label in idea_analysis_mod.SECTIONS:
         text = a.get(key) or ""
         parts: list[dict] = []
         pos = 0
-        for m in _CITE.finditer(text):
+        for m in judge.CITE.finditer(text):
             if m.start() > pos:
                 parts.append({"text": text[pos:m.start()]})
             cid = int(m.group(1))
@@ -415,7 +412,7 @@ def idea_analysis(conn: psycopg.Connection, data: dict) -> dict | None:
     for n, cid in enumerate(order, 1):
         r = rows.get(cid) or {"id": cid, "display_name": f"회사 {cid}"}
         refs.append({**r, "n": n, "url": ledger._url(r.get("url")) if r.get("url") else None})
-    return {**a, "sections": sections, "refs": refs, "stale": an.is_stale(data)}
+    return {**a, "sections": sections, "refs": refs, "stale": idea_analysis_mod.is_stale(data)}
 
 
 # ── 승인 대기 ──
@@ -596,8 +593,8 @@ def _cross(rows: list[dict], row_key: str, col_key: str, row_order: list[str], c
 
 RECENT_DAYS = 14          # 뜨는 주제: 최근 이만큼 vs 그 전
 MOMENTUM_ROWS = 12
-STAGE_ORDER = (("pre-seed", "프리시드"), ("seed", "시드"), ("series_a", "시리즈 A"), ("b_plus", "시리즈 B 이상"),
-               ("other", "기타·모름"))
+STAGE_ORDER = (("pre-seed", fmt.ROUND_KO["pre-seed"]), ("seed", fmt.ROUND_KO["seed"]),
+               ("series_a", fmt.ROUND_KO["series_a"]), ("b_plus", "시리즈 B 이상"), ("other", "기타·모름"))
 _B_PLUS = {"series_b", "series_c", "series_d", "series_e_plus", "growth"}
 
 
@@ -724,7 +721,7 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
         r["country"] = (r["country"] or "").upper() or "모름"
         r["url"] = ledger._url(r["url"])
         r["round_key"] = r["round"]
-        r["round"] = _round_label(r["round"]) if r["round"] else None
+        r["round"] = fmt.round_ko(r["round"]) or None
     n = len(rows)
 
     def ranked(key: str) -> list[dict]:

@@ -48,6 +48,8 @@ OUTPUT: dict[str, type[BaseModel]] = {
     "watch": schemas.WatchOutput,
 }
 APPROVE_EDIT_REJECT = {"allowed_decisions": ["approve", "edit", "reject"]}
+# thinking.block_binding을 쓰려면 이 베타가 필요하다 (claude-api 문서 preserved thinking, 2026-12-12 확인)
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 
 _registered: set[str] = set()
 
@@ -102,7 +104,12 @@ def chat_model(settings: Settings, task: str) -> ChatAnthropic:
         model=a["model"],
         api_key=settings.secret("ANTHROPIC_API_KEY") or ("replay" if mode() == "replay" else None),
         max_tokens=a["max_tokens"],
-        thinking={"type": "adaptive", "display": "summarized"},
+        # 승인을 기다리는 동안 코드가 바뀌어 도구 목록이 달라지면, 그 전 thinking 블록은 다른 대화에 묶인 것이 되어
+        # 이어 돌릴 때 400이 났다 (2026-12-11 검증 4건). drop_block이면 API가 그 블록만 빼고 이어 간다.
+        # 같은 프로세스 안에서는 기록을 고치지 않으므로(append-only) 평소에는 빠지는 블록이 없다.
+        thinking={"type": "adaptive", "display": "summarized",
+                  "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+        betas=[THINKING_BINDING_BETA],
         effort=a["effort"][task],
         reuse_last_container=True if task in ("validate", "red_team") else None,
     )

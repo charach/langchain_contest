@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 
 class BudgetExceeded(RuntimeError):
@@ -94,3 +96,33 @@ def require(conn: psycopg.Connection, weekly_usd: float, estimate_usd: float, wh
     if left < estimate_usd:
         raise BudgetExceeded(f"주간 예산 부족: {what} 추정 ${estimate_usd:.2f}, 남은 예산 ${left:.2f} (주 ${weekly_usd:.2f})")
     return left
+
+
+def spent_total(conn: psycopg.Connection) -> float:
+    """이 DB에 기록된 사용액 전체 (기간 없음)."""
+    row = conn.execute(
+        "SELECT coalesce((SELECT sum(cost_usd) FROM llm_batches), 0) + coalesce((SELECT sum(cost_usd) FROM agent_runs), 0)"
+        " + coalesce((SELECT sum(cost_usd) FROM llm_calls), 0)"
+    ).fetchone()
+    return float(row[0])
+
+
+@contextmanager
+def charged_to(main_dsn: str, side_dsn: str, weekly_usd: float, estimate_usd: float, what: str,
+               kind: str, model: str) -> Iterator[None]:
+    """별도 DB(평가 <db>_eval, 재생 <db>_replay)에서 실제 API를 부르는 실행의 예산 장치.
+    시작 전에 원본 DB의 주간 예산과 비교하고, 끝나면 별도 DB에서 늘어난 사용액을 원본 DB llm_calls에 적는다.
+    (별도 DB의 실행은 그 DB에만 기록되어 원본의 주간 사용액에 안 잡히던 문제)"""
+    with psycopg.connect(main_dsn) as c:
+        require(c, weekly_usd, estimate_usd, what)
+    with psycopg.connect(side_dsn) as c:
+        before = spent_total(c)
+    try:
+        yield
+    finally:
+        with psycopg.connect(side_dsn) as c:
+            spent = spent_total(c) - before
+        if spent > 0:
+            with psycopg.connect(main_dsn) as c:
+                c.execute("INSERT INTO llm_calls (kind, model, cost_usd, data) VALUES (%s, %s, %s, %s)",
+                          (kind, model, round(spent, 4), Jsonb({"what": what, "side_db": True})))

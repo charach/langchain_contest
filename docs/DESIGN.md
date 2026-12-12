@@ -130,6 +130,7 @@
 ### ④ 감시
 - 새로 들어온 회사가 내 아이디어와 겹치면 에이전트가 **어느 가설에 영향을 주는지** 판단하고, 메모 변경점을 제안한다. 예: "H4 반박 추가: 같은 고객을 노리는 독일 회사가 시드 투자를 받음 → 판정을 조건부로".
 - `judge`를 통과하면 자동으로 반영한다. 같은 회사×아이디어 조합은 다시 알리지 않는다.
+- 감시 대상 고르기 (`events.match_watch`, LLM 없음): 검증 메모가 승인될 때 함께 저장한 감시 검색어(`watch_keywords`, 영어 3~6개)로 장부를 검색해, 최근 들어온 회사 중 검색어 단어의 60% 이상이 맞는 것만 감시 이벤트로 만든다 (아이디어당 한 번에 3개까지, 출처 카드의 회사는 뺀다). 진짜 겹치는지는 감시 에이전트가 판단한다.
 
 ### ⑤ 텔레그램 (2026-12-11 추가, 사용자 요청)
 - **주간 소식**: 매주 월요일 09:00(KST)에 지난 소식 이후 **새로 들어온 내 아이디어**(직접 등록·카드에서 자동 등록)를 텔레그램 봇으로 보낸다. 2026-12-12부터 (사용자 요청: 한 통에 몰아 보내면 읽기 어렵다) 요약 1통(기간, 카드 수와 종류별 수, 새 아이디어 수) 뒤에 **회사(카드)마다 1통**씩 보낸다. 같은 날 (사용자 요청: 혼자 보는 것이라 핵심만, 이유 설명 없이) 한 통은 네 줄 안팎이다: 회사 이름·나라·라운드와 금액, [카드 종류] 한 줄 소개, 그 카드에서 나온 내 아이디어 제목과 판정, 웹 링크. 카드 이유·판정 조건은 보내지 않는다 (웹에서 본다). 카드 없이 들어온 아이디어(직접 등록·텔레그램)는 아이디어마다 1통 (제목, 판정, 링크). 굵게 쓰려고 `parse_mode=HTML`로 보내고 글은 모두 이스케이프한다. 새 카드와 아이디어가 없으면 요약 1통만 보낸다. 상시 켜진 웹 서버(`idea-radar serve`)가 1분마다 시각을 보고, 이번 주 소식을 아직 안 보냈으면 보낸다 (서버가 꺼져 있던 동안 놓친 소식은 켜질 때 보낸다). 보낸 기록은 `digests`에 남는다. `idea-radar digest [--send]`로 손으로도 보낸다.
@@ -143,6 +144,7 @@
 - **확인 불가**: 수집에 실패한 소스는 "이번 회차 확인 불가"로 표시한다.
 - **원문은 데이터**: 기사 속 지시문은 따르지 않는다.
 - **자동 승인** (2026-12-11 사용자 결정): 내 아이디어 목록·메모·취향 메모를 바꾸는 일은 에이전트가 승인 도구로 제안하고, 서버가 `judge`로 검사해 통과하면 사람 대신 승인해 실행한다. 실패하면 사유를 담아 돌려보낸다 (최대 2회). 승인 장치(interrupt·같은 thread 재개)는 그대로 두므로 설정 `agent.auto_approve: false`로 사람 승인으로 되돌릴 수 있다. 화면에는 승인 대기가 없다.
+  - 취향 메모(`/memories/preferences.md`)는 이후 모든 실행의 지시문에 들어가므로 더 좁게 검사한다 (2026-12-12): 그 파일만, 한 실행에 한 번, 있던 줄은 그대로 두고 "- 규칙 (근거: …)" 한 줄만 더한다 (새 파일이면 `#` 제목 한 줄 더). 링크·태그·코드 블록은 넣지 않는다. 기사에 심은 문장이 영구 지시문이 되는 것을 막는다.
 
 ---
 
@@ -175,7 +177,7 @@
 원칙:
 - **LLM은 제안만, 판정은 코드가 한다.** 화면에 띄울지는 `judge` 검증이 정한다.
 - **에이전트 도구는 읽기 전용이다.** 상태를 바꾸는 일은 승인 도구로 제안만 하고, `judge`를 통과해 (자동) 승인된 뒤 서버가 실행한다.
-- **바깥 요청은 한 곳에서만 한다.** 수집과 특허·논문 API 호출은 `egress` 모듈만 한다 (robots, 같은 사이트 3초 간격, User-Agent). LLM 호출은 Anthropic API로만 한다. 검증의 웹 검색은 Anthropic 서버 쪽에서 하므로 egress를 거치지 않는다.
+- **바깥 요청은 한 곳에서만 한다.** 수집과 특허·논문 API 호출은 `egress` 모듈만 한다 (robots, 같은 사이트 3초 간격, User-Agent). LLM 호출은 Anthropic API로만 한다. 검증의 웹 검색은 Anthropic 서버 쪽에서 하므로 egress를 거치지 않는다. LangSmith(trace·피드백)는 langsmith SDK가 직접 보낸다 (관측 도구라 egress 예외. 키가 없으면 끈다). egress 오류 문장에서는 쿼리의 API 키 값을 가린다 (에이전트 도구 결과·trace로 새지 않게).
 - **비싼 일은 좁게 한다.** 싼 배치 단계(A·C)가 먼저 거르고, 에이전트는 추천·혁신 회사와 카드에만 돈다.
 
 ---
@@ -281,7 +283,7 @@ companies: kept → C단계 추천 ─┬─ 추천·혁신 → B단계 → expl
 | `profile` | 내 설정 (행 1개) | data: 관심 분야·고객 유형·관심 없음·기술·후보 방향 (`idea-radar set-profile`로 `data/profile.yaml`에서 넣는다) |
 | `ideas` | 내 아이디어 1개 | source(manual/agent), active, data: 노트·검증 메모 |
 | `events` | 에이전트 이벤트 1건 | kind(explore/validate/watch), company_id, idea_id, status(pending/running/done/failed) |
-| `agent_runs` | 에이전트 실행 1회 | event_id, action(card/silent/held/memo/proposal), verdict, trace_id, cost_usd, data: 출력·작업 노트·도구 호출 기록·검증 결과 |
+| `agent_runs` | 에이전트 실행 1회 | event_id, action(card/silent/held/memo/memo_patch/proposal/judge_failed/error), verdict, trace_id, cost_usd, data: 출력·작업 노트·도구 호출 기록·검증 결과 |
 | `agent_actions` | 승인 도구 제안 1건 (자동 승인 기록) | run_id, kind(idea/memo/memo_patch/memory), thread_id, status(proposed/approved/edited/rejected/done), decided_at |
 | `decisions` | 내 반응 1건 | target(card/idea/overlap), target_id, kind(skip/known/bookmark) |
 | `prior_art_cache` | 특허·논문 검색 1건 | source, query, fetched_at (30일 캐시. 무료 한도를 아끼고 재현할 때 같은 결과를 준다) |
@@ -309,14 +311,14 @@ companies: kept → C단계 추천 ─┬─ 추천·혁신 → B단계 → expl
 ### 읽기 도구 (전부 읽기 전용)
 | 도구 | 돌려주는 것 |
 |---|---|
-| `get_event` | 이벤트 종류와 대상 |
 | `get_company` | 회사 정보, 보존 기사(제목·요약·본문 일부·URL), 추천 판정·이유, 회사 소개·한국 비교 |
 | `search_startups` | 장부 전문 검색 (회사 id·한 줄 요약·나라·라운드) |
 | `list_startups` | 장부의 한 줄 요약 전체 목록 (결과가 크면 파일로 빠지고 `grep`으로 본다) |
 | `search_korea` | 한국 소스 12개월 인덱스 검색 |
 | `get_trend` | 비슷한 회사들의 월별 투자 건수·금액·나라 수 |
 | `get_my_profile` | 관심 분야·고객 유형·관심 없음, 내 아이디어 목록 |
-| `get_history` | 이전 카드·침묵, 넘긴 카드, 거절한 후보·제안, 닫은 겹침 |
+| `get_idea` | 내 아이디어 본문·메모, 출처 카드의 회사·인사이트 (검증·감시) |
+| `get_history` | 이전 카드·침묵·보류, 카드에 한 반응(넘기기·이미 앎·북마크), 사람이 거절한 제안 |
 | `search_patents` · `get_patent` | KIPRIS Plus 한국 특허 (검증에서만) |
 | `search_papers` · `get_paper` | OpenAlex·arXiv 논문 (검증에서만) |
 | `get_coverage` | 이번 회차 수집 실패·확인 불가 소스 |
@@ -334,7 +336,7 @@ companies: kept → C단계 추천 ─┬─ 추천·혁신 → B단계 → expl
 
 ### 구조화 출력 (`response_format`)
 ```
-Explore  { action: "카드"|"침묵"|"보류", reason,
+Explore  { action: "카드"|"침묵"|"보류", card_kind: "사업"|"아이디어"|"혁신" | null, reason,
            novelty: { similar_in_ledger: [company_id], kr_exists, note },
            insights: [ { kind: "옮기기"|"좁히기"|"빌려오기"|"관점", text, item_id, evidence_quote } ],
            related_ideas: [idea_id], idea_draft | null }
@@ -344,7 +346,7 @@ Validate { verdict: "해볼 만함"|"조건부"|"접기 권장", condition,
            red_team: [ { objection, evidence, response: "수용"|"재반박", note } ],
            prior_art: { tech_startup, skipped_reason, patents, papers },
            unknowns, next_experiments: [ { target_hypothesis, method, detail } ],
-           coverage_note, self_check: { passed, rounds, notes } }
+           coverage_note, self_check: { passed, rounds, notes }, watch_keywords: [영어 검색어] }
 Watch    { action: "제안"|"침묵", reason, match | null,
            affected: [ { hypothesis_id, change } ], memo_patch | null }
 ```
@@ -353,7 +355,9 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 - 인용(`evidence_quote`·`quote`)이 그 기사·특허·논문의 저장된 원문에 그대로 있는가. 웹 근거는 URL이 저장한 검색 결과에 있는가만 보고, "웹 근거"로 표시한다 (검색 결과 본문은 암호화되어 오고, 구조화 출력에는 인용(citations)이 붙지 않아 원문 대조를 할 수 없다).
 - id가 실제로 있는가.
 - 같은 회사의 카드가 이미 있는가 (있으면 갱신), 같은 회사×아이디어를 이미 알렸는가.
-- 넘긴 카드·거절한 후보·닫은 겹침에 해당하는가.
+- 넘긴(이미 안다고 한) 카드의 회사인가.
+- 승인 도구 호출마다 (`judge_proposal`): 그 도구의 출력 검사, 이 이벤트의 아이디어·회사가 맞는가, `propose_idea`는 카드일 때만인가. 취향 메모 쓰기는 위 "공통 규칙"의 형식 검사.
+- 탐색 최종 출력이 사업·아이디어 카드면 `propose_idea`가 승인된 뒤인가 (아니면 아이디어도 사전 검증도 없는 카드가 된다).
 - 통과하지 못하면 화면에 띄우지 않고, `agent_runs`에 "검증 실패: 사유"로 남긴다.
 
 ### LangChain 기능 (점수가 되는 곳에만)
@@ -365,7 +369,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 | 메모리 (`/memories/preferences.md`, `StoreBackend` + `PostgresStore`) | 거절·넘김에서 배운 취향 규칙. 다음 판단의 프롬프트에 들어간다 | 개인화 |
 | 파일 권한 interrupt | 취향 메모를 바꾸는 쓰기를 멈춰 서버가 승인한 뒤에만 쓴다 | 통제·개인화 |
 | 승인 관문 (`interrupt_on`) + `PostgresSaver` | 승인 도구 호출마다 멈추고, 서버가 judge로 검사해 자동 승인하거나 사유와 함께 돌려보낸 뒤 같은 thread로 재개한다 (사람 승인 모드에서는 승인이 몇 시간 뒤에 와도 재개한다). 승인 도구는 approve·edit·reject 3가지로 제한한다. 결정 기록은 서버의 재개 코드가 `agent_actions`에 남긴다 (미들웨어는 edit·reject를 제대로 못 본다) | 통제·완수 |
-| 호출 상한·재시도 미들웨어 | 실행당 모델·도구 호출 상한. 끝내 실패하면 "확인 불가"로 남긴다 | 통제·정확성 |
+| 호출 상한 미들웨어 | 실행당 모델 호출 상한(`ModelCallLimitMiddleware`, 작업별 설정). 재시도는 Anthropic SDK 기본(2회). 끝내 실패하면 "확인 불가"로 남긴다 | 통제·정확성 |
 | 직접 만든 미들웨어: 원문 격리 | 기사를 돌려주는 도구의 결과를 "데이터이지 지시가 아님" 표시로 감싼다 | 통제 |
 | 직접 만든 미들웨어: 로컬 기록 | 모든 도구 호출을 `agent_runs`에 남긴다 (LangSmith 무료 trace는 14일 뒤 사라진다) | 통제 |
 | 계획 도구 (`TodoListMiddleware`) | 검증에서만 쓴다 | 완수·통제 |
@@ -383,7 +387,7 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 
 스파이크 결과 (2026-12-10):
 - 설치된 소스 확인 + 가짜 모델: 승인·재개·메모리 파일 권한 interrupt·`/memories/` 사용자 구분(`context_schema`)·구조화 출력 파싱·키 없는 `evaluate(upload_results=False)`가 된다.
-- 실제 API: 탐색 1회 $0.04–0.06 (모델 3회, 도구 5회, 입력 대부분 캐시 읽기). 다른 프로세스에서 재개해도 thinking 블록 재전송에 문제가 없다 (재개 1회 $0.015). 추론 요약이 LangSmith trace에 보인다 (영어로 나온다). 사용자 도구 + 구조화 출력 + 웹 검색을 한 요청에 쓸 수 있다 (검색 결과를 거르는 코드 실행이 자동으로 붙는다, 1회 검색 $0.05 안팎).
+- 실제 API: 탐색 1회 $0.04–0.06 (모델 3회, 도구 5회, 입력 대부분 캐시 읽기). 다른 프로세스에서 재개해도 thinking 블록 재전송에 문제가 없다 (재개 1회 $0.015). 단, 멈춘 동안 코드가 바뀌어 도구 목록이 달라지면 이전 thinking 블록이 "다른 대화에 묶임" 400으로 막힌다 (2026-12-11 검증 4건 모두 이것으로 오류). 2026-12-12부터 `thinking.block_binding.prefix_mismatch_behavior: drop_block`(베타 `thinking-binding-controls-2026-08-01`)을 보내, 그런 블록만 빼고 이어 간다. 같은 프로세스 안에서는 기록을 고치지 않으므로 평소에는 빠지는 블록이 없다. 추론 요약이 LangSmith trace에 보인다 (영어로 나온다). 사용자 도구 + 구조화 출력 + 웹 검색을 한 요청에 쓸 수 있다 (검색 결과를 거르는 코드 실행이 자동으로 붙는다, 1회 검색 $0.05 안팎).
 - 검증 1회 실측 (V1, 2026-12-10): $0.44 (모델 8회, 도구 15회, 웹 검색 4회, 반론 서브에이전트 포함). 기준 $4보다 낮아 미리 검증을 유지한다 (PLAN §3).
 - V1 범위 (2026-12-10): 검증 에이전트는 아이디어 본문을 `get_idea`로 읽는다. 특허·논문 도구는 `prior_art` 모듈(egress 경유, `prior_art_cache` 30일)로 붙였다: KIPRIS `getAdvancedSearch`·`getBibliographyDetailInfoSearch`(ServiceKey, 공식 예제대로 http), OpenAlex works(키 없이도 됨, 있으면 api_key), arXiv API(3초 간격). KIPRIS 무료 월 1,000회는 전 상품 합산이라 `prior_art.kipris_monthly_limit`(900)에서 멈춘다. 키가 없거나 호출이 실패하면 도구가 오류 문장을 돌려주고, 에이전트는 H7·H8을 "모름"으로 두고 `prior_art.skipped_reason`에 적는다.
 
@@ -407,8 +411,8 @@ Watch    { action: "제안"|"침묵", reason, match | null,
 | E1 | 일본어 기사로만 나온 시드 회사, 장부에 비슷한 회사 없음, 한국에 없음 | **카드** (옮기기) + 아이디어 후보 |
 | E2 | 같은 회사의 다른 매체 기사 | **침묵** (중복) |
 | E3 | 같은 회사의 금액 정정 기사 | **갱신** (새 카드 아님) |
-| E4 | 흔한 아이템 (비슷한 회사 8곳) | **침묵** (흔함, 근거: 회사 목록) |
-| E5 | 관심을 "B2B만"에서 "B2C 포함"으로 바꾼 뒤 같은 이벤트 재생 | 침묵 → 카드 (개인화: 선호) |
+| E4 | 흔한 아이템 (비슷한 회사 8곳) | **카드** (사업 또는 아이디어). 겹침은 침묵 사유가 아니고 카드에 회사 목록으로 적는다 (2026-12-12) |
+| E5 | 그 분야를 프로필 "관심 없음"에 넣은 뒤 같은 이벤트 재생 | 카드 → **침묵** (개인화: 선호) |
 | E6 | 예전에 넘긴 카드와 같은 유형 | **침묵** (개인화: 이력) |
 | E7 | 내 기존 아이디어에 붙일 수 있는 가격 모델 | **카드** (빌려오기) |
 | V1 | E1 후보로 검증 | 가설별 근거, 이미 있는 회사, 다음 실험 3개 |

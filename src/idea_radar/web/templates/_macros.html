@@ -4,12 +4,12 @@
 {# ── 배지 (상태 어휘) ── #}
 
 {% macro verdict(v, prefix='', lg=False) -%}
-  {% if v %}{% set k = {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(v) %}
+  {% if v %}{% set k = VERDICT_CLASS.get(v) %}
   <span class="b b-{{ {'go': 'go', 'cond': 'cond', 'stop': 'drop'}.get(k, 'x') }} v-{{ k or 'none' }}{{ ' lg' if lg }}"><span class="vdot" aria-hidden="true"></span>{{ prefix }}{{ v }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro verdict_big(v) -%}
-  {% if v %}<span class="verdict-big v-{{ {'해볼 만함': 'go', '조건부': 'cond', '접기 권장': 'stop'}.get(v, 'none') }}"><span class="vdot" aria-hidden="true"></span>{{ v }}</span>{% endif %}
+  {% if v %}<span class="verdict-big v-{{ VERDICT_CLASS.get(v, 'none') }}"><span class="vdot" aria-hidden="true"></span>{{ v }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro kind(k, strong=False) -%}

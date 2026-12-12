@@ -204,6 +204,7 @@ ethglobal-showcase:   # ETHGlobal (finalists, tier 2) — 2026-11-05 스파이�
 
 lablab-ai:   # lablab (winners, tier 2) — 2026-11-05 스파이크: lablab.build로 이사. /apps/recent-winners의 eventPosition으로 수상작만
   positions: [WINNERS, TOP_2, TOP_3]   # FINALISTS는 수상이 아니라 뺀다
+  winners_url: "https://lablab.build/apps/recent-winners"   # 이벤트 목록은 sources.csv의 url
 
 dorahacks:   # DoraHacks (winners) (adapter: dorahacks, tier 3)
   {}

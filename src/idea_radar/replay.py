@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,7 +23,7 @@ import yaml
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
-from . import config, db, examples, profile, recording, sources
+from . import budget, config, db, examples, profile, recording, sources
 
 SCENARIO = examples.EXAMPLES_DIR / "scenario.yaml"
 PROFILE = examples.EXAMPLES_DIR / "profile.yaml"
@@ -82,6 +83,7 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
     from .agent.runner import Runner
 
     steps = yaml.safe_load((scenario or SCENARIO).read_text(encoding="utf-8"))["steps"]
+    main_dsn = settings.dsn
     if here:
         with db.connect(settings.dsn) as conn:
             db.migrate(conn)
@@ -92,7 +94,13 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
     log(f"예제 장부: {prepare(settings)}")
     config.setup_tracing(settings)
     out: list[dict] = []
-    with infra(settings) as inf, db.connect(settings.dsn, autocommit=True) as conn:
+    # 새 DB(<db>_replay)에서 실제 API를 부르면 그 비용을 원본 DB 주간 예산에 넣는다. 녹화 재생은 돈이 들지 않는다
+    charge = nullcontext()
+    if not here and recording.mode() != "replay":
+        est = sum(float(settings["agent"]["estimate_usd"].get(next(iter(s)), 0)) for s in steps)
+        charge = budget.charged_to(main_dsn, settings.dsn, float(settings["llm"]["weekly_budget_usd"]), est,
+                                   f"예제 재생 {len(steps)}단계", "replay", settings["agent"]["model"])
+    with charge, infra(settings) as inf, db.connect(settings.dsn, autocommit=True) as conn:
         runner = Runner(settings, inf)
         for i, step in enumerate(steps, 1):
             (name, arg), = step.items()

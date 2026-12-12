@@ -94,20 +94,3 @@ def registered_domain(url_or_host: str) -> str:
     if "." not in host:
         return host
     return _TLD(host).top_domain_under_public_suffix or ""
-
-
-# 회사 사이트로 보기 어려운 공용 도메인 (Go normalize.Domain과 같은 목록)
-_HOSTING = {"linkedin.com", "twitter.com", "x.com", "facebook.com", "crunchbase.com", "devpost.com", "github.com",
-            "ycombinator.com", "notion.site", "medium.com", "google.com", "apple.com"}
-
-
-def company_domain(site: str) -> str:
-    """회사 사이트 주소의 등록 도메인. 공용 호스팅 도메인·IP·모르는 값은 ''."""
-    d = registered_domain(site)
-    if not d or "." not in d or d in _HOSTING:
-        return ""
-    try:
-        ipaddress.ip_address(d)
-        return ""
-    except ValueError:
-        return d

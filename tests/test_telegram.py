@@ -135,10 +135,12 @@ def test_digest_one_message_per_company_card(conn):
 
 def test_send_failure_keeps_week_unsent_and_hides_token(conn):
     api = FakeApi(fail=400)
+    now = datetime(2026, 12, 14, 9, 0, tzinfo=KST)
     with pytest.raises(telegram.TelegramError) as e:
-        telegram.send_digest(conn, _settings(), _bot(api), CHAT, datetime(2026, 12, 14, 9, 0, tzinfo=KST))
+        telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
     assert TOKEN not in str(e.value) and "chat not found" in str(e.value)
-    assert conn.execute("SELECT count(*) FROM digests").fetchone()[0] == 0   # 다음에 다시 보낸다
+    assert conn.execute("SELECT data->'sent' FROM digests").fetchone()[0] == 0
+    assert telegram.digest_due(conn, _settings(), now)                       # 다음 확인 때 다시 보낸다
     eg = Egress(_settings(), transport=httpx.MockTransport(lambda r: httpx.Response(500)), sleep=lambda s: None)
     with pytest.raises(telegram.TelegramError) as e:
         telegram.Bot(eg, TOKEN).send(CHAT, "x")
@@ -189,3 +191,34 @@ def test_analysis_text_names_companies(conn):
     bad = conn.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
                        (Jsonb({"title": "U", "analysis_error": "예산 초과"}),)).fetchone()[0]
     assert "분석을 못 했다: 예산 초과" in telegram.analysis_text(conn, bad)
+
+
+class FlakyApi(FakeApi):
+    """n번째 sendMessage부터 실패한다."""
+    def __init__(self, fail_from: int):
+        super().__init__()
+        self.fail_from, self.tries = fail_from, 0
+
+    def __call__(self, req):
+        if req.url.path.endswith("/sendMessage"):
+            self.tries += 1
+            if self.tries >= self.fail_from:
+                return httpx.Response(400, json={"ok": False, "description": "Bad Request: flaky"})
+        return super().__call__(req)
+
+
+def test_digest_resumes_after_partial_send_without_resending(conn):
+    # 메시지 3통(요약 + 아이디어 2) 중 2통째에서 실패 → 다음에는 2통째부터 이어 보낸다 (앞의 것을 다시 보내지 않는다)
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO ideas (source, data, created_at) VALUES ('manual', %s, %s), ('manual', %s, %s)",
+                 (Jsonb({"title": "하나"}), now - timedelta(days=1), Jsonb({"title": "둘"}), now - timedelta(hours=1)))
+    flaky = FlakyApi(fail_from=2)
+    with pytest.raises(telegram.TelegramError):
+        telegram.send_digest(conn, _settings(), _bot(flaky), CHAT, now)
+    assert len(flaky.sent) == 1 and telegram.digest_due(conn, _settings(), now + timedelta(minutes=1))
+    api = FakeApi()
+    out = telegram.send_digest(conn, _settings(), _bot(api), CHAT, now + timedelta(minutes=1))
+    assert out["sent"] and [m["text"] for m in api.sent] == ["<b>하나</b>\n[내 아이디어] 검증 대기",
+                                                              "<b>둘</b>\n[내 아이디어] 검증 대기"]
+    assert not telegram.digest_due(conn, _settings(), now + timedelta(minutes=2))
+    assert not telegram.send_digest(conn, _settings(), _bot(api), CHAT, now + timedelta(minutes=2))["sent"]

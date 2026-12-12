@@ -90,8 +90,6 @@ PROFILE_KR = _obj({
     "reason_ko": _STR,
 })
 
-SCHEMAS = {"a": EXTRACTION, "c": RECOMMEND, "b": PROFILE_KR}
-
 
 # T단계: 아이템 주제 묶기. 주제 목록을 먼저 내고(새로 만든 것만, key는 N1·N2…), 회사마다 주제 key 하나를 붙인다.
 # 기존 주제의 key는 입력에 준 T<id>를 그대로 쓴다.

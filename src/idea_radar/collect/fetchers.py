@@ -275,8 +275,6 @@ def fetch_annual(eg: Egress, src: Source) -> FetchResult:
 
 # ── lablab ──
 
-LABLAB_EVENTS = "https://lablab.build/ai-hackathons"
-LABLAB_WINNERS = "https://lablab.build/apps/recent-winners"
 _RSC_PUSH = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
 _POS_LABEL = {"WINNERS": "Winner", "TOP_2": "2nd place", "TOP_3": "3rd place", "FINALISTS": "Finalist"}
 
@@ -401,8 +399,11 @@ def parse_lablab_winners(html: str, positions: list[str], events: dict[str, dict
 
 def fetch_lablab(eg: Egress, src: Source) -> FetchResult:
     positions = src.options.get("positions") or ["WINNERS", "TOP_2", "TOP_3"]
-    events_url = src.options.get("events_url") or LABLAB_EVENTS
-    winners_url = src.options.get("winners_url") or LABLAB_WINNERS
+    # 주소는 설정에서만 온다 (이벤트 목록 = sources.csv url, 수상작 = adapters.yaml winners_url)
+    events_url = src.options.get("events_url") or src.row.get("url")
+    winners_url = src.options.get("winners_url")
+    if not events_url or not winners_url:
+        raise ValueError("lablab: sources.csv url과 adapters.yaml winners_url이 있어야 한다")
     rule = src.settings.get("hackathon") or {}
     res = FetchResult()
     ev = eg.get(events_url, crawl=True)

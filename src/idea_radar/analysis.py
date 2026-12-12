@@ -27,6 +27,10 @@ PROMPT = "analysis.md"
 IDEA_KEYS = ("title", "problem", "customer", "approach", "why_now", "korea_diff", "note")
 IDEA_LABELS = {"title": "제목", "problem": "문제", "customer": "고객", "approach": "방식", "why_now": "왜 지금",
                "korea_diff": "한국에서의 차별점", "note": "메모"}
+# 분석 줄글 세 단락 (키는 judge.ANALYSIS_FIELDS와 같다). 웹·텔레그램이 이 순서와 제목으로 보인다
+SECTIONS = (("similar", "이미 있거나 비슷한 서비스"), ("strengths", "좋은 점"),
+            ("recommend", "비슷한 아이디어·참고할 회사 추천"))
+assert tuple(k for k, _ in SECTIONS) == judge.ANALYSIS_FIELDS
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -115,12 +119,13 @@ def make_client(settings: Settings):
 def analyze(conn: psycopg.Connection, settings: Settings, idea_id: int, client: Any = None) -> dict:
     """아이디어 하나를 분석해 ideas.data.analysis에 저장하고 돌려준다. 실패하면 analysis_error를 남기고 올린다."""
     cfg = settings["analysis"]
-    budget.require(conn, float(settings["llm"]["weekly_budget_usd"]), float(cfg["estimate_usd"]),
-                   f"아이디어 {idea_id} 분석")
     params, known, data = build_request(conn, settings, idea_id)
     prompt_ver = params.pop("_prompt_ver")
-    client = client or make_client(settings)
     try:
+        # 예산 부족·키 없음도 analysis_error로 남겨 화면·텔레그램이 이유를 보인다
+        budget.require(conn, float(settings["llm"]["weekly_budget_usd"]), float(cfg["estimate_usd"]),
+                       f"아이디어 {idea_id} 분석")
+        client = client or make_client(settings)
         msg = client.messages.create(**params)
         res = llm.parse_message(f"analysis-{idea_id}", params["model"], msg)
         usage = res.usage or budget.Usage(model=params["model"])

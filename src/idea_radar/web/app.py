@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import analysis, budget, config, countries, profile, telegram
+from .. import analysis, budget, config, countries, events, fmt, profile, telegram
 from ..egress import Egress
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import agentstate, data
@@ -71,18 +71,6 @@ def _usd(v: Any, digits: int = 2) -> str:
         return f"${float(v or 0):,.{digits}f}"
     except (TypeError, ValueError):
         return "-"
-
-
-def _amount(v: Any) -> str:
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return ""
-    if x >= 1e6:
-        return f"${x / 1e6:,.1f}M"
-    if x >= 1e3:
-        return f"${x / 1e3:,.0f}K"
-    return f"${x:,.0f}"
 
 
 def _num(v: Any) -> str:
@@ -146,9 +134,10 @@ def _pretty(v: Any) -> str:
 def make_templates() -> Jinja2Templates:
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(HERE / "templates")), autoescape=True,
                              trim_blocks=True, lstrip_blocks=True, undefined=jinja2.ChainableUndefined)
-    env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=_amount, safe_url=_safe_url, host=_host, pretty=_pretty,
+    env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=fmt.amount, safe_url=_safe_url, host=_host, pretty=_pretty,
                        elapsed=_elapsed, kfmt=_kfmt)
-    env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
+    env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL, QUIET_ACTIONS=data.QUIET_ACTIONS,
+                       VERDICT_CLASS=data.VERDICT_CLASS,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
                        CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS, CARD_TYPES=data.CARD_TYPES,
@@ -457,7 +446,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                                 "WHERE r.id = %s AND e.kind = 'explore'", (run_id,)).fetchone()
                 if not row:
                     raise HTTPException(404, "탐색 실행 없음")
-                if row[1] not in ("silent", "held", "judge_failed", "error"):
+                if row[1] not in data.QUIET_ACTIONS:
                     raise HTTPException(409, "카드가 안 된 실행만 카드로 강제할 수 있다")
                 budget.require(c, settings["llm"]["weekly_budget_usd"], settings["agent"]["estimate_usd"]["explore"],
                                "카드로 강제")
@@ -582,11 +571,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
         def work():
             with conn() as c:
-                idea_id = c.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
-                                    (Jsonb(fields),)).fetchone()[0]
-                c.execute("INSERT INTO events (kind, idea_id, status, data) VALUES ('validate', %s, 'pending', %s)",
-                          (idea_id, Jsonb({"reason": "manual"})))
-                return idea_id
+                return events.register_manual_idea(c, fields)
         idea_id = await run_in_threadpool(work)
         queue_analysis(idea_id)
         return _redirect(f"/ideas/{idea_id}", msg="등록함. 분석을 쓰는 중이고, 검증 대기에 넣었다")
@@ -651,10 +636,10 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         with conn() as c:
             rows = data.pending_actions(c)
             jobs = app.state.jobs.recent()
-            results = {}
-            for j in jobs:
-                r = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (j.run_id,)).fetchone()
-                results[j.id] = r
+            by_run = {rid: (action, verdict) for rid, action, verdict in c.execute(
+                "SELECT id, action, verdict FROM agent_runs WHERE id = ANY(%s)",
+                ([j.run_id for j in jobs if j.run_id is not None],))}
+            results = {j.id: by_run.get(j.run_id) for j in jobs}
             decided = data.recent_decisions(c)
             matches = [((((a["data"] or {}).get("args") or {}).get("change") or {}).get("match") or {})
                        for a in rows if a["kind"] == "memo_patch"]

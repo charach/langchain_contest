@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
+import os
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,7 +23,7 @@ from typing import Any
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
-from . import config, judge, ledger
+from . import budget, config, judge, ledger
 from .schemas import ValidateOutput
 
 EVAL_DIR = config.ROOT / "data" / "eval"
@@ -90,8 +91,29 @@ def eval_settings(settings: config.Settings, fresh: bool = True):
         with psycopg.connect(admin, autocommit=True) as c:
             c.execute(f'DROP DATABASE IF EXISTS "{dst}"')
             c.execute(f'CREATE DATABASE "{dst}" TEMPLATE "{src}"')
-    raw = {**settings.raw, "db": {**settings.raw["db"], "dsn": make_conninfo(**{**info, "dbname": dst})}}
-    yield dataclasses.replace(settings, raw=raw)
+    dsn = make_conninfo(**{**info, "dbname": dst})
+    raw = {**settings.raw, "db": {**settings.raw["db"], "dsn": dsn}}
+    # Settings.dsn은 IDEA_RADAR_DSN을 먼저 본다: 그대로 두면 평가가 원본 DB에서 돈다
+    old = os.environ.get("IDEA_RADAR_DSN")
+    os.environ["IDEA_RADAR_DSN"] = dsn
+    try:
+        yield dataclasses.replace(settings, raw=raw)
+    finally:
+        if old is None:
+            os.environ.pop("IDEA_RADAR_DSN", None)
+        else:
+            os.environ["IDEA_RADAR_DSN"] = old
+
+
+def _charged(main_dsn: str, es: config.Settings, n: int, task: str, what: str):
+    """평가 DB에서 쓴 돈을 원본 DB 주간 예산에 넣는다 (budget.charged_to)."""
+    return budget.charged_to(main_dsn, es.dsn, float(es["llm"]["weekly_budget_usd"]),
+                             n * float(es["agent"]["estimate_usd"][task]), what, "eval", es["agent"]["model"])
+
+
+def _record_call(conn: psycopg.Connection, kind: str, model: str, cost: float) -> None:
+    """에이전트 밖 단건 호출(단일 호출 기준선·쌍 비교 심판)을 평가 DB llm_calls에 적는다 (위 _charged가 원본으로 옮긴다)."""
+    conn.execute("INSERT INTO llm_calls (kind, model, cost_usd) VALUES (%s, %s, %s)", (kind, model, round(cost, 4)))
 
 
 # ── 대상 함수 ──
@@ -99,8 +121,10 @@ def eval_settings(settings: config.Settings, fresh: bool = True):
 def _predict_runs(inf, run_id: int) -> dict:
     with inf.app_pool.connection() as c:
         action, data = c.execute("SELECT action, data FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
+        # 서버가 자동 거절한 제안은 빼고, 자동 승인·사람 승인 대기는 넣는다 (자동 승인 기본, 2026-12-11)
         props = c.execute("SELECT kind, data->'args' FROM agent_actions WHERE run_id = %s AND "
-                          "data->>'auto_decision' IS NULL ORDER BY id", (run_id,)).fetchall()
+                          "coalesce(data->'auto_decision'->>'type', 'approve') = 'approve' ORDER BY id",
+                          (run_id,)).fetchall()
     return {"action": action, "run_id": run_id, "proposal": props[-1][1] if props else None,
             "cost_usd": sum(i.get("cost_usd", 0) for i in data.get("invocations") or []),
             "judge": data.get("judge")}
@@ -174,7 +198,10 @@ def run(settings: config.Settings, kind: str, limit: int | None = None) -> dict:
     rows = load_labels(kind)[:limit] if limit else load_labels(kind)
     traced = config.setup_tracing(settings)
     client = Client() if traced else None
-    with eval_settings(settings) as es, infra(es) as inf:
+    main_dsn = settings.dsn
+    task = "explore" if kind == "explore" else "watch"
+    with eval_settings(settings) as es, _charged(main_dsn, es, len(rows), task, f"평가 {kind} {len(rows)}건"), \
+            infra(es) as inf:
         runner = Runner(es, inf)
         res = evaluate(make_target(kind, runner, inf), data=dataset_or_examples(kind, rows, client),
                        evaluators=[correct], summary_evaluators=[precision_recall_for(kind)],
@@ -252,7 +279,10 @@ def pairwise(settings: config.Settings, limit: int = 10) -> dict:
     rows = load_labels("pairwise")[:limit]
     traced = config.setup_tracing(settings)
     client = Client() if traced else None
-    with eval_settings(settings) as es, infra(es) as inf:
+    main_dsn = settings.dsn
+    # 검증 에이전트 + 단일 호출 + 심판이라 검증 추정치의 1.5배로 잡는다
+    with eval_settings(settings) as es, _charged(main_dsn, es, -(-len(rows) * 3 // 2), "validate",
+                                                 f"쌍 비교 {len(rows)}건"), infra(es) as inf:
         runner = Runner(es, inf)
 
         def agent_target(inputs: dict) -> dict:
@@ -265,6 +295,7 @@ def pairwise(settings: config.Settings, limit: int = 10) -> dict:
         def baseline_target(inputs: dict) -> dict:
             with inf.app_pool.connection() as c:
                 memo, cost = baseline_memo(es, c, int(inputs["idea_id"]))
+                _record_call(c, "eval_baseline", es["agent"]["model"], cost)
                 d = memo.model_dump()
                 return {"memo": d, "cost_usd": cost, **_memo_metrics(c, d, None)}
 
@@ -279,7 +310,7 @@ def pairwise(settings: config.Settings, limit: int = 10) -> dict:
         result = {"single_call": _mean_metrics(a), "deep_agent": _mean_metrics(b)}
         if traced:
             cmp = evaluate_comparative((a.experiment_name, b.experiment_name),
-                                       evaluators=[_preference_judge(es)], client=client)
+                                       evaluators=[_preference_judge(es, inf)], client=client)
             result["comparative"] = getattr(cmp, "experiment_name", None)
     return result
 
@@ -290,10 +321,13 @@ def _mean_metrics(res) -> dict:
     return {k: (sum(o.get(k) or 0 for o in outs) / max(1, len(outs))) for k in keys}
 
 
-def _preference_judge(settings: config.Settings):
+def _preference_judge(settings: config.Settings, inf):
     """두 메모 중 근거가 더 탄탄하고 다음 행동이 더 쓸모 있는 쪽을 고른다 (LLM 쌍 비교)."""
     from langchain_anthropic import ChatAnthropic
     from pydantic import BaseModel
+
+    from .agent.middleware import UsageCallback
+    from .budget import cost_usd
 
     class Pref(BaseModel):
         better: int   # 1 또는 2
@@ -305,10 +339,13 @@ def _preference_judge(settings: config.Settings):
     def preference(runs, example) -> dict:
         m1 = json.dumps((runs[0].outputs or {}).get("memo"), ensure_ascii=False)[:20000]
         m2 = json.dumps((runs[1].outputs or {}).get("memo"), ensure_ascii=False)[:20000]
+        cb = UsageCallback(settings["agent"]["model"])
         p = llm.invoke(f"아이디어 {json.dumps(example.inputs, ensure_ascii=False)}에 대한 검증 메모 두 개다.\n"
                        "근거가 원문으로 뒷받침되는지, 반론을 다뤘는지, 모르는 것을 정직하게 남겼는지, "
                        "다음 실험이 가장 약한 가설을 겨냥하는지로 더 나은 쪽을 골라라.\n"
-                       f"[메모 1]\n{m1}\n\n[메모 2]\n{m2}")
+                       f"[메모 1]\n{m1}\n\n[메모 2]\n{m2}", {"callbacks": [cb]})
+        with inf.app_pool.connection() as c:
+            _record_call(c, "eval_preference", settings["agent"]["model"], cost_usd(cb.usage, settings["pricing"]))
         win = 0 if p.better == 1 else 1
         return {"key": "preferred", "scores": {r.id: int(i == win) for i, r in enumerate(runs)},
                 "comment": p.reason}

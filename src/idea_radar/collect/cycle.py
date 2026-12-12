@@ -333,6 +333,12 @@ def archive_stale(conn: psycopg.Connection, settings: Settings, now: datetime) -
 
 # ── 원문 보강 ──
 
+def _same_site(url: str, row: dict[str, str]) -> bool:
+    """수집 허가는 소스 사이트 단위로 확인했다. 피드가 다른 사이트 기사를 가리키면 그 원문은 열지 않는다."""
+    site = normalize.registered_domain(url)
+    return bool(site) and site in {normalize.registered_domain(row.get(k) or "") for k in ("url", "feed_url")}
+
+
 def enrich_bodies(conn: psycopg.Connection, eg: Egress, item_ids: list[int], rows: dict[str, dict[str, str]],
                   settings: Settings, now: datetime, workers: int) -> tuple[int, int]:
     """A단계 대상(new) 중 요약·본문이 짧은 피드 기사(rss·뉴스 사이트맵, scope=full)의 원문을 한 번 읽어 본문을 채운다.
@@ -350,7 +356,8 @@ def enrich_bodies(conn: psycopg.Connection, eg: Egress, item_ids: list[int], row
     for iid, sid, url in cands:
         r = rows.get(sid) or {}
         scope = r.get("scope") or {"partial": "feed_only", "y": "skip"}.get(r.get("paywall", ""), "full")
-        if scope == "full" and (r.get("fetch_type") == "rss" or r.get("adapter") == "news_sitemap"):
+        if scope == "full" and (r.get("fetch_type") == "rss" or r.get("adapter") == "news_sitemap") \
+                and _same_site(url, r):
             jobs.append((iid, url))
     jobs = jobs[: int(cfg["max_per_run"])]
 

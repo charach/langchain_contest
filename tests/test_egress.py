@@ -151,3 +151,12 @@ def test_challenge_blocks_host_for_run_and_redirect_rechecks_robots():
     with pytest.raises(RobotsDisallowed):
         eg.get("https://r.example.net/go")
     assert not any(c.url.path == "/secret/page" for c in calls)
+
+
+def test_error_messages_hide_api_keys():
+    from idea_radar.egress import HTTPError, redact
+    url = "https://plus.kipris.or.kr/openapi/rest/x?word=robot&ServiceKey=SECRET123&page=1"
+    assert redact(url) == "https://plus.kipris.or.kr/openapi/rest/x?word=robot&ServiceKey=***&page=1"
+    assert redact("https://api.openalex.org/works?search=a&api_key=K9") == "https://api.openalex.org/works?search=a&api_key=***"
+    e = HTTPError(f"HTTP 500: {url}", url=url, status=500)
+    assert "SECRET123" not in str(e) and "SECRET123" not in e.url and "word=robot" in str(e)

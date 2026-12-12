@@ -18,11 +18,9 @@ from typing import Any
 
 from langgraph.types import Command
 from psycopg.types.json import Jsonb
-from pydantic import ValidationError
 
 from .. import budget, judge
 from ..config import Settings
-from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import prompts
 from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent
 from .context import Ctx, Task
@@ -31,6 +29,13 @@ from .middleware import UsageCallback
 ACTION_OF = {"카드": "card", "침묵": "silent", "보류": "held", "제안": "proposal"}
 PROPOSAL_KINDS = ("idea", "memo", "memo_patch")
 MAX_AUTO_REJECTS = 2          # 서버 검증 실패로 자동 거절하는 횟수 (한 실행)
+# 자동 거절이 상한에 닿았을 때 덧붙이는 지시 (제안 종류별)
+LAST_REJECT_TAIL = {
+    "idea": " — 다시 제안하지 말고 최종 출력을 보류로 내라.",
+    "memo": " — 다시 제안하지 말고, 고칠 수 없는 근거를 뺀 메모를 최종 출력으로 내라.",
+    "memo_patch": " — 다시 제안하지 말고 침묵으로 끝내라.",
+    "memory": " — 메모는 고치지 말고 하던 작업을 끝내라.",
+}
 DECISION_STATUS = {"approve": "approved", "edit": "edited", "reject": "rejected"}
 
 
@@ -176,61 +181,15 @@ class Runner:
             name, args = req["name"], req["args"]
             entry: dict[str, Any] = {"index": idx, "tool": name, "args": _jsonable(args),
                                      "interrupt_id": intr.id}
-            if name == "propose_idea":
-                entry["kind"] = "idea"
-                try:
-                    card = ExploreOutput.model_validate(args.get("card"))
-                    with self.inf.app_pool.connection() as c:
-                        res = judge.judge_explore(c, card, company_id, exclude_run_id=run_id)
-                    if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
-                        res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
-                except ValidationError as e:
-                    res = judge.JudgeResult()
-                    res.fail(f"카드 형식 오류: {e.errors()[:3]}")
-                entry["judge"] = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
-                                  "update_of": res.update_of}
-                if not res.passed and auto_rejects < MAX_AUTO_REJECTS:
-                    entry["auto_decision"] = {"type": "reject", "message": res.summary()}
-                elif not res.passed:
-                    entry["auto_decision"] = {"type": "reject", "message": res.summary()
-                                              + " — 다시 제안하지 말고 최종 출력을 보류로 내라."}
-            elif name == "save_memo":
-                entry["kind"] = "memo"
-                try:
-                    memo = ValidateOutput.model_validate(args.get("memo"))
-                    with self.inf.app_pool.connection() as c:
-                        res = judge.judge_validate(c, memo, run_id)
-                    if args.get("idea_id") != idea_id:
-                        res.fail(f"이 검증의 아이디어는 idea_id={idea_id}다 ({args.get('idea_id')}가 아님)")
-                except ValidationError as e:
-                    res = judge.JudgeResult()
-                    res.fail(f"메모 형식 오류: {e.errors()[:3]}")
-                entry["judge"] = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
-                                  "web_evidence": res.web_evidence}
-                if not res.passed:
-                    tail = "" if auto_rejects < MAX_AUTO_REJECTS else \
-                        " — 다시 제안하지 말고, 고칠 수 없는 근거를 뺀 메모를 최종 출력으로 내라."
-                    entry["auto_decision"] = {"type": "reject", "message": res.summary() + tail}
-            elif name == "propose_memo_update":
-                entry["kind"] = "memo_patch"
-                try:
-                    change = WatchOutput.model_validate(args.get("change"))
-                    with self.inf.app_pool.connection() as c:
-                        res = judge.judge_watch(c, change, company_id, idea_id)
-                    if args.get("idea_id") != idea_id:
-                        res.fail(f"이 감시의 아이디어는 idea_id={idea_id}다")
-                except ValidationError as e:
-                    res = judge.JudgeResult()
-                    res.fail(f"변경점 형식 오류: {e.errors()[:3]}")
-                entry["judge"] = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings}
-                if not res.passed:
-                    tail = "" if auto_rejects < MAX_AUTO_REJECTS else " — 다시 제안하지 말고 침묵으로 끝내라."
-                    entry["auto_decision"] = {"type": "reject", "message": res.summary() + tail}
-            elif name in ("write_file", "edit_file"):
-                entry["kind"] = "memory"
-            else:
-                entry["kind"] = "memory"
-                entry["auto_decision"] = {"type": "reject", "message": f"{name}은(는) 이 작업에서 승인하지 않는다."}
+            with self.inf.app_pool.connection() as c:
+                kind, res = judge.judge_proposal(c, name, args, company_id=company_id, idea_id=idea_id,
+                                                 run_id=run_id)
+            entry["kind"] = kind
+            entry["judge"] = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
+                              "update_of": res.update_of, "web_evidence": res.web_evidence}
+            if not res.passed:
+                tail = "" if auto_rejects < MAX_AUTO_REJECTS else LAST_REJECT_TAIL[kind]
+                entry["auto_decision"] = {"type": "reject", "message": res.summary() + tail}
             if "auto_decision" not in entry and auto_approve:
                 # 서버 검사를 통과한 제안은 사람 대신 승인한다 (DESIGN §2 공통 규칙, 2026-12-11)
                 entry["auto_decision"] = {"type": "approve"}
@@ -303,14 +262,12 @@ class Runner:
         with self.inf.app_pool.connection() as c:
             if task == "explore":
                 res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
+                judge.check_card_final(res, out, had_proposal)
                 # 결과는 최종 출력을 따른다 (제안이 승인됐어도 최종이 침묵이면 침묵)
                 action = ACTION_OF[out.action]
             elif task == "validate":
                 res = judge.judge_validate(c, out, run_id)
-                action = "memo"
-                if out.watch_keywords:   # 감시 이벤트를 고르는 검색어 (승인 여부와 상관없이 둔다)
-                    c.execute("UPDATE ideas SET data = data || jsonb_build_object('watch_keywords', %s::jsonb) "
-                              "WHERE id = %s", (Jsonb(out.watch_keywords), idea_id))
+                action = "memo"   # 감시 검색어(watch_keywords)는 승인된 save_memo가 메모와 함께 저장한다
             else:
                 res = judge.judge_watch(c, out, company_id, idea_id)
                 action = "memo_patch" if had_proposal else ACTION_OF[out.action]

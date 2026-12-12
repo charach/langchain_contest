@@ -19,7 +19,8 @@ from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from .context import Ctx
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
-UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea",
+# get_idea도 넣는다: 출처 카드의 기사 인용과, 텔레그램으로 들어온 글을 돌려준다
+UNTRUSTED = frozenset({"get_company", "search_startups", "list_startups", "search_korea", "get_idea",
                        "search_patents", "get_patent", "search_papers", "get_paper"})
 
 
@@ -179,11 +180,14 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
         """검증 메모를 내 아이디어에 저장하자고 제안한다 (검증 작업의 마지막 단계, 자기 점검을 마친 뒤).
         사용자가 승인하거나 고쳐서 승인하면 저장된다. 거절되면 그 사유를 읽고 따른다."""
         ctx = runtime.context
+        patch = {"memo": {**memo.model_dump(), "run_id": ctx.run_id}}
+        if memo.watch_keywords:   # 감시 이벤트를 고르는 검색어 (events.py). 승인된 메모와 함께만 둔다
+            patch["watch_keywords"] = memo.watch_keywords
         with pool.connection() as c:
             n = c.execute(
-                """UPDATE ideas SET data = data || jsonb_build_object('memo', %s::jsonb), updated_at = now()
+                """UPDATE ideas SET data = data || %s::jsonb, updated_at = now()
                    WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
-                (Jsonb({**memo.model_dump(), "run_id": ctx.run_id}), idea_id),
+                (Jsonb(patch), idea_id),
             ).rowcount
         return f"승인되어 검증 메모를 저장함: idea_id={idea_id}" if n else f"저장 실패: idea_id {idea_id} 없음"
 
@@ -204,5 +208,3 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
 
     return {"explore": [propose_idea], "validate": [save_memo], "watch": [propose_memo_update]}.get(task, [])
 
-
-APPROVAL_TOOL_NAMES = frozenset({"propose_idea", "save_memo", "propose_memo_update"})

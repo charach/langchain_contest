@@ -259,3 +259,12 @@ def test_watch_match_and_memo_patch(setup):
         patch = c.execute("SELECT data->'memo_updates'->0->>'memo_patch' FROM ideas WHERE id = 1").fetchone()[0]
         action = c.execute("SELECT action FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()[0]
     assert patch == "H4 반박" and action == "memo_patch"
+
+
+def test_chat_model_drops_thinking_bound_to_old_tools():
+    # 승인을 기다리는 사이 도구 목록이 바뀌어도 이어 가게: 다른 대화에 묶인 thinking 블록은 버린다
+    # (2026-12-11 검증 4건이 이 400으로 오류). 베타 헤더가 없으면 block_binding 필드가 400이다
+    from idea_radar import config
+    m = build.chat_model(config.load(), "validate")
+    assert m.thinking["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+    assert build.THINKING_BINDING_BETA in m.betas

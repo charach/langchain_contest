@@ -52,7 +52,7 @@
 
   {% set used = (spent / weekly * 100) if weekly else 0 %}
   <a class="side-sec" href="/runs#budget" title="최근 7일 사용 / 주간 예산">
-    <div class="side-budget"><span class="cap">이번 주 예산</span><span class="mono">{{ spent | usd }} <span>/ {{ weekly | usd(0) }}</span></span></div>
+    <div class="side-budget"><span class="cap" title="예산 장치는 달력 주가 아니라 최근 7일 사용액을 본다">최근 7일 예산</span><span class="mono">{{ spent | usd }} <span>/ {{ weekly | usd(0) }}</span></span></div>
     <div class="side-meter" role="img" aria-label="주간 예산 {{ '%.1f' | format(used) }}% 사용"><span class="{{ 'drop' if used > 100 else ('cond' if used > 80 else '') }}" style="width: {{ '%.1f' | format([used, 100] | min) }}%"></span></div>
     {% if used > 100 %}<span class="side-over">한도를 넘었다</span>{% elif used > 80 %}<span class="side-over">80%를 넘었다</span>{% endif %}
   </a>

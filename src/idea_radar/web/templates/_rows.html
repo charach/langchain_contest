@@ -69,7 +69,7 @@
             <td class="nowrap">{{ r.category }}</td>
             <td>{{ r.theme or '—' }}</td>
             <td class="nowrap" title="{{ r.country }}">{{ r.country | country }}</td>
-            <td class="nowrap small">{{ r.round or '—' }}{% if r.amount_usd %} · ${{ '{:,.1f}'.format(r.amount_usd / 1e6) }}M{% endif %}</td>
+            <td class="nowrap small">{{ r.round or '—' }}{% if r.amount_usd %} · {{ r.amount_usd | amount }}{% endif %}</td>
             <td class="mono small nowrap">{{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</td>
           </tr>
 {% endmacro %}

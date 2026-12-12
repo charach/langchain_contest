@@ -20,6 +20,20 @@ MIN_TERM_RATIO = 0.6      # 검색어 단어 중 이 비율 이상이 맞아야 
 MAX_WATCH_PER_IDEA = 3    # 한 번에 아이디어 하나당 감시 이벤트 상한
 
 
+def register_manual_idea(conn: psycopg.Connection, fields: dict, via: str | None = None) -> int:
+    """직접 등록 (웹 [직접 등록]·텔레그램): manual 아이디어 + 검증 대기 이벤트. 분석은 부른 쪽이 돌린다.
+    에이전트 도구가 아니라 사람이 쓰는 경로다."""
+    data, reason = dict(fields), {"reason": "manual"}
+    if via:
+        data["via"] = reason["via"] = via
+    with conn.transaction():
+        idea_id = conn.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
+                               (Jsonb(data),)).fetchone()[0]
+        conn.execute("INSERT INTO events (kind, idea_id, status, data) VALUES ('validate', %s, 'pending', %s)",
+                     (idea_id, Jsonb(reason)))
+    return idea_id
+
+
 def match_watch(conn: psycopg.Connection, since_days: int = 14) -> list[tuple[int, int]]:
     """최근 since_days 안에 처음 본 회사 × 감시 키워드가 있는 아이디어 → watch 이벤트 (이미 있으면 건너뜀)."""
     ideas = conn.execute(

@@ -243,7 +243,7 @@ def get_my_profile(conn: psycopg.Connection) -> dict:
 
 
 def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
-    """이전 카드·침묵·보류, 넘긴 카드, 거절한 후보·제안, 닫은 겹침."""
+    """이전 카드·침묵·보류, 카드에 한 반응(넘기기·이미 앎·북마크), 사람이 거절한 제안."""
     runs = _cur(conn).execute(
         """
         SELECT r.id AS run_id, r.action, r.started_at, e.company_id, c.display_name,
@@ -263,9 +263,14 @@ def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
     ).fetchall()
     rejected = _cur(conn).execute(
         """
-        SELECT a.id AS action_id, a.kind, a.decided_at, a.data->'proposal'->>'title' AS title,
-               a.data->>'reason' AS reason
-        FROM agent_actions a WHERE a.status = 'rejected' ORDER BY a.decided_at DESC LIMIT %s
+        SELECT a.id AS action_id, a.kind, a.decided_at,
+               coalesce(a.data->'args'->'card'->'idea_draft'->>'title', i.data->>'title') AS title,
+               a.data->'decision'->>'message' AS reason
+        FROM agent_actions a
+        LEFT JOIN ideas i ON i.id = (a.data->'args'->>'idea_id')::bigint
+        -- 사람이 거절한 것만 (서버 자동 거절은 형식·근거 오류라 취향이 아니다)
+        WHERE a.status = 'rejected' AND a.data->'auto_decision' IS NULL
+        ORDER BY a.decided_at DESC LIMIT %s
         """,
         (limit,),
     ).fetchall()
@@ -277,13 +282,6 @@ def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
 
 
 # ── 운영 ──
-
-def get_event(conn: psycopg.Connection, event_id: int) -> dict:
-    e = _cur(conn).execute("SELECT * FROM events WHERE id = %s", (event_id,)).fetchone()
-    if not e:
-        return {"error": f"event_id {event_id} 없음"}
-    return _jsonable({k: e[k] for k in ("id", "kind", "company_id", "idea_id", "status", "created_at", "data")})
-
 
 def get_coverage(conn: psycopg.Connection) -> dict:
     """가장 최근 회차의 수집 실패·확인 불가 소스."""

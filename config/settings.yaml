@@ -10,7 +10,6 @@ max_tier: 3                  # 이 tier 이하만 수집
 kr_index_max_tier: 2         # KR 소스는 한국 비교 인덱스로만 쓰고 LLM을 거치지 않는다
 
 cycle:
-  week_starts: mon
   window_days: 7             # 처리 범위: 처음 들어온 시각(fetched_at)이 최근 7일인 new 항목
   max_age_days: 30           # 게시일이 들어온 시각보다 30일 넘게 이른 글은 옛 글로 보고 보관만
 
@@ -41,7 +40,6 @@ hackathon:
   require_prize: true
   min_registrants: 200
   min_prize_usd: 10000
-  winners_wait_days: 45
 
 llm:
   weekly_budget_usd: 15      # 배치 + 에이전트 합계. PLAN §3 추정(주 $10–13)에 여유를 둔 값
@@ -114,9 +112,6 @@ db:
 
 go_ledger:                   # Go 레이더 장부 사본 (Mac mini에서 읽기 전용으로 덤프해 복원한 DB). import-go가 읽는다
   dsn: "postgres:///go_ledger?host=/tmp"
-
-paths:
-  data_dir: data
 
 telegram:                    # DESIGN §2 ⑤ — 키(TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID)가 있을 때만 serve가 돈다
   enabled: true

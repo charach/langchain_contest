@@ -34,12 +34,21 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 _ACCEPT_LANGUAGE = "en,ko;q=0.8,ja;q=0.6,*;q=0.5"
 
 
+_SECRET_PARAM = re.compile(r"([?&](?:servicekey|api_key|apikey|key|token|access_token)=)[^&#\s]*", re.I)
+
+
+def redact(text: str) -> str:
+    """URL 쿼리의 키 값을 가린다. 공식 API 키(KIPRIS ServiceKey, OpenAlex api_key)가 쿼리에 들어가므로
+    오류 문장에 남기면 에이전트 도구 결과·체크포인트·trace로 키가 새어 나간다."""
+    return _SECRET_PARAM.sub(r"\1***", text)
+
+
 class EgressError(Exception):
-    """egress 오류의 공통 부모. url·status(있으면)를 담는다."""
+    """egress 오류의 공통 부모. url·status(있으면)를 담는다. 문장과 url의 키 값은 가린다."""
 
     def __init__(self, message: str, *, url: str | None = None, status: int | None = None):
-        super().__init__(message)
-        self.url = url
+        super().__init__(redact(message))
+        self.url = redact(url) if url else url
         self.status = status
 
 

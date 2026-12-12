@@ -96,7 +96,8 @@ ROWS = [
     row("broken", feed_url="https://broken.example.com/feed"),
     row("sm", fetch_type="crawl", adapter="news_sitemap"),
     row("prize", fetch_type="crawl", signal="pitch_winner", adapter="annual_winners_page"),
-    row("lablab-ai", fetch_type="crawl", signal="hackathon_winner", adapter="lablab"),
+    {**row("lablab-ai", fetch_type="crawl", signal="hackathon_winner", adapter="lablab"),
+     "url": "https://lablab.build/ai-hackathons"},
     row("nocfg", fetch_type="crawl", signal="pitch_winner", adapter="annual_winners_page"),
     {**row("denied", feed_url="https://alpha.example.com/feed"), "permission": "denied"},
 ]
@@ -104,7 +105,7 @@ ADAPTERS = {
     "sm": {"url": "https://sm.example.cn/news-sitemap.xml"},
     "prize": {"event": "Example Prize", "pages": {YEAR: "https://prize.example.org/winners",
                                                    "2001": "https://prize.example.org/old"}},
-    "lablab-ai": {"positions": ["WINNERS", "TOP_2", "TOP_3"]},
+    "lablab-ai": {"positions": ["WINNERS", "TOP_2", "TOP_3"], "winners_url": "https://lablab.build/apps/recent-winners"},
     "nocfg": {"pages": {}},
 }
 RAW = {
