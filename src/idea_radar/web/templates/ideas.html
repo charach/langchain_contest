@@ -32,6 +32,8 @@
       <a class="btn sm" href="#edit">고치기</a>
       {% if not d.candidate or idea.active %}
       <form method="post" action="/ideas/{{ idea.id }}/archive" class="inline">
+        {% if idea.active %}<input name="note" class="react-note" maxlength="200" placeholder="보관 이유 (선택)"
+               title="이유를 적으면 이력에 남고, 같은 이유가 쌓이면 취향 메모 규칙이 된다">{% endif %}
         <button class="btn sm ghost" title="{{ '감시·탐색 기준에서 뺀다' if idea.active else '다시 감시·탐색 기준에 넣는다' }}">{{ '보관' if idea.active else '되살리기' }}</button>
       </form>
       {% endif %}

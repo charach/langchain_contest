@@ -118,7 +118,7 @@ def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]
 
     @tool
     def get_history() -> str:
-        """이전 카드·침묵·보류, 넘긴 카드, 거절한 후보·제안, 닫은 겹침. 예전에 넘긴 것과 비슷하면 침묵한다."""
+        """이전 카드·침묵·보류, 넘긴 카드와 보관한 아이디어(이름·사용자가 적은 이유), 거절한 제안. 예전에 넘긴 것과 비슷하면 침묵한다."""
         with pool.connection() as c:
             return _dump(ledger.get_history(c))
 
@@ -144,6 +144,13 @@ def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]
     return tools
 
 
+def _approved_by(c, run_id: int, kind: str) -> str:
+    """누가 승인했는지 결과 문장에 적는다. 자동 승인인데 에이전트가 "사용자가 승인했다"고 쓰던 것을 막는다 (2026-12-12 실데이터)."""
+    row = c.execute("SELECT data->>'auto_approved' FROM agent_actions WHERE run_id = %s AND kind = %s "
+                    "ORDER BY id DESC LIMIT 1", (run_id, kind)).fetchone()
+    return "서버 검사를 통과해 자동 승인되어" if row and row[0] == "true" else "사용자가 승인해"
+
+
 def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
     """승인 도구. interrupt_on으로 묶여 있어 approve/edit 뒤에만 이 함수가 실행된다.
     기본은 서버가 judge로 검사해 자동 승인한다 (agent.auto_approve). false면 사람이 결정한다."""
@@ -151,7 +158,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
     @tool
     def propose_idea(card: ExploreOutput, runtime: ToolRuntime[Ctx]) -> str:
         """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (사업·아이디어 카드일 때만. 혁신 카드는 부르지 않는다).
-        사용자가 승인하거나 고쳐서 승인하면 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
+        승인되면(기본은 서버 검사를 통과하면 자동 승인, 설정에 따라 사용자 승인) 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
         if card.card_kind == "혁신":
             return "등록하지 않음: 혁신 카드는 참고용이라 제안하지 않는다. propose_idea 없이 최종 출력으로 카드를 내라"
         if card.idea_draft is None:
@@ -176,7 +183,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                 if edited or not covered:
                     c.execute("INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
                               (idea_id, Jsonb({"trigger": "edited" if edited else "approved"})))
-                return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
+                return f"{_approved_by(c, ctx.run_id, 'idea')} 내 아이디어로 등록됨: idea_id={idea_id}"
             idea_id = c.execute(
                 "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
                 (Jsonb({**draft, **kind, "from_run_id": ctx.run_id,
@@ -184,12 +191,13 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
             ).fetchone()[0]
             # 등록된 아이디어는 바로 검증 대기에 넣는다 (DESIGN §2 ③)
             c.execute("INSERT INTO events (kind, idea_id) VALUES ('validate', %s)", (idea_id,))
-        return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
+            who = _approved_by(c, ctx.run_id, "idea")
+        return f"{who} 내 아이디어로 등록됨: idea_id={idea_id}"
 
     @tool
     def propose_memo_update(idea_id: int, change: WatchOutput, runtime: ToolRuntime[Ctx]) -> str:
         """새 회사 때문에 내 아이디어의 검증 메모가 바뀌어야 할 때 변경점을 제안한다 (action이 제안일 때만).
-        사용자가 승인하거나 고쳐서 승인하면 메모에 반영된다. 거절되면 그 사유를 읽고 따른다."""
+        승인되면(기본은 서버 검사를 통과하면 자동 승인, 설정에 따라 사용자 승인) 메모에 반영된다. 거절되면 그 사유를 읽고 따른다."""
         ctx = runtime.context
         entry = {**change.model_dump(), "run_id": ctx.run_id, "event_id": ctx.event_id}
         with pool.connection() as c:
@@ -199,7 +207,8 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                    WHERE id = %s AND active""",
                 (Jsonb([entry]), idea_id),
             ).rowcount
-        return f"승인되어 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
+            who = _approved_by(c, ctx.run_id, "memo_patch")
+        return f"{who} 메모 변경점을 반영함: idea_id={idea_id}" if n else f"반영 실패: idea_id {idea_id} 없음"
 
     # 검증 메모는 승인 도구가 아니라 최종 출력으로 낸다. 서버가 judge로 검사하고 승인되면 apply_memo로 저장한다
     return {"explore": [propose_idea], "watch": [propose_memo_update]}.get(task, [])

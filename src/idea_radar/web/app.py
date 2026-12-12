@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import analysis, budget, config, countries, events, fmt, profile, telegram
+from .. import analysis, budget, config, countries, events, fmt, prefs, profile, telegram
 from ..egress import Egress
 from ..schemas import ExploreOutput, ValidateOutput, WatchOutput
 from . import agentstate, data
@@ -427,7 +427,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                                  (run_id, kind)).rowcount
                 if not gone:
                     c.execute("INSERT INTO decisions (target, target_id, kind, data) VALUES ('card', %s, %s, %s) "
-                              "ON CONFLICT DO NOTHING", (run_id, kind, Jsonb({"note": form.get("note") or None})))
+                              "ON CONFLICT DO NOTHING",
+                              (run_id, kind, Jsonb({"note": " ".join((form.get("note") or "").split())[:200] or None})))
                 return not gone
         added = await run_in_threadpool(work)
         label = REACTIONS[kind]
@@ -618,6 +619,10 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     async def idea_archive(idea_id: int, request: Request):
         """보관 ↔ 되살리기. 보관하면 감시·탐색 기준에서 빠진다 (DESIGN §2 ②)."""
         check_origin(request)
+        # 되살리기 버튼은 칸이 없어 본문 없이 올 수 있다
+        has_form = request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded")
+        form = await read_form(request) if has_form else {}
+        note = " ".join((form.get("note") or "").split())[:200]
 
         def work():
             with conn() as c:
@@ -629,6 +634,12 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                 if not row[0]:   # 보관하면 대기 중인 검증·감시를 끝낸다 (돌아도 start_*가 거절해 실패로만 남는다)
                     c.execute("UPDATE events SET status = 'done', data = data || '{\"cancelled\": \"보관한 아이디어\"}'::jsonb "
                               "WHERE idea_id = %s AND status IN ('pending', 'failed')", (idea_id,))
+                    # 보관 기록: 이유는 이력(get_history)과 취향 정리(prefs)에 쓰인다 (DESIGN §2 ② ⑥)
+                    c.execute("INSERT INTO decisions (target, target_id, kind, data) VALUES ('idea', %s, 'skip', %s) "
+                              "ON CONFLICT (target, target_id, kind) DO UPDATE SET data = EXCLUDED.data, created_at = now()",
+                              (idea_id, Jsonb({"note": note or None})))
+                else:   # 되살리면 보관 기록을 지운다
+                    c.execute("DELETE FROM decisions WHERE target = 'idea' AND target_id = %s AND kind = 'skip'", (idea_id,))
                 return row[0]
         active = await run_in_threadpool(work)
         return _redirect(f"/ideas/{idea_id}", msg="되살림" if active else "보관함. 감시·탐색 기준에서 빠진다")
@@ -739,15 +750,36 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         with conn() as c:
             row = c.execute("SELECT data, updated_at FROM profile WHERE id = 1").fetchone()
             memory_actions = [a for a in data.pending_actions(c) if a["kind"] == "memory"]
-        memory, mem_error = None, None
+            prefs_reasons = prefs.reasons(c, 200)
+            prefs_last = prefs.last_run(c)
+        memory, mem_error, prefs_pending = None, None, []
         try:
             memory = agentstate.read_memory(app.state.inf.store, settings["agent"]["user_id"])
+            prefs_pending = prefs.pending(app.state.inf.store, settings["agent"]["user_id"])
         except Exception as e:  # noqa: BLE001
             mem_error = f"{type(e).__name__}: {e}"[:300]
         return render(request, "profile.html", {
             "profile": (row[0] if row else {}) or {}, "updated_at": row[1] if row else None,
             "fields": profile.FIELDS, "memory": memory, "mem_error": mem_error, "memory_actions": memory_actions,
+            "prefs_reasons": prefs_reasons[:20], "prefs_unseen": sum(1 for r in prefs_reasons if not r["seen"]),
+            "prefs_last": prefs_last, "prefs_pending": prefs_pending,
+            "prefs_min_new": int(settings["prefs"].get("min_new", 2)),
         })
+
+    @app.post("/profile/prefs/{key}")
+    async def prefs_decide(key: str, request: Request):
+        """사람 승인 모드에서 취향 정리가 낸 규칙을 반영하거나 버린다 (DESIGN §2 ⑥)."""
+        check_origin(request)
+        form = await read_form(request)
+        approve = form.get("do") == "approve"
+
+        def work():
+            return prefs.decide_pending(app.state.inf.store, settings["agent"]["user_id"], key, approve)
+        try:
+            line = await run_in_threadpool(work)
+        except ValueError as e:
+            return _redirect("/profile", msg=f"반영하지 않음: {e}")
+        return _redirect("/profile", msg="규칙을 메모에 더했다" if line else "규칙을 버렸다")
 
     @app.post("/profile")
     async def profile_save(request: Request):

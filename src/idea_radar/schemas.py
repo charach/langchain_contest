@@ -125,6 +125,16 @@ class WatchTerms(BaseModel):
     problem: list[str] = Field(description="무엇을 어떻게: 이 아이디어만의 문제·방식 3~6개 (1~3단어)")
 
 
+class PrefRule(BaseModel):
+    rule: str = Field(description="다음 탐색·검증에서 따를 취향 규칙 한 문장 (150자 안)")
+    evidence: list[str] = Field(description="이 규칙의 근거가 된 이유 id 2개 이상 (입력에 나온 D…·A… 그대로)")
+
+
+class PrefsOutput(BaseModel):
+    """취향 정리 (prefs.py): 넘기기·보관·거절 이유에서 반복되는 취향을 규칙으로. 패턴이 없으면 빈 목록."""
+    rules: list[PrefRule] = Field(description="새 규칙 0~2개")
+
+
 class BuildStep(BaseModel):
     goal: str = Field(description="이 단계에서 Claude가 만들 것 (한두 문장)")
     done_when: str = Field(description="끝났다고 볼 기준: 누가 무엇을 할 수 있으면 되는가")

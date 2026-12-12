@@ -322,15 +322,20 @@ def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
     # 보관 ↔ 되살리기. 보관하면 대기 중인 검증이 끝난다
     with psycopg.connect(dsn) as c:
         c.execute("INSERT INTO events (id, kind, idea_id, status) VALUES (8, 'validate', 5, 'pending')")
-    r = client.post("/ideas/5/archive", follow_redirects=False)
+    r = client.post("/ideas/5/archive", data={"note": " 하드웨어가  필요해 혼자 못 함 "}, follow_redirects=False)
     assert r.status_code == 303
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is False
+        # 보관 이유는 이력·취향 정리에 쓰인다
+        assert c.execute("SELECT data->>'note' FROM decisions WHERE target = 'idea' AND target_id = 5 "
+                         "AND kind = 'skip'").fetchone()[0] == "하드웨어가 필요해 혼자 못 함"
         assert c.execute("SELECT status, data->>'cancelled' FROM events WHERE id = 8").fetchone() == ("done", "보관한 아이디어")
     assert "되살리기" in client.get("/ideas/5").text and "보관됨" in client.get("/ideas").text
+    assert "하드웨어가 필요해 혼자 못 함" in client.get("/profile").text       # 취향 정리를 기다리는 이유
     client.post("/ideas/5/archive")
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is True
+        assert c.execute("SELECT count(*) FROM decisions WHERE target = 'idea'").fetchone()[0] == 0
 
 
 def test_long_lists_page_and_infinite_scroll(web):

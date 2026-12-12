@@ -733,3 +733,6 @@ tr.more-row td { border-bottom: 0; }
 
 /* Claude 작업 지시서 */
 .brief-md { width: 100%; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); resize: vertical; }
+
+/* 넘기기·보관 이유 한 줄 (취향 정리 입력) */
+.react-note { width: 11em; font-size: .85em; padding: 2px 6px; }

@@ -155,7 +155,7 @@ def test_explore_auto_approve(setup):
     assert action == "card" and proposed == 0
     assert ideas == [("agent", True, "false", "AI 비용 대시보드")]   # 바로 내 아이디어가 된다
     assert ev == 1                                                    # 검증은 한 번만 대기에 들어간다
-    assert "승인되어 내 아이디어로 등록됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
+    assert "자동 승인되어 내 아이디어로 등록됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
 
 
 def test_explore_silent_proposal_is_rejected_and_run_stays_silent(setup):
@@ -304,6 +304,8 @@ def test_watch_match_and_memo_patch(setup):
         patch = c.execute("SELECT data->'memo_updates'->0->>'memo_patch' FROM ideas WHERE id = 1").fetchone()[0]
         action = c.execute("SELECT action FROM agent_runs ORDER BY id DESC LIMIT 1").fetchone()[0]
     assert patch == "H4 반박" and action == "memo_patch"
+    # 사람 승인 모드에서 승인하면 도구 결과도 그렇게 말한다 (자동 승인을 "사용자가 승인"이라 쓰던 것)
+    assert "사용자가 승인해 메모 변경점을 반영함" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
 
 
 def test_chat_model_drops_thinking_bound_to_old_tools():

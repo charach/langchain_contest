@@ -255,16 +255,59 @@ def judge_memory(conn: psycopg.Connection, tool: str, args: dict, run_id: int) -
     if len(titles) > (1 if tool == "write_file" else 0):
         res.fail("제목 줄은 새 파일에서만 한 줄 쓴다")
     for ln in rules:
-        if not ln.startswith("- "):
-            res.fail("규칙 줄은 '- '로 시작한다")
-        if "근거:" not in ln:
-            res.fail("규칙 줄에 (근거: 넘긴 카드·거절 사유 요약)이 없다")
-        if len(ln) > MEMORY_RULE_MAX_CHARS:
-            res.fail(f"규칙 줄이 {MEMORY_RULE_MAX_CHARS}자를 넘는다")
-    for ln in added:
+        for err in memory_line_errors(ln):
+            res.fail(err)
+    for ln in titles:
         if _MEMORY_FORBIDDEN.search(ln):
             res.fail("메모에 링크·태그·코드 블록을 넣지 않는다")
     return res
+
+
+def memory_line_errors(ln: str) -> list[str]:
+    """취향 메모 규칙 한 줄의 형식 (에이전트 쓰기와 취향 정리가 같이 쓴다)."""
+    errs = []
+    if not ln.startswith("- "):
+        errs.append("규칙 줄은 '- '로 시작한다")
+    if "근거:" not in ln:
+        errs.append("규칙 줄에 (근거: 넘긴 카드·거절 사유 요약)이 없다")
+    if len(ln) > MEMORY_RULE_MAX_CHARS:
+        errs.append(f"규칙 줄이 {MEMORY_RULE_MAX_CHARS}자를 넘는다")
+    if _MEMORY_FORBIDDEN.search(ln):
+        errs.append("메모에 링크·태그·코드 블록을 넣지 않는다")
+    return errs
+
+
+def check_prefs(rules: list[dict], reason_ids: set[str], memory: str) -> tuple[list[dict], list[str]]:
+    """취향 정리가 낸 규칙 검사 (DESIGN §2 ⑥). 통과한 규칙만 줄로 만들어 돌려준다: ([{line, rule, evidence}], 버린 사유).
+    근거 id는 입력에 있고 서로 다르며 2개 이상. 이미 메모에 있는 규칙·같은 출력 안의 중복은 버린다. 메모 전체 4000자 안."""
+    kept: list[dict] = []
+    dropped: list[str] = []
+    have = {normalize(ln.split("(근거:")[0].lstrip("- ")) for ln in memory.splitlines() if ln.strip().startswith("- ")}
+    total = len(memory)
+    for r in rules:
+        rule = " ".join(str(r.get("rule") or "").split()).rstrip(".")
+        ev = list(dict.fromkeys(str(e).strip() for e in r.get("evidence") or [] if str(e).strip()))
+        why = None
+        if not rule:
+            why = "규칙이 비었다"
+        elif bad := [e for e in ev if e not in reason_ids]:
+            why = f"입력에 없는 근거 id {bad}"
+        elif len(ev) < 2:
+            why = "근거 이유가 2개 미만"
+        elif normalize(rule) in have:
+            why = "이미 메모에 있는 규칙"
+        line = f"- {rule} (근거: {', '.join(ev)})"
+        if why is None and (errs := memory_line_errors(line)):
+            why = "; ".join(errs)
+        if why is None and total + len(line) + 1 > MEMORY_MAX_CHARS:
+            why = f"메모가 {MEMORY_MAX_CHARS}자를 넘는다"
+        if why:
+            dropped.append(f"{rule[:40]}: {why}")
+            continue
+        have.add(normalize(rule))
+        total += len(line) + 1
+        kept.append({"line": line, "rule": rule, "evidence": ev})
+    return kept, dropped
 
 
 def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_id: int | None,

@@ -311,6 +311,27 @@ def cmd_brief(settings: config.Settings, args: argparse.Namespace) -> int:
     return 1 if failed and not ok else 0
 
 
+def cmd_prefs(settings: config.Settings, args: argparse.Namespace) -> int:
+    """취향 정리 (DESIGN §2 ⑥). 정리하지 않은 넘기기·보관·거절 이유가 prefs.min_new건 이상이면 Sonnet 1회."""
+    from . import prefs
+    from .agent.build import infra
+    with infra(settings) as inf, db.connect(settings.dsn, autocommit=True) as conn:
+        out = prefs.run(conn, settings, inf.store, force=getattr(args, "force", False))
+    if "skipped" in out:
+        print(f"취향 정리 건너뜀: {out['skipped']}")
+        return 0
+    print(f"취향 정리 (${out['cost_usd']:.3f}, 이유 {len(out['reasons'])}건 중 새 것 {len(out['new'])}건)")
+    for ln in out["added"]:
+        print(f"  메모에 더함: {ln}")
+    for ln in out["pending"]:
+        print(f"  반영 대기 (프로필 화면): {ln}")
+    for d in out["dropped"]:
+        print(f"  버림: {d}")
+    if not (out["added"] or out["pending"] or out["dropped"]):
+        print("  반복되는 패턴 없음")
+    return 0
+
+
 def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> int:
     """배치·대기 건수 (API를 부르지 않는다)."""
     with db.connect(settings.dsn) as conn:
@@ -344,7 +365,7 @@ def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
-    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 검색어 → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 → 작업 지시서.
+    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 검색어 → 감시 매칭 → 취향 정리 → 에이전트 이벤트 → 아이디어 분석 → 작업 지시서.
     한 프로세스에서 순서대로 돌리므로 수집 중인 기사를 A단계가 가져가는 일이 없다. 각 단계는 주간 예산을 거친다."""
     ns = argparse.Namespace
     steps = []
@@ -353,6 +374,7 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
     steps.append(("배치", cmd_pipeline_run, ns()))
     steps.append(("감시 검색어", cmd_watch_terms, ns(idea_id=None, limit=None)))
     steps.append(("감시 매칭", cmd_match_watch, ns(days=None)))
+    steps.append(("취향 정리", cmd_prefs, ns(force=False)))
     if not args.no_agent:
         steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
     steps.append(("아이디어 분석", cmd_analyze, ns(idea_id=None, limit=None)))
@@ -440,6 +462,7 @@ COMMANDS = {
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
     "validate": (cmd_validate, "내 아이디어 1개로 검증 에이전트를 돌린다 (주간 예산 확인 후)"),
     "match-watch": (cmd_match_watch, "아이디어의 감시 검색어로 최근 회사 중 감시 대상을 골라 이벤트를 만든다 (LLM 없음)"),
+    "prefs": (cmd_prefs, "취향 정리: 넘기기·보관·거절 이유에서 반복되는 취향을 규칙으로 취향 메모에 더한다 (새 이유 2건 이상일 때 Sonnet 1회)"),
     "watch-terms": (cmd_watch_terms, "검증 메모로 한국어 감시 검색어를 쓴다 (Haiku). 기본은 없거나 낡은 것, idea_id를 주면 그 아이디어"),
     "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트를 처리한다 (주간 예산 안에서)"),
     "retry-failed": (cmd_retry_failed, "오류로 실패한 에이전트 이벤트를 대기로 되돌린다 (새 thread로 다시 돈다)"),
@@ -508,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("analyze", "brief", "watch-terms"):
             p.add_argument("idea_id", type=int, nargs="?")
             p.add_argument("--limit", type=int, help="최대 건수 (기본: settings.yaml analysis·brief의 cycle_limit)")
+        if name == "prefs":
+            p.add_argument("--force", action="store_true", help="새 이유가 1건이어도 돈다")
         if name == "digest":
             p.add_argument("--send", action="store_true", help="텔레그램으로 보내고 이번 주로 기록한다")
         if name == "themes":

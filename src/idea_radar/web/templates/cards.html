@@ -9,6 +9,8 @@
       {% set on = k in run.reactions %}
       <form method="post" action="/cards/{{ run.run_id }}/react" class="inline" data-react="{{ k }}">
         <input type="hidden" name="kind" value="{{ k }}"><input type="hidden" name="next" value="{{ next }}">
+        {% if k == 'skip' and not on %}<input name="note" class="react-note" maxlength="200" placeholder="넘기는 이유 (선택)"
+               title="이유를 적으면 이력에 남고, 같은 이유가 쌓이면 취향 메모 규칙이 된다">{% endif %}
         <button class="btn ghost" aria-pressed="{{ 'true' if on else 'false' }}"
                 title="{{ label }}{{ ' · 다시 누르면 지운다' if on }}">{% if k == 'bookmark' and on %}북마크됨{% else %}{{ label }}{% endif %}{% if k == 'skip' %} <kbd>s</kbd>{% elif k == 'bookmark' %} <kbd>b</kbd>{% endif %}</button>
       </form>

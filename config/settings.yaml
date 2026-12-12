@@ -116,6 +116,15 @@ brief:
   estimate_usd: 0.05         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
   cycle_limit: 10            # 회차마다 채우는 최대 건수 (지시서가 없거나 메모가 바뀐 아이디어)
 
+prefs:                       # 취향 정리 (DESIGN §2 ⑥): 넘기기·보관·거절 이유 → 취향 메모 규칙
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 3000
+  estimate_usd: 0.03
+  min_new: 2                 # 아직 정리하지 않은 이유가 이만큼 쌓이면 돈다
+  max_rules: 2               # 한 번에 더하는 규칙 수 상한
+  max_reasons: 40            # 입력으로 주는 최근 이유 수 (정리한 것 포함)
+
 # 단가 (USD / 100만 토큰, 2026-12-10 claude-api 스킬 기준). 캐시 쓰기는 5분 1.25배·1시간 2배, 읽기는 아래 값
 pricing:
   claude-sonnet-5-5: {input: 2.0, output: 10.0, cache_read: 0.10}

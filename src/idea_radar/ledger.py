@@ -244,7 +244,7 @@ def get_my_profile(conn: psycopg.Connection) -> dict:
 
 
 def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
-    """이전 카드·침묵·보류, 카드에 한 반응(넘기기·이미 앎·북마크), 사람이 거절한 제안."""
+    """이전 카드·침묵·보류, 카드에 한 반응(넘기기·이미 앎·북마크)과 아이디어 보관(이름·적은 이유), 사람이 거절한 제안."""
     runs = _cur(conn).execute(
         """
         SELECT r.id AS run_id, r.action, r.started_at, e.company_id, c.display_name,
@@ -257,8 +257,14 @@ def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
     ).fetchall()
     skipped = _cur(conn).execute(
         """
-        SELECT d.target, d.target_id, d.kind, d.created_at, d.data->>'note' AS note
-        FROM decisions d ORDER BY d.created_at DESC LIMIT %s
+        SELECT d.target, d.target_id, d.kind, d.created_at, d.data->>'note' AS note,
+               CASE d.target WHEN 'card' THEN c.display_name WHEN 'idea' THEN i.data->>'title' END AS name
+        FROM decisions d
+        LEFT JOIN agent_runs r ON d.target = 'card' AND r.id = d.target_id
+        LEFT JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id
+        LEFT JOIN ideas i ON d.target = 'idea' AND i.id = d.target_id
+        ORDER BY d.created_at DESC LIMIT %s
         """,
         (limit,),
     ).fetchall()
