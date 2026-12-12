@@ -19,6 +19,9 @@ services:
     environment:
       IDEA_RADAR_DSN: postgresql://radar:radar@db:5432/idea_radar
       IDEA_RADAR_SECRETS_FILE: /run/secrets.env
+      # 키는 환경 변수로 줘도 된다 (키 파일보다 먼저). 비어 있으면 무시한다
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
     volumes:
       - ${IDEA_RADAR_SECRETS_FILE:-./config/no-secrets.env}:/run/secrets.env:ro
       - ./data:/app/data

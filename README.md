@@ -52,10 +52,16 @@ uv run pytest
 ## 재현 (심사용)
 
 ```sh
-make replay                   # 예제 장부로 시나리오를 실제 API로 실행 (ANTHROPIC_API_KEY, 약 $1~2)
+export ANTHROPIC_API_KEY=sk-ant-...   # 또는 IDEA_RADAR_SECRETS_FILE=KEY=VALUE 키 파일 경로
+
+make replay                   # 예제 장부로 시나리오를 실제 API로 실행 (약 $1~2)
+
 docker compose up -d --build  # postgres:18 + 웹 화면 (http://localhost:8000)
-make docker-replay            # 컨테이너 안에서 같은 시나리오 (IDEA_RADAR_SECRETS_FILE=키 파일 경로)
+make docker-replay            # 컨테이너 안에서 같은 시나리오. 끝나면 웹 화면에서 결과를 본다
+make docker-reset             # 컨테이너 DB를 비운다 (시나리오를 처음부터 다시 돌릴 때)
 ```
+
+모델은 `claude-sonnet-5-5`(에이전트·분석·B·C단계)와 `claude-haiku-5-5`(A단계·감시 키워드)를 쓴다. 키의 조직에서 웹 검색이 켜져 있어야 검증 메모의 웹 근거가 나온다.
 
 시나리오(`examples/scenario.yaml`)는 카드 → 검증 메모 → 침묵(관심 없음) → 보류(정보 부족) → 승인 거절(사람 승인 모드) → 감시 순서로, 실행 기록에 행동·침묵·보류·승인 거절이 모두 남는다.
 `examples/ledger.json`은 회사 252곳의 예제 장부다 (수집을 허가한 소스만). 기사 원문은 넣지 않았다 (제목·링크·짧은 인용만).

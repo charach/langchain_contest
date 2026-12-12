@@ -64,12 +64,17 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
     from .agent.runner import Runner
 
     steps = yaml.safe_load((scenario or SCENARIO).read_text(encoding="utf-8"))["steps"]
+    # DB를 건드리기 전에 키부터 본다 (키 없이 반쯤 돌고 예제만 남는 일을 막는다)
+    if not settings.secret("ANTHROPIC_API_KEY"):
+        raise SystemExit("ANTHROPIC_API_KEY가 없다. 환경 변수로 주거나 (export ANTHROPIC_API_KEY=...) "
+                         "KEY=VALUE 키 파일 경로를 IDEA_RADAR_SECRETS_FILE로 준다. DB는 건드리지 않았다.")
     main_dsn = settings.dsn
     if here:
         with db.connect(settings.dsn) as conn:
             db.migrate(conn)
             if conn.execute("SELECT count(*) FROM companies").fetchone()[0]:
-                raise SystemExit("--here는 빈 DB에서만 쓴다 (companies가 이미 있다)")
+                raise SystemExit("--here는 빈 DB에서만 쓴다 (이미 예제나 데이터가 있다). "
+                                 "docker에서 처음부터 다시 돌리려면: make docker-reset && make docker-replay")
     else:
         settings = fresh_settings(settings)
     log(f"예제 장부: {prepare(settings)}")
