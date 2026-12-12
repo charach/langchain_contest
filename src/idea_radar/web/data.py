@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from .. import fmt, judge, ledger
+from .. import countries, fmt, judge, ledger
 from .. import analysis as idea_analysis_mod   # 이 모듈의 analysis() 화면 함수와 이름이 겹친다
 
 ACTION_LABEL = {
@@ -692,6 +692,313 @@ def _stages(rows: list[dict], cat_order: list[str]) -> dict:
     return {"rows": out, "order": STAGE_ORDER}
 
 
+# ── 인사이트 분석 (2026-12-12 사용자 요청: 단순 분포를 넘어 "무엇을 할까"에 답하는 분석) ──
+
+KR_KNOWN = ("있음", "비슷함", "없음")
+PRIOR_STRENGTH = 4       # 한국 공백률 수축의 사전 강도 (가상의 회사 수). 표본이 작은 주제가 끝으로 튀지 않게
+Z80 = 1.2816             # 80% 구간
+
+
+def _opportunity(rows: list[dict], info: dict) -> dict | None:
+    """기회 지도: 주제마다 해외에서 투자받은 회사 수(x)와 한국 공백률(y, 한국 비교에서 '없음' 비율).
+    공백률은 전체 비율을 사전으로 한 베타-이항 수축 평균이고, 80% 구간은 정규 근사다 (표본이 작아 구간을 꼭 같이 본다).
+    주제가 없으면 산업으로 묶는다. 회사 3곳 이상·한국 비교 2곳 이상인 묶음만."""
+    import math
+    import statistics
+    use_theme = any(r["theme_id"] is not None for r in rows)
+    key = "theme_id" if use_theme else "category"
+    known = [r for r in rows if r["kr_similar"] in KR_KNOWN]
+    if len(known) < 10:
+        return None
+    p0 = sum(r["kr_similar"] == "없음" for r in known) / len(known)
+    a0, b0 = p0 * PRIOR_STRENGTH, (1 - p0) * PRIOR_STRENGTH
+    groups: dict[Any, list[dict]] = {}
+    for r in rows:
+        if r[key] is not None:
+            groups.setdefault(r[key], []).append(r)
+    pts = []
+    for g, rs in groups.items():
+        name = info.get(g, {}).get("name", "?") if use_theme else g
+        if name == "기타" or len(rs) < 3:
+            continue
+        kk = [r for r in rs if r["kr_similar"] in KR_KNOWN]
+        if len(kk) < 2:
+            continue
+        none = sum(r["kr_similar"] == "없음" for r in kk)
+        sim = sum(r["kr_similar"] == "비슷함" for r in kk)
+        n_post = len(kk) + PRIOR_STRENGTH
+        mean = (none + a0) / n_post
+        half = Z80 * math.sqrt(mean * (1 - mean) / (n_post + 1))
+        amts = [r["amount_usd"] for r in rs if r["amount_usd"]]
+        pts.append({"id": g, "name": name, "n": len(rs), "checked": len(kk), "none": none, "similar": sim,
+                    "raw": none / len(kk), "gap": mean, "lo": max(0.0, mean - half), "hi": min(1.0, mean + half),
+                    "rec": sum(r["rec"] == "추천" for r in rs),
+                    "median_amount": statistics.median(amts) if amts else None})
+    if len(pts) < 3:
+        return None
+    x_mid = statistics.median(p["n"] for p in pts)
+    x_max = max(p["n"] for p in pts) * 1.08
+    y_max = min(1.0, max(p["hi"] for p in pts) * 1.1) or 1.0
+    W, H, L, R, T, B = 960, 380, 48, 20, 22, 40          # SVG 좌표 (viewBox). 화면 폭에 맞춰 늘어나므로 넓게 잡는다
+    sx = lambda v: L + v / x_max * (W - L - R)            # noqa: E731
+    sy = lambda v: T + (1 - v / y_max) * (H - T - B)      # noqa: E731
+    for p in pts:
+        p.update(cx=sx(p["n"]), cy=sy(p["gap"]), ylo=sy(p["lo"]), yhi=sy(p["hi"]),
+                 quad=p["n"] >= x_mid and p["gap"] >= p0)
+    # 기회 점수: 공백률 하한(보수적)이 전체 비율보다 얼마나 높은가 × 회사 수의 로그 (많이 투자받는 주제에 가중)
+    for p in pts:
+        p["score"] = (p["lo"] - p0) + 0.15 * math.log1p(p["n"])
+    top = sorted(pts, key=lambda p: -p["score"])
+    # 이름표: 전체 공백률보다 높은 점과 회사가 가장 많은 3곳을 점수 순으로 최대 8개, 이미 붙인 이름표와 겹치면 건너뛴다
+    big = {id(p) for p in sorted(pts, key=lambda p: -p["n"])[:3]}
+    placed: list[tuple[float, float]] = []
+    for p in top:
+        p["label"] = False
+        if len(placed) >= 8 or not (p["gap"] >= p0 or id(p) in big):
+            continue
+        if any(abs(p["cy"] - y) < 16 and abs(p["cx"] - x) < 150 for x, y in placed):
+            continue
+        p["label"] = True
+        placed.append((p["cx"], p["cy"]))
+    step = 0.1 if y_max <= 0.6 else 0.2
+    yticks = [{"v": f"{t * 100:.0f}%", "y": sy(t)} for t in [i * step for i in range(int(y_max / step) + 1)]]
+    xstep = 5 if x_max <= 40 else 10
+    xticks = [{"v": t, "x": sx(t)} for t in range(0, int(x_max) + 1, xstep)]
+    return {"points": sorted(pts, key=lambda p: -p["n"]), "top": top[:5], "p0": p0, "x_mid": x_mid,
+            "by": "주제" if use_theme else "산업", "key": "theme" if use_theme else "category",
+            "w": W, "h": H, "l": L, "r": W - R, "t": T, "b": H - B, "y_p0": sy(p0), "x_m": sx(x_mid),
+            "yticks": yticks, "xticks": xticks, "n_known": len(known)}
+
+
+def _outliers(rows: list[dict]) -> dict | None:
+    """같은 투자 단계 안에서 유독 큰 라운드. 단계마다 로그 금액의 중앙값·MAD로 로버스트 z를 구한다
+    (평균·표준편차는 큰 라운드 몇 건에 끌려가서 이상치를 가린다). z ≥ 1.5를 이상치로 본다."""
+    import math
+    import statistics
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        st = _stage_of(r["round_key"])
+        if r["amount_usd"] and r["amount_usd"] > 0 and st != "other":
+            by.setdefault(st, []).append(r)
+    stages, found = [], []
+    for st, lab in STAGE_ORDER:
+        rs = by.get(st) or []
+        if len(rs) < 5:
+            continue
+        logs = [math.log10(r["amount_usd"]) for r in rs]
+        med = statistics.median(logs)
+        mad = statistics.median(abs(x - med) for x in logs) * 1.4826 or 0.15
+        pts = []
+        for r, x in zip(rs, logs):
+            z = (x - med) / mad
+            pt = {"id": r["id"], "name": r["display_name"], "amount": r["amount_usd"], "z": z,
+                  "ratio": 10 ** (x - med), "category": r["category"], "one_liner": r["one_liner"],
+                  "out": z >= 1.5, "stage": lab, "jitter": ((r["id"] * 2654435761) % 1000) / 1000 - 0.5}
+            pts.append(pt)
+            if pt["out"]:
+                found.append(pt)
+        stages.append({"key": st, "label": lab, "n": len(rs), "median": 10 ** med, "points": pts})
+    if not stages:
+        return None
+    vals = [p["amount"] for s in stages for p in s["points"]]
+    lo = 10 ** math.floor(math.log10(min(vals)))
+    hi = 10 ** math.ceil(math.log10(max(vals)))
+    a, b = math.log10(lo), math.log10(max(hi, lo * 10))
+    pos = lambda v: (math.log10(v) - a) / (b - a)  # noqa: E731
+    for s in stages:
+        s["mf"] = pos(s["median"])
+        for p in s["points"]:
+            p["f"] = pos(p["amount"])
+    ticks, t = [], lo
+    while t <= 10 ** b * 1.0001:
+        ticks.append({"v": _tick(t), "f": pos(t)})
+        t *= 10
+    found.sort(key=lambda p: -p["z"])
+    return {"stages": stages, "ticks": ticks, "top": found[:8], "n_out": len(found)}
+
+
+def _hyper_tail(k: int, n: int, K: int, N: int) -> float:
+    """초기하 분포 위쪽 꼬리 P(X ≥ k): 전체 N곳 중 산업 K곳, 나라 n곳을 뽑을 때 그 산업이 k곳 이상일 확률."""
+    from math import comb
+    total = comb(N, n)
+    return sum(comb(K, i) * comb(N - K, n - i) for i in range(k, min(n, K) + 1)) / total if total else 1.0
+
+
+def _specialization(rows: list[dict]) -> dict | None:
+    """나라별 특화: 나라 안 산업 비중 ÷ 전체 산업 비중(입지계수, LQ). 우연인지는 초기하 검정(한쪽) p값으로 본다.
+    나라·산업이 각각 5곳 이상, 칸이 2곳 이상, p < 0.1인 조합만 (검정을 여러 번 하므로 p값은 참고용)."""
+    N = len(rows)
+    if N < 30:
+        return None
+    by_c: dict[str, int] = {}
+    by_k: dict[str, int] = {}
+    cell: dict[tuple[str, str], int] = {}
+    for r in rows:
+        c, k = r["country"], r["category"]
+        if c == "모름" or k == "기타":   # '기타' 산업은 특화라고 말할 거리가 없다
+            continue
+        by_c[c] = by_c.get(c, 0) + 1
+        by_k[k] = by_k.get(k, 0) + 1
+        cell[(c, k)] = cell.get((c, k), 0) + 1
+    out = []
+    for (c, k), n_ck in cell.items():
+        if by_c[c] < 5 or by_k[k] < 5 or n_ck < 2:
+            continue
+        lq = (n_ck / by_c[c]) / (by_k[k] / N)
+        if lq <= 1:
+            continue
+        out.append({"country": c, "category": k, "n": n_ck, "n_country": by_c[c], "lq": lq,
+                    "p": _hyper_tail(n_ck, by_c[c], by_k[k], N), "share": n_ck / by_c[c] * 100, "base": by_k[k] / N * 100})
+    # 조합을 여러 번 검정하므로 Benjamini-Hochberg로 q값(거짓 발견 비율)을 구해 q < 0.1만 남긴다.
+    # 데이터가 쌓일수록 검정 수가 늘어 우연한 '특화'가 늘어나는 것을 막는다
+    n_tests = sum(1 for (c, k), v in cell.items() if by_c[c] >= 5 and by_k[k] >= 5 and v >= 2)
+    out.sort(key=lambda x: x["p"])
+    q_min = 1.0
+    for i in range(len(out) - 1, -1, -1):
+        q_min = min(q_min, out[i]["p"] * max(n_tests, 1) / (i + 1))
+        out[i]["q"] = q_min
+    out = [x for x in out if x["q"] < 0.1]
+    peak = max([x["lq"] for x in out] or [1])
+    for x in out:
+        x["w"] = x["lq"] / peak * 100
+    return {"rows": out[:10], "n_tests": n_tests}
+
+
+def _investors(rows: list[dict], info: dict) -> dict | None:
+    """2곳 이상에 투자한 투자자: 몇 곳, 어떤 산업·주제에. 같은 투자자가 반복해서 거는 곳은 신호가 된다."""
+    inv: dict[str, dict] = {}
+    for r in rows:
+        seen = set()
+        for name in r.get("investors") or []:
+            nm = " ".join(str(name).split())
+            key = nm.lower()
+            if not nm or key in seen:
+                continue
+            seen.add(key)
+            d = inv.setdefault(key, {"name": nm, "companies": [], "cats": {}, "themes": {}})
+            d["companies"].append(r["display_name"])
+            d["cats"][r["category"]] = d["cats"].get(r["category"], 0) + 1
+            if r["theme_id"] is not None:
+                t = info.get(r["theme_id"], {}).get("name", "?")
+                d["themes"][t] = d["themes"].get(t, 0) + 1
+    rep = [d for d in inv.values() if len(d["companies"]) >= 2]
+    if not rep:
+        return None
+    rep.sort(key=lambda d: (-len(d["companies"]), d["name"]))
+    peak = len(rep[0]["companies"])
+    for d in rep:
+        d["n"] = len(d["companies"])
+        d["w"] = d["n"] / peak * 100
+        d["top"] = sorted(d["themes"] or d["cats"], key=lambda k: -(d["themes"] or d["cats"])[k])[:3]
+    return {"rows": rep[:12], "n_investors": len(inv), "n_repeat": len(rep)}
+
+
+WEEKS = 8                # 주간 흐름: 최근 이만큼의 주
+WEEKLY_ROWS = 9
+
+
+def _weekly(rows: list[dict], info: dict) -> dict | None:
+    """주제별 주간 흐름 (작은 그래프 여러 개). 최근 WEEKS주의 주마다 새로 들어온 회사 수와,
+    최근 4주 ÷ 그 전 4주 비율(0을 피하려 둘 다 +1). 데이터가 쌓일수록 주가 늘어 흐름이 또렷해진다."""
+    from datetime import datetime, timedelta, timezone
+    use_theme = any(r["theme_id"] is not None for r in rows)
+    key = "theme_id" if use_theme else "category"
+    now = datetime.now(timezone.utc)
+    start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0) \
+        - timedelta(weeks=WEEKS - 1)
+    weeks = [start + timedelta(weeks=i) for i in range(WEEKS)]
+    total = [0] * WEEKS
+    by: dict[Any, list[int]] = {}
+    for r in rows:
+        t = r["first_seen_at"]
+        if not t or t < start:
+            continue
+        i = min(WEEKS - 1, (t - start).days // 7)
+        total[i] += 1
+        if r[key] is not None:
+            by.setdefault(r[key], [0] * WEEKS)[i] += 1
+    if sum(total) < 10:
+        return None
+    half = WEEKS // 2
+    out = []
+    for g, cnt in by.items():
+        name = info.get(g, {}).get("name", "?") if use_theme else g
+        if name == "기타" or sum(cnt) < 3:
+            continue
+        ratio = (sum(cnt[half:]) + 1) / (sum(cnt[:half]) + 1)
+        out.append({"id": g, "name": name, "weeks": cnt, "n": sum(cnt), "ratio": ratio})
+    out.sort(key=lambda x: -x["n"])
+    out = out[:WEEKLY_ROWS]
+    peak = max([max(x["weeks"]) for x in out] or [1]) or 1
+    for x in out:
+        x["bars"] = [{"h": v / peak * 100, "v": v, "w": weeks[i].strftime("%m-%d")} for i, v in enumerate(x["weeks"])]
+    return {"rows": out, "weeks": [w.strftime("%m-%d") for w in weeks], "total": total, "by": "주제" if use_theme else "산업",
+            "key": "theme" if use_theme else "category", "peak": peak}
+
+
+def _funnel(conn: psycopg.Connection, days: int | None) -> list[dict]:
+    """판단 깔때기: 수집한 기사에서 내 아이디어까지 단계별 수와 앞 단계 대비 비율 (기간은 회사가 처음 들어온 때)."""
+    r = conn.execute(
+        """
+        WITH co AS (SELECT c.id, c.rec FROM companies c
+                    WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.company_id = c.id AND m.decision = 'kept')
+                      AND (%s::int IS NULL OR c.first_seen_at > now() - make_interval(days => %s::int))),
+             runs AS (SELECT r.id, r.action, e.company_id FROM agent_runs r JOIN events e ON e.id = r.event_id
+                      WHERE e.kind = 'explore' AND e.company_id IN (SELECT id FROM co))
+        SELECT
+          (SELECT count(*) FROM items WHERE status <> 'kr_index'
+             AND (%s::int IS NULL OR fetched_at > now() - make_interval(days => %s::int))),
+          (SELECT count(DISTINCT company_id) FROM mentions m JOIN items i ON i.id = m.item_id
+             WHERE (%s::int IS NULL OR i.fetched_at > now() - make_interval(days => %s::int))),
+          (SELECT count(*) FROM co),
+          (SELECT count(*) FROM co WHERE rec IN ('추천', '혁신')),
+          (SELECT count(DISTINCT company_id) FROM runs),
+          (SELECT count(DISTINCT company_id) FROM runs WHERE action = 'card'),
+          (SELECT count(*) FROM ideas i WHERE (i.data->>'from_run_id')::bigint IN (SELECT id FROM runs)
+             AND coalesce((i.data->>'candidate')::boolean, false) = false)
+        """, (days, days, days, days, days, days)).fetchone()
+    labels = ["수집한 기사", "기사에 나온 회사", "판정 통과", "C단계 추천·혁신", "에이전트가 본 회사", "카드", "내 아이디어"]
+    out, prev = [], None
+    peak = max(r[0], 1)
+    import math
+    for i, (lab, v) in enumerate(zip(labels, r)):
+        # 기사 → 회사는 단위가 달라(기사 하나에 회사 여럿) 비율을 보이지 않는다
+        out.append({"label": lab, "n": v, "rate": (v / prev * 100) if prev and i != 1 else None,
+                    "w": max(1.5, math.log10(v + 1) / math.log10(peak + 1) * 100)})
+        prev = v or None
+    return out
+
+
+def insights(d: dict) -> list[str]:
+    """위 분석에서 결론 몇 줄 (규칙으로 뽑는다, LLM 없음)."""
+    out = []
+    op = d.get("opportunity")
+    if op and op["top"]:
+        t = op["top"][0]
+        out.append(f"기회가 가장 커 보이는 {op['by']}{'는' if op['by'] == '주제' else '은'} '{t['name']}'이다. 해외 {t['n']}곳이 투자받았고, 한국 비교 {t['checked']}곳 중 "
+                   f"{t['none']}곳은 한국에 없다 (보정한 공백률 {t['gap'] * 100:.0f}%, 전체 {op['p0'] * 100:.0f}%).")
+    mo = d.get("momentum") or {}
+    up = [r for r in mo.get("rows") or [] if r["delta"] > 0]
+    if up:
+        u = max(up, key=lambda r: r["z"])
+        out.append(f"최근 {mo['days']}일에 가장 늘어난 주제는 '{u['name']}'이다 ({u['prior']:.0f}% → {u['recent']:.0f}%"
+                   f"{', 우연으로 보기 어려움' if u['sig'] else ', 표본이 작아 참고만'}).")
+    ol = d.get("outliers")
+    if ol and ol["top"]:
+        o = ol["top"][0]
+        out.append(f"같은 단계 대비 가장 크게 투자받은 곳은 {o['name']}({o['category']})이다. {o['stage']} 중앙값의 {o['ratio']:.1f}배.")
+    sp = d.get("specialization")
+    if sp and sp["rows"]:
+        x = sp["rows"][0]
+        out.append(f"{countries.name(x['country'])}는 {x['category']}에 특화돼 있다: 그 나라 회사의 {x['share']:.0f}%가 이 산업이다 "
+                   f"(전체 {x['base']:.0f}%, {x['lq']:.1f}배, " + (f"q={x['q']:.2f}" if x['q'] >= 0.01 else "q<0.01") + ").")
+    iv = d.get("investors")
+    if iv and iv["rows"]:
+        v = iv["rows"][0]
+        out.append(f"가장 자주 보인 투자자는 {v['name']}({v['n']}곳)이다. 주로 {', '.join(v['top'])}.")
+    return out
+
+
 def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", *, category: str = "",
              theme: int | None = None, customer: str = "", country: str = "") -> dict:
     """판정을 통과한 회사(보존 언급이 있는 회사)의 산업·주제·고객·나라 분포와, 고른 조건의 회사 목록.
@@ -705,7 +1012,8 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
                coalesce(c.country, m.country, m.data->>'country') AS country,
                m.data->>'category' AS category, m.data->>'customer_type' AS customer,
                m.data->>'one_liner_ko' AS one_liner, m.data->>'round' AS round,
-               (m.data->>'amount_usd')::float AS amount_usd, i.url, i.title AS item_title, i.source_id
+               (m.data->>'amount_usd')::float AS amount_usd, i.url, i.title AS item_title, i.source_id,
+               c.kr_similar, m.data->'investors' AS investors
         FROM companies c
         JOIN LATERAL (SELECT item_id, country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
                       ORDER BY id DESC LIMIT 1) m ON true
@@ -761,7 +1069,7 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
               and (not customer or r["customer"] == customer)
               and (not country or r["country_col"] == country)]
     cat_order = [c["key"] for c in categories]
-    return {
+    out = {
         "scope": scope, "period": period, "n": n, "n_rec": sum(1 for r in rows if r["rec"] == "추천"),
         "categories": categories, "themes": themes, "no_theme": no_theme,
         "n_themes_total": len(info),
@@ -770,11 +1078,19 @@ def analysis(conn: psycopg.Connection, scope: str = "all", period: str = "all", 
         "by_country": _cross(rows, "category", "country_col", cat_order, country_cols),
         "companies": picked,
         "momentum": _momentum(rows, info),
+        "opportunity": _opportunity(rows, info),
+        "outliers": _outliers(rows),
+        "specialization": _specialization(rows),
+        "investors": _investors(rows, info),
+        "funnel": _funnel(conn, days),
+        "flow": _weekly(rows, info),
         "amounts": _amounts(rows),
         "stages": _stages(rows, cat_order),
         "sel": {"category": category, "theme": theme, "customer": customer, "country": country,
                 "theme_name": info.get(theme, {}).get("name") if theme else None},
     }
+    out["insights"] = insights(out)
+    return out
 
 
 # ── 회사 장부 (2026-12-12 사용자 요청: 모은 회사를 나중에 꺼내 보는 화면, 검색) ──
