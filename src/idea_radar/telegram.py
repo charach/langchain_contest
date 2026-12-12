@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import html
 import json as _json
 import logging
 import re
@@ -17,6 +18,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
+from . import countries
 from .config import Settings
 from .egress import Egress, EgressError, HTTPError
 
@@ -90,12 +92,15 @@ class Bot:
             params["offset"] = offset
         return self.call("getUpdates", params) or []
 
-    def send(self, chat_id: int, text: str) -> int:
-        """긴 글은 줄 단위로 나눠 보낸다. 보낸 메시지 수."""
+    def send(self, chat_id: int, text: str, html_mode: bool = False) -> int:
+        """긴 글은 줄 단위로 나눠 보낸다. 보낸 메시지 수.
+        html_mode면 parse_mode=HTML (굵게 <b> 등). 글은 부른 쪽이 html.escape 해 둔다."""
         n = 0
         for chunk in split(text):
-            self.call("sendMessage", post={"chat_id": chat_id, "text": chunk,
-                                           "link_preview_options": {"is_disabled": True}})
+            post = {"chat_id": chat_id, "text": chunk, "link_preview_options": {"is_disabled": True}}
+            if html_mode:
+                post["parse_mode"] = "HTML"
+            self.call("sendMessage", post=post)
             n += 1
         return n
 
@@ -138,36 +143,118 @@ def digest_due(conn: psycopg.Connection, settings: Settings, now: datetime) -> b
     return conn.execute("SELECT 1 FROM digests WHERE week = %s", (week,)).fetchone() is None
 
 
+ROUND_KO = {"pre-seed": "프리시드", "seed": "시드", "series_a": "시리즈 A", "series_b": "시리즈 B",
+            "series_c": "시리즈 C", "series_d": "시리즈 D", "series_e_plus": "시리즈 E+", "bridge": "브리지",
+            "growth": "그로스", "grant": "보조금", "debt": "대출"}
+CARD_KIND_KO = {"사업": "할 수 있는 사업", "아이디어": "새 아이디어", "혁신": "혁신 · 참고용"}
+WHY_KO = {"사업": "왜 할 수 있는 사업인가", "혁신": "무엇이 혁신적인가"}
+
+
+def _e(text: Any) -> str:
+    return html.escape(str(text or ""), quote=False)
+
+
+def _clip(text: Any, n: int) -> str:
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def _amount(v: Any) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return ""
+    return f"${x / 1e6:,.1f}M" if x >= 1e6 else (f"${x / 1e3:,.0f}K" if x >= 1e3 else f"${x:,.0f}")
+
+
+def _plain(msg: str) -> str:
+    return html.unescape(re.sub(r"</?[a-z]+>", "", msg))
+
+
+def _verdict_line(verdict: str | None, condition: str | None) -> str:
+    if not verdict:
+        return "검증 대기"
+    return f"검증 <b>{_e(verdict)}</b>" + (f" — {_e(_clip(condition, 160))}" if condition else "")
+
+
+def _card_message(card: dict, idea: dict | None, base: str) -> str:
+    """카드 1장 = 회사 1곳 = 메시지 1통."""
+    out = card["output"] or {}
+    m = card["mention"] or {}
+    kind = out.get("card_kind")
+    money = " ".join(x for x in (ROUND_KO.get(m.get("round") or "", m.get("round") or ""),
+                                 _amount(m.get("amount_usd"))) if x)
+    meta = " · ".join(x for x in (countries.name(card["country"]) if card["country"] else "", money) if x)
+    lines = [f"<b>{_e(card['name'])}</b>" + (f"  {_e(meta)}" if meta else "")]
+    if kind:
+        lines.append(f"<i>{_e(CARD_KIND_KO.get(kind, kind))}</i>")
+    if m.get("one_liner_ko"):
+        lines.append(_e(_clip(m["one_liner_ko"], 160)))
+    if idea:
+        lines += ["", "<b>내 아이디어</b>", _e(_clip(idea["title"], 120)),
+                  _verdict_line(idea["verdict"], idea["condition"])]
+    if out.get("reason"):
+        lines += ["", f"<b>{WHY_KO.get(kind, '왜 볼 만한가')}</b>", _e(_clip(out["reason"], 320))]
+    if base:
+        lines += ["", f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}"]
+    return "\n".join(lines)
+
+
+def _idea_message(idea: dict, base: str) -> str:
+    """카드 없이 들어온 아이디어 (직접 등록·텔레그램) 1개 = 메시지 1통."""
+    origin = "텔레그램" if idea["via"] == "telegram" else ("직접 등록" if idea["source"] == "manual" else "카드에서")
+    lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 120))}</b>", f"<i>내 아이디어 · {origin}</i>"]
+    if idea["problem"]:
+        lines.append(_e(_clip(idea["problem"], 200)))
+    lines.append(_verdict_line(idea["verdict"], idea["condition"]))
+    if base:
+        lines += ["", f"{base}/ideas/{idea['id']}"]
+    return "\n".join(lines)
+
+
 def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
-    """지난 소식 이후(없으면 7일) 새로 들어온 내 아이디어. {"text", "idea_ids", "since"}."""
+    """지난 소식 이후(없으면 7일)의 카드와 새 아이디어. 요약 1통 + 회사(카드)마다 1통 + 카드 없는 아이디어마다 1통.
+    {"messages": [HTML 글], "text": 평문 미리보기, "idea_ids", "since"}."""
     last = conn.execute("SELECT max(sent_at) FROM digests").fetchone()[0]
     since = last or (now - timedelta(days=7))
-    rows = conn.execute(
-        f"""
-        SELECT i.id, i.source, i.data->>'title', i.data->>'problem', i.data->'memo'->>'verdict',
-               i.data->>'via', i.created_at
-        FROM ideas i WHERE {LISTED} AND i.created_at > %s AND i.created_at <= %s
-        ORDER BY i.created_at
-        """, (since, now)).fetchall()
-    cards = conn.execute(
-        "SELECT count(*) FROM agent_runs r JOIN events e ON e.id = r.event_id WHERE e.kind = 'explore' "
-        "AND r.action IN ('card', 'proposal') AND r.ended_at > %s AND r.ended_at <= %s", (since, now)).fetchone()[0]
     base = (settings.raw.get("telegram", {}).get("base_url") or "").rstrip("/")
-    head = f"아이디어 레이더 주간 소식 ({since.astimezone(KST):%m.%d} ~ {now.astimezone(KST):%m.%d})"
-    if not rows:
-        text = f"{head}\n\n새로 들어온 아이디어가 없다. 이 기간 카드 {cards}장."
+    cols = ("id", "source", "title", "problem", "verdict", "condition", "via", "run_id")
+    idea_sql = f"""
+        SELECT i.id, i.source, i.data->>'title', i.data->>'problem', i.data->'memo'->>'verdict',
+               i.data->'memo'->>'condition', i.data->>'via', i.data->>'from_run_id'
+        FROM ideas i WHERE {LISTED} AND """
+    new_ideas = [dict(zip(cols, r)) for r in conn.execute(
+        idea_sql + "i.created_at > %s AND i.created_at <= %s ORDER BY i.created_at", (since, now)).fetchall()]
+    cards = [dict(zip(("run_id", "name", "country", "output", "mention"), r)) for r in conn.execute(
+        """
+        SELECT r.id, c.display_name, c.country,
+               CASE WHEN r.data->'output'->>'action' = '카드' THEN r.data->'output'
+                    ELSE (SELECT a.data->'args'->'card' FROM agent_actions a
+                          WHERE a.run_id = r.id AND a.kind = 'idea' ORDER BY a.id DESC LIMIT 1) END,
+               m.data
+        FROM agent_runs r JOIN events e ON e.id = r.event_id JOIN companies c ON c.id = e.company_id
+        LEFT JOIN LATERAL (SELECT data FROM mentions WHERE company_id = c.id AND decision = 'kept'
+                           ORDER BY id DESC LIMIT 1) m ON true
+        WHERE e.kind = 'explore' AND r.action IN ('card', 'proposal') AND r.ended_at > %s AND r.ended_at <= %s
+        ORDER BY r.ended_at
+        """, (since, now)).fetchall()]
+    run_ids = [str(c["run_id"]) for c in cards]
+    by_run = {i["run_id"]: i for i in (dict(zip(cols, r)) for r in conn.execute(
+        idea_sql + "i.data->>'from_run_id' = ANY(%s)", (run_ids,)).fetchall())} if run_ids else {}
+
+    head = [f"<b>아이디어 레이더 주간 소식</b>", f"{since.astimezone(KST):%m.%d} ~ {now.astimezone(KST):%m.%d}", ""]
+    kinds = [(c["output"] or {}).get("card_kind") for c in cards]
+    counts = " · ".join(f"{k} {kinds.count(k)}" for k in CARD_KIND_KO if kinds.count(k))
+    if cards or new_ideas:
+        head.append(f"카드 {len(cards)}장" + (f" ({counts})" if counts else "") + f" · 새 아이디어 {len(new_ideas)}개")
+        head.append("회사마다 한 통씩 이어서 보낸다.")
     else:
-        lines = [head, "", f"새 아이디어 {len(rows)}개 · 카드 {cards}장", ""]
-        for iid, source, title, problem, verdict, via, _ in rows:
-            origin = "텔레그램" if via == "telegram" else ("직접 등록" if source == "manual" else "카드에서")
-            lines.append(f"• {title or '(제목 없음)'} — {origin}" + (f" · 검증 {verdict}" if verdict else ""))
-            if problem:
-                p = " ".join(problem.split())
-                lines.append(f"  {p[:140]}{'…' if len(p) > 140 else ''}")
-            if base:
-                lines.append(f"  {base}/ideas/{iid}")
-        text = "\n".join(lines)
-    return {"text": text, "idea_ids": [r[0] for r in rows], "since": since}
+        head.append("이 기간에 새 카드와 아이디어가 없다.")
+    messages = ["\n".join(head)]
+    messages += [_card_message(c, by_run.get(str(c["run_id"])), base) for c in cards]
+    messages += [_idea_message(i, base) for i in new_ideas if i["run_id"] not in run_ids]
+    return {"messages": messages, "text": "\n\n────────\n\n".join(_plain(m) for m in messages),
+            "idea_ids": [i["id"] for i in new_ideas], "since": since}
 
 
 def send_digest(conn: psycopg.Connection, settings: Settings, bot: Bot, chat_id: int, now: datetime) -> dict:
@@ -179,7 +266,8 @@ def send_digest(conn: psycopg.Connection, settings: Settings, bot: Bot, chat_id:
                                "RETURNING id", (week, Jsonb({"idea_ids": d["idea_ids"], "text": d["text"]}))).fetchone()
         if not claimed:
             return {**d, "sent": False}
-        bot.send(chat_id, d["text"])          # 실패하면 기록도 되돌려 다음에 다시 보낸다
+        for msg in d["messages"]:              # 실패하면 기록도 되돌려 다음에 다시 보낸다
+            bot.send(chat_id, msg, html_mode=True)
     return {**d, "sent": True}
 
 

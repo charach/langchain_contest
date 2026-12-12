@@ -89,14 +89,48 @@ def test_digest_lists_new_ideas_since_last(conn):
                   Jsonb({"title": "후보", "candidate": True}), now - timedelta(days=1),
                   Jsonb({"title": "오래된"}), now - timedelta(days=30)))
     d = telegram.digest(conn, _settings(base_url="http://mini:8090/"), now)
-    assert "새 아이디어 2개" in d["text"] and "새 직접 — 텔레그램" in d["text"] and "새 카드 — 카드에서 · 검증 조건부" in d["text"]
-    assert "후보" not in d["text"] and "오래된" not in d["text"] and "http://mini:8090/ideas/" in d["text"]
+    assert len(d["messages"]) == 3                                # 요약 + 아이디어마다 1통
+    assert "새 아이디어 2개" in d["messages"][0]
+    assert "<b>새 직접</b>" in d["messages"][2] and "내 아이디어 · 텔레그램" in d["messages"][2]
+    assert "검증 <b>조건부</b>" in d["messages"][1] and "http://mini:8090/ideas/" in d["messages"][1]
+    assert "후보" not in d["text"] and "오래된" not in d["text"] and "<b>" not in d["text"]
     assert "…" in d["text"]                                       # 긴 문제는 자른다
     conn.execute("INSERT INTO digests (week, sent_at) VALUES ('2026-01-05', %s)", (now - timedelta(hours=30),))
     d2 = telegram.digest(conn, _settings(), now)
     assert "새 직접" in d2["text"] and "새 카드" not in d2["text"]  # 지난 소식 이후만
     conn.execute("UPDATE digests SET sent_at = %s", (now,))
-    assert "새로 들어온 아이디어가 없다" in telegram.digest(conn, _settings(), now + timedelta(seconds=1))["text"]
+    assert "새 카드와 아이디어가 없다" in telegram.digest(conn, _settings(), now + timedelta(seconds=1))["text"]
+
+
+def test_digest_one_message_per_company_card(conn):
+    # 카드 1장 = 회사 1곳 = 메시지 1통. 카드에서 나온 아이디어는 그 회사 메시지에 붙고 따로 보내지 않는다
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO companies (id, name_key, display_name, country) VALUES "
+                 "(1, 'acme', 'Acme <Labs>', 'DE'), (2, 'deep', 'DeepFab', 'US')")
+    conn.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title) VALUES "
+                 "(10, 's', 'funding_news', 'https://x/1', 'h1', 't')")
+    conn.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (10, 0, 1, 'kept', %s)",
+                 (Jsonb({"one_liner_ko": "치과 청구 자동화", "round": "seed", "amount_usd": 3500000}),))
+    conn.execute("INSERT INTO events (id, kind, company_id, status) VALUES (1, 'explore', 1, 'done'), "
+                 "(2, 'explore', 2, 'done')")
+    card = {"action": "카드", "card_kind": "사업", "reason": "사업: 한국 치과로 옮길 수 있다"}
+    conn.execute("INSERT INTO agent_runs (id, event_id, action, ended_at, data) VALUES "
+                 "(1, 1, 'card', %s, %s), (2, 2, 'card', %s, %s)",
+                 (now - timedelta(hours=2), Jsonb({"output": card}),
+                  now - timedelta(hours=1), Jsonb({"output": {"action": "카드", "card_kind": "혁신",
+                                                              "reason": "혁신: 새 공정"}})))
+    conn.execute("INSERT INTO ideas (id, source, data, created_at) VALUES (5, 'agent', %s, %s)",
+                 (Jsonb({"title": "치과 청구 대행", "from_run_id": 1, "memo": {"verdict": "해볼 만함"}}),
+                  now - timedelta(hours=2)))
+    d = telegram.digest(conn, _settings(), now)
+    head, acme, deep = d["messages"]
+    assert "카드 2장 (사업 1 · 혁신 1) · 새 아이디어 1개" in head
+    assert "<b>Acme &lt;Labs&gt;</b>" in acme and "시드 $3.5M" in acme and "할 수 있는 사업" in acme
+    assert "치과 청구 대행" in acme and "검증 <b>해볼 만함</b>" in acme and "왜 할 수 있는 사업인가" in acme
+    assert "혁신 · 참고용" in deep and "무엇이 혁신적인가" in deep and "내 아이디어" not in deep
+    api = FakeApi()
+    telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
+    assert len(api.sent) == 3 and all(m["parse_mode"] == "HTML" for m in api.sent)
 
 
 def test_send_failure_keeps_week_unsent_and_hides_token(conn):
