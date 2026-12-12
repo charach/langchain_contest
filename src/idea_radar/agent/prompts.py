@@ -44,7 +44,6 @@ FORCE_CARD = ("\n\n사용자가 이 회사를 카드로 받아 보겠다고 직�
 
 TASK_MESSAGE["validate"] = ("검증 이벤트 {event_id}: 내 아이디어 idea_id={idea_id} ({title}).\n"
                             "고정된 스킬 validation의 절차대로 검증하고, 메모를 최종 출력으로 내라 (서버가 검사해 저장한다). "
-                            "해볼 만함·조건부면 Claude 작업 지시서(build_brief)를 프로필의 만드는 방식(how_i_build)에 맞춰 채운다. "
                             "H7·H8은 스킬 prior-art의 절차를 따른다. 웹 검색은 이 검증 전체에서 {web_searches}번까지만 쓴다.")
 
 # 검증 첫 메시지 뒤에 서버가 미리 읽은 것을 붙인다 (runner._validate_context)

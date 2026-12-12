@@ -133,7 +133,7 @@
 {%- endmacro %}
 
 {# 검증 메모 본문: 가설 표 · 반론 · 이미 있는 회사 · 다음 실험 · 선행 특허·논문 · 모르는 것 · 한계 · 자기 점검 #}
-{% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None) -%}
+{% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None, brief=None) -%}
   {% set hyps = m.hypotheses or [] %}
   <section class="sec">
     <div class="sec-head"><h3 class="sec-h">가설별 판단</h3>
@@ -208,7 +208,7 @@
     </ol>
   </section>
 
-  {% set bb = m.build_brief %}
+  {% set bb = brief %}
   {% if bb and bb.product and m.verdict != '접기 권장' %}
   <section class="sec" id="{{ anchor }}-brief">
     <div class="sec-head"><h3 class="sec-h">Claude 작업 지시서</h3>

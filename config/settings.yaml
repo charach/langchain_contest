@@ -96,6 +96,14 @@ analysis:
   estimate_usd: 0.15         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
   cycle_limit: 10            # 회차마다 채우는 최대 건수
 
+# Claude 작업 지시서 (DESIGN §2 ③): 검증 메모가 저장된 뒤 Sonnet 1회. 도구·웹 검색 없음
+brief:
+  model: claude-sonnet-5-5
+  effort: medium
+  max_tokens: 8000
+  estimate_usd: 0.05         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
+  cycle_limit: 10            # 회차마다 채우는 최대 건수 (지시서가 없거나 메모가 바뀐 아이디어)
+
 # 단가 (USD / 100만 토큰, 2026-12-10 claude-api 스킬 기준). 캐시 쓰기는 5분 1.25배·1시간 2배, 읽기는 아래 값
 pricing:
   claude-sonnet-5-5: {input: 2.0, output: 10.0, cache_read: 0.10}

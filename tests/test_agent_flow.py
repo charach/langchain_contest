@@ -187,11 +187,7 @@ def _memo(url="https://example.com/a"):
             "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"},
             "unknowns": ["H1"],
             "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
-            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1},
-            "build_brief": {"product": "AI 비용 대시보드를 중소기업 CFO에게", "first_user": "CFO가 월 AI 비용을 본다",
-                            "scope_in": ["비용 수집"], "scope_out": [], "risks": [], "stack": "Python",
-                            "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H1"]}],
-                            "needs_from_me": ["CFO 인터뷰"], "estimate": "3개월"}}
+            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
 
 
 def test_validate_web_evidence_red_team_and_memo(setup):
@@ -262,9 +258,14 @@ def test_validate_auto_approve_saves_memo(setup):
     memo["hypotheses"][1]["evidence"] = memo["hypotheses"][1]["evidence"][:1]     # 장부 근거만
     memo["watch_keywords"] = ["AI spend outcomes"]
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(memo, ensure_ascii=False)}])]
-    run_id = Runner(settings, inf).start_validate(1)
+    from test_brief import OUT as BRIEF
+    from test_analysis import FakeClient
+    runner = Runner(settings, inf)
+    runner.brief_client = FakeClient(BRIEF)
+    run_id = runner.start_validate(1)
     with psycopg.connect(dsn) as c:
         verdict, kw = c.execute("SELECT data->'memo'->>'verdict', data->'watch_keywords' FROM ideas WHERE id = 1").fetchone()
+        assert c.execute("SELECT data->'build_brief'->>'product' FROM ideas WHERE id = 1").fetchone()[0] == BRIEF["product"]
         action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
         acts = c.execute("SELECT status FROM agent_actions WHERE run_id = %s", (run_id,)).fetchall()
     assert verdict == "조건부" and kw == ["AI spend outcomes"] and action == "memo" and acts == [("approved",)]

@@ -187,7 +187,7 @@
         {{ ui.judge_note(p.data.judge) }}
         {% if p.kind == 'memo' and memo %}
           <details class="more"><summary>제안된 메모 전체 보기</summary>
-            <div class="stack">{{ ui.memo_verdict(pm, anchor='p' ~ p.id) }}{{ ui.memo_body(pm, items, companies, web_titles, anchor='p' ~ p.id, idea=d) }}</div>
+            <div class="stack">{{ ui.memo_verdict(pm, anchor='p' ~ p.id) }}{{ ui.memo_body(pm, items, companies, web_titles, anchor='p' ~ p.id) }}</div>
           </details>
         {% endif %}
         {{ ui.decide_forms(p, '/ideas/' ~ idea.id ~ '?view=memo#action-' ~ p.id, busy.get(p.run_id)) }}
@@ -207,7 +207,8 @@
     </section>
 
     {% if shown_memo %}
-      {{ ui.memo_body(shown_memo, items, companies, web_titles, idea=d) }}
+      {% if d.build_brief_error and not d.build_brief %}<p class="muted small">작업 지시서를 쓰지 못했다: {{ d.build_brief_error }}</p>{% endif %}
+      {{ ui.memo_body(shown_memo, items, companies, web_titles, idea=d, brief=d.build_brief if memo else none) }}
     {% else %}
       <section class="sec tight"><h3 class="sec-h">검증 메모</h3><p class="muted">아직 검증 메모가 없다.</p></section>
     {% endif %}

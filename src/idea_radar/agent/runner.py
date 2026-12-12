@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -26,6 +27,8 @@ from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent
 from .tools import apply_memo
 from .context import Ctx, Task
 from .middleware import UNTRUSTED_HEAD, UNTRUSTED_TAIL, UsageCallback
+
+log = logging.getLogger(__name__)
 
 ACTION_OF = {"카드": "card", "침묵": "silent", "보류": "held", "제안": "proposal"}
 PROPOSAL_KINDS = ("idea", "memo", "memo_patch")
@@ -58,6 +61,7 @@ class Runner:
         self.model = settings["agent"]["model"]
         self.user_id = settings["agent"]["user_id"]
         self._graphs: dict[str, Any] = {}
+        self.brief_client: Any = None   # 테스트가 가짜 클라이언트를 넣는다 (None이면 키로 만든다)
 
     def graph(self, task: Task):
         if task not in self._graphs:
@@ -340,6 +344,7 @@ class Runner:
             if auto_approve:
                 with self.inf.app_pool.connection() as c:
                     apply_memo(c, idea_id, out.model_dump(), run_id)
+                self._write_brief(idea_id)
             action = "memo" if auto_approve else "proposal"
         _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (out.verdict, run_id))
         self._finish(run_id, event_id, action, {"output": out.model_dump(), "judge": judged})
@@ -355,6 +360,7 @@ class Runner:
                 if not res.passed:
                     raise ValueError("고친 메모가 서버 검사를 통과하지 못함: " + res.summary())
                 apply_memo(c, int(data["args"]["idea_id"]), memo.model_dump(), run_id)
+            self._write_brief(int(data["args"]["idea_id"]))
         final = {"type": kind, **({"message": decision.get("message") or "사용자가 거절함"} if kind == "reject" else {}),
                  **({"edited_action": {"name": "save_memo", "args": args}} if kind == "edit" else {})}
         _q(self.inf, "UPDATE agent_actions SET status = %s, decided_at = now(), "
@@ -362,6 +368,18 @@ class Runner:
            (DECISION_STATUS[kind], Jsonb(final), action_id))
         if kind != "reject":   # 거절이면 실행 결과는 제안(proposal)으로 남고, 거절은 agent_actions에 남는다
             _q(self.inf, "UPDATE agent_runs SET action = 'memo' WHERE id = %s", (run_id,))
+
+    def _write_brief(self, idea_id: int) -> None:
+        """메모가 저장되면 Claude 작업 지시서를 쓴다 (brief.py, Sonnet 1회). 실패해도 검증은 성공으로 둔다
+        (build_brief_error가 남고, 회차의 brief.run_due가 다시 채운다)."""
+        from .. import brief
+        try:
+            with self.inf.app_pool.connection() as c:
+                brief.write(c, self.s, idea_id, self.brief_client)
+        except ValueError as e:      # 접기 권장·메모 없음
+            log.info("아이디어 %s 지시서 건너뜀: %s", idea_id, e)
+        except Exception:  # noqa: BLE001
+            log.exception("아이디어 %s 지시서 실패", idea_id)
 
     def _finish(self, run_id: int, event_id: int, action: str, data: dict, failed: bool = False) -> None:
         _q(self.inf, "UPDATE agent_runs SET action = %s, ended_at = now(), data = data || %s WHERE id = %s",

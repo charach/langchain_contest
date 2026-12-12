@@ -82,8 +82,7 @@ def _memo(ev_quote="3,000万ドルを調達", target="H2"):
                            evidence_quote="Pelion Ventures が主導する")],
         prior_art=PriorArt(tech_startup=False, skipped_reason="운영형"),
         next_experiments=[Experiment(target_hypothesis=target, method="m", detail="d")],
-        coverage_note="c", self_check=SelfCheck(passed=True, rounds=1),
-        build_brief=_brief())
+        coverage_note="c", self_check=SelfCheck(passed=True, rounds=1))
 
 
 def _brief(checks=("H2",)):
@@ -182,18 +181,13 @@ def test_memory_write_is_one_rule_line(conn):
         assert not r.passed and why in r.summary(), (args, r.summary())
 
 
-def test_validate_build_brief(conn):
-    m = _memo(); m.build_brief.product = ""
-    assert "작업 지시서" in judge.judge_validate(conn, m, None).summary()       # 조건부인데 비어 있음
-    m = _memo(); m.build_brief = _brief(checks=("H9",))
-    assert not judge.judge_validate(conn, m, None).passed                      # 없는 가설
-    m = _memo(); m.build_brief.steps = []
-    assert not judge.judge_validate(conn, m, None).passed
-    m = _memo(); m.verdict = "접기 권장"
-    m.hypotheses[0] = Hypothesis(id="H1", status="반박", claim="c",
-                                 evidence=[Evidence(kind="ledger", ref_id="10", quote="3,000万ドルを調達")])
-    m.build_brief.steps = []                                                    # 접기 권장이면 지시서를 보지 않는다
-    assert judge.judge_validate(conn, m, None).passed
+def test_check_brief():
+    assert judge.check_brief(_brief(), ["H1", "H2"]).passed
+    assert not judge.check_brief(_brief(checks=("H9",)), ["H1", "H2"]).passed     # 메모에 없는 가설
+    b = _brief(); b.steps = []
+    assert not judge.check_brief(b, ["H2"]).passed
+    b = _brief(); b.product = " "
+    assert "product" in judge.check_brief(b, ["H2"]).summary()
 
 
 def test_brief_markdown():

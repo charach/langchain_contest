@@ -19,7 +19,7 @@ import psycopg
 
 from pydantic import ValidationError
 
-from .schemas import ExploreOutput, ValidateOutput, WatchOutput
+from .schemas import BuildBrief, ExploreOutput, ValidateOutput, WatchOutput
 
 MIN_QUOTE_CHARS = 8
 _QUOTES = str.maketrans({"“": '"', "”": '"', "„": '"', "«": '"', "»": '"', "「": '"', "」": '"', "『": '"',
@@ -338,7 +338,6 @@ def judge_validate(conn: psycopg.Connection, out: ValidateOutput, run_id: int | 
         if e.target_hypothesis not in ids:
             res.fail(f"다음 실험이 없는 가설 {e.target_hypothesis}을 겨냥함")
     check_verdict(res, out, ids)
-    check_brief(res, out, ids)
     return res
 
 
@@ -356,14 +355,11 @@ def check_verdict(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None
             res.fail("조건부의 조건에 메모의 가설 번호(H1 등)가 없음")
 
 
-def check_brief(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
-    """Claude 작업 지시서 (DESIGN §2 ③). 해볼 만함·조건부면 채워져 있어야 한다. 접기 권장이면 보지 않는다 (화면에 안 보인다)."""
-    if out.verdict == "접기 권장":
-        return
-    b = out.build_brief
-    if b is None or not b.product.strip():
-        res.fail(f"{out.verdict}인데 작업 지시서(build_brief)가 비어 있음")
-        return
+def check_brief(b: BuildBrief, ids: list[str]) -> JudgeResult:
+    """Claude 작업 지시서 (DESIGN §2 ③, brief.py). 무엇·범위·단계가 있고, 단계가 가리키는 가설이 메모에 있다."""
+    res = JudgeResult()
+    if not b.product.strip():
+        res.fail("작업 지시서에 무엇을 누구에게(product)가 없음")
     if not b.steps:
         res.fail("작업 지시서에 단계가 없음")
     if not b.scope_in:
@@ -372,6 +368,7 @@ def check_brief(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
         bad = [h for h in st.checks if h not in ids]
         if bad:
             res.fail(f"지시서 단계 {n}이 메모에 없는 가설 {', '.join(bad)}을 가리킴")
+    return res
 
 
 # ── 감시 ──

@@ -283,6 +283,19 @@ def cmd_analyze(settings: config.Settings, args: argparse.Namespace) -> int:
     return 1 if failed and not ok else 0
 
 
+def cmd_brief(settings: config.Settings, args: argparse.Namespace) -> int:
+    """Claude 작업 지시서 (DESIGN §2 ③). 기본은 메모가 있는데 지시서가 없거나 낡은 아이디어."""
+    from . import brief
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        if args.idea_id:
+            out = brief.write(conn, settings, args.idea_id)
+            print(f"아이디어 {args.idea_id} 지시서 끝 (${out['cost_usd']:.3f}, 단계 {len(out['steps'])}개)")
+            return 0
+        ok, failed = brief.run_due(conn, settings, limit=args.limit)
+    print(f"지시서 {ok}건, 실패 {failed}건" if ok or failed else "지시서를 쓸 아이디어 없음")
+    return 1 if failed and not ok else 0
+
+
 def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> int:
     """배치·대기 건수 (API를 부르지 않는다)."""
     with db.connect(settings.dsn) as conn:
@@ -316,7 +329,7 @@ def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
-    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석.
+    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 → 작업 지시서.
     한 프로세스에서 순서대로 돌리므로 수집 중인 기사를 A단계가 가져가는 일이 없다. 각 단계는 주간 예산을 거친다."""
     ns = argparse.Namespace
     steps = []
@@ -327,6 +340,7 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
     if not args.no_agent:
         steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
     steps.append(("아이디어 분석", cmd_analyze, ns(idea_id=None, limit=None)))
+    steps.append(("작업 지시서", cmd_brief, ns(idea_id=None, limit=None)))
     for name, fn, a in steps:
         print(f"── {name} ──", flush=True)
         rc = fn(settings, a)
@@ -400,6 +414,7 @@ def cmd_telegram_chat_id(settings: config.Settings, args: argparse.Namespace) ->
 COMMANDS = {
     "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B·T → 감시 매칭 → 에이전트 이벤트 → 아이디어 분석 (주간 예산 안에서)"),
     "analyze": (cmd_analyze, "아이디어 분석(줄글)을 쓴다. 기본은 분석이 없거나 낡은 것, idea_id를 주면 그 아이디어"),
+    "brief": (cmd_brief, "검증 메모로 Claude 작업 지시서를 쓴다. 기본은 지시서가 없거나 낡은 것, idea_id를 주면 그 아이디어"),
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "collect": (cmd_collect, "허가 소스를 한 번 수집해 중복·상태를 나누고 사전 차단까지 한다"),
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
@@ -473,9 +488,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--here", action="store_true", help="새 DB 대신 지금 DB(비어 있어야 함)에 넣는다")
         if name == "pipeline-submit":
             p.add_argument("--stage", action="append", choices=["a", "c", "b", "t"], help="이 단계만 (여러 번 줄 수 있다)")
-        if name == "analyze":
+        if name in ("analyze", "brief"):
             p.add_argument("idea_id", type=int, nargs="?")
-            p.add_argument("--limit", type=int, help="최대 건수 (기본: settings.yaml analysis.cycle_limit)")
+            p.add_argument("--limit", type=int, help="최대 건수 (기본: settings.yaml analysis·brief의 cycle_limit)")
         if name == "digest":
             p.add_argument("--send", action="store_true", help="텔레그램으로 보내고 이번 주로 기록한다")
         if name == "themes":
