@@ -7,7 +7,8 @@ from psycopg.types.json import Jsonb
 from idea_radar import config, db, events, watchterms
 from test_analysis import FakeClient
 
-OUT = {"customer": ["중소 제조사", "생산관리", "중소 제조사", "공"], "problem": ["손글씨 서식", "점검표", " 문서  인식 "]}
+OUT = {"customer": ["중소 제조사", "생산관리", "중소 제조사", "공"],
+       "problem": ["손글씨 서식", "점검표", " 문서  인식 ", "제조사 현장 AI"]}   # 마지막은 고객 쪽 단어가 섞여 버린다
 
 
 @pytest.fixture

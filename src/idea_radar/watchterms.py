@@ -67,6 +67,13 @@ def build_request(conn: psycopg.Connection, settings: Settings, idea_id: int) ->
     return params, data
 
 
+def drop_customer_words(problem: list[str], customer: list[str]) -> list[str]:
+    """문제·방식 쪽에 고객 쪽 단어가 섞인 검색어는 버린다 ("제조 현장 AI"는 사실상 고객 쪽 말이라 잡음만 늘린다,
+    2026-12-12 실데이터: 휴머노이드 회사가 이 말로 손글씨 서식 아이디어에 걸렸다)."""
+    cw = {w for t in customer for w in t.lower().split()}
+    return [t for t in problem if not (set(t.lower().split()) & cw)]
+
+
 def clean(terms: list[str]) -> list[str]:
     """빈 것·겹치는 것을 빼고, 한 글자 말은 버린다 (너무 많이 걸린다)."""
     out: list[str] = []
@@ -97,7 +104,8 @@ def write(conn: psycopg.Connection, settings: Settings, idea_id: int, client: An
         if not res.ok:
             raise RuntimeError(f"감시 검색어 응답 실패: {res.error}")
         t = WatchTerms.model_validate(res.data)
-        customer, problem = clean(t.customer), clean(t.problem)
+        customer = clean(t.customer)
+        problem = drop_customer_words(clean(t.problem), customer)
         if not problem:
             raise RuntimeError("문제·방식 쪽 검색어가 비어 있음")
     except Exception as e:
