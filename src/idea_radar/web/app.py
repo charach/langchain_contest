@@ -626,6 +626,9 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                                 (idea_id,)).fetchone()
                 if row is None:
                     raise HTTPException(404, "아이디어 없음")
+                if not row[0]:   # 보관하면 대기 중인 검증·감시를 끝낸다 (돌아도 start_*가 거절해 실패로만 남는다)
+                    c.execute("UPDATE events SET status = 'done', data = data || '{\"cancelled\": \"보관한 아이디어\"}'::jsonb "
+                              "WHERE idea_id = %s AND status IN ('pending', 'failed')", (idea_id,))
                 return row[0]
         active = await run_in_threadpool(work)
         return _redirect(f"/ideas/{idea_id}", msg="되살림" if active else "보관함. 감시·탐색 기준에서 빠진다")

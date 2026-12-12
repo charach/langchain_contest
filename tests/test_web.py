@@ -319,11 +319,14 @@ def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
         time.sleep(0.02)
     assert called == [5]
     assert "낡음" in client.get("/ideas/5").text
-    # 보관 ↔ 되살리기
+    # 보관 ↔ 되살리기. 보관하면 대기 중인 검증이 끝난다
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO events (id, kind, idea_id, status) VALUES (8, 'validate', 5, 'pending')")
     r = client.post("/ideas/5/archive", follow_redirects=False)
     assert r.status_code == 303
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT active FROM ideas WHERE id = 5").fetchone()[0] is False
+        assert c.execute("SELECT status, data->>'cancelled' FROM events WHERE id = 8").fetchone() == ("done", "보관한 아이디어")
     assert "되살리기" in client.get("/ideas/5").text and "보관됨" in client.get("/ideas").text
     client.post("/ideas/5/archive")
     with psycopg.connect(dsn) as c:
