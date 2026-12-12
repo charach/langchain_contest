@@ -215,6 +215,7 @@ def card_matches(c: dict, companies: dict, words: list[str]) -> bool:
 CARD_STATUS = {"pending": "승인 대기", "approved": "승인함", "rejected": "거절함", "all": "전체"}
 KR_VALUES = ("없음", "비슷함", "있음", "모름")
 INSIGHT_KINDS = ("옮기기", "좁히기", "빌려오기", "관점")
+CARD_TYPES = ("사업", "아이디어", "혁신")   # 탐색 카드 종류 (DESIGN §2 ①, 2026-12-12)
 
 
 def card_status(c: dict) -> str:
@@ -231,12 +232,17 @@ def card_kinds(c: dict) -> list[str]:
     return [i.get("kind") for i in (c.get("card") or {}).get("insights") or [] if i.get("kind")]
 
 
+def card_type(c: dict) -> str:
+    """카드 종류 (사업·아이디어·혁신). 2026-12-12 전 카드는 종류가 없다."""
+    return (c.get("card") or c.get("output") or {}).get("card_kind") or ""
+
+
 def card_kr(c: dict) -> str:
     return ((c.get("card") or {}).get("novelty") or {}).get("kr_exists") or "모름"
 
 
 def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str = "",
-                 bookmark: bool = False) -> list[dict]:
+                 bookmark: bool = False, ctype: str = "") -> list[dict]:
     """카드함 탭·필터 (화면 전용, 읽기만)."""
     out = []
     for c in cards:
@@ -246,6 +252,8 @@ def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str
         if kind and not any(k.startswith(kind) for k in card_kinds(c)):
             continue
         if kr and card_kr(c) != kr:
+            continue
+        if ctype and card_type(c) != ctype:
             continue
         if bookmark and "bookmark" not in c["reactions"]:
             continue

@@ -16,6 +16,11 @@
   <span class="kind k-{{ {'옮기기': 'move', '좁히기': 'narrow', '빌려오기': 'borrow', '관점': 'view'}.get(k, 'x') }}{{ ' strong' if strong }}"><span class="kshape" aria-hidden="true"></span>{{ '좁히기·바꾸기' if k == '좁히기' else k }}</span>
 {%- endmacro %}
 
+{# 탐색 카드 종류: 사업·아이디어는 잉크 테두리, 혁신(참고용)은 점선 #}
+{% macro ctype(k) -%}
+  {% if k %}<span class="b bold {{ 'b-dash' if k == '혁신' else 'b-ink-o' }}" title="{{ {'사업': '새롭지 않아도 작은 팀이 만들어 팔 수 있음', '아이디어': '나에게 신박함', '혁신': '직접은 못 하지만 혁신적 (참고용, 아이디어·검증 없음)'}.get(k, '') }}">{{ k }}</span>{% endif %}
+{%- endmacro %}
+
 {% macro hstatus(s) -%}
   {% set m = {'지지': ('b-support', '+'), '반박': ('b-counter', '−'), '모름': ('', '?')}.get(s, ('', '?')) %}
   <span class="b hs {{ m[0] }}"><span class="g" aria-hidden="true">{{ m[1] }}</span>{{ s or '모름' }}</span>

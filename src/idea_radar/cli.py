@@ -286,7 +286,7 @@ def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> 
             "WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()[0])
         print("C 대기:", conn.execute("SELECT count(*) FROM companies c WHERE rec IS NULL AND EXISTS (SELECT 1 FROM "
                                     "mentions m WHERE m.company_id = c.id AND m.decision = 'kept')").fetchone()[0],
-              " B 대기:", conn.execute("SELECT count(*) FROM companies WHERE rec = '추천' AND kr_similar IS NULL"
+              " B 대기:", conn.execute("SELECT count(*) FROM companies WHERE rec IN ('추천', '혁신') AND kr_similar IS NULL"
                                      ).fetchone()[0],
               " 탐색 이벤트 대기:", conn.execute("SELECT count(*) FROM events WHERE kind = 'explore' AND "
                                          "status = 'pending'").fetchone()[0])

@@ -73,6 +73,7 @@
       {% endif %}
       <div class="dtitle">
         <h2>{{ co.display_name if co else '회사 ' ~ run.company_id }}</h2>
+        {{ ui.ctype(c.card_kind) }}
         <span class="muted">{{ [(co.country | country) if co else None, co.category if co else None] | select | join(' · ') }}</span>
       </div>
       <dl class="kv-inline">
@@ -105,7 +106,7 @@
     <section class="sec tight">
       {% if co and co.one_liner %}<p class="lead">{{ co.one_liner }}</p>{% endif %}
       {% if co and co.business %}<p class="prose ink2">{{ co.business }}</p>{% endif %}
-      <h3 class="sec-hl mt-8">왜 신박한가</h3>
+      <h3 class="sec-hl mt-8">{{ {'사업': '왜 할 수 있는 사업인가', '혁신': '무엇이 혁신적인가'}.get(c.card_kind, '왜 신박한가') }}</h3>
       <p class="prose">{{ c.reason }}</p>
     </section>
 
@@ -149,6 +150,8 @@
           {% endfor %}
         </dl>
       </section>
+    {% elif c.card_kind == '혁신' %}
+      <section class="sec"><p class="muted small">혁신 카드는 참고용이다. 직접 하기 어려운 아이템이라 내 아이디어로 등록하지 않고 검증하지 않는다.</p></section>
     {% endif %}
 
     {% set pv = run.pre %}
@@ -207,6 +210,13 @@
   </nav>
   <div class="filters">
     <details class="dd">
+      <summary class="btn sm{{ ' on' if ck }}">카드 종류: {{ ck or '전체' }} ▾</summary>
+      <div class="dd-menu">
+        <a href="/{{ qs(filters, ck='', run=None) }}"{% if not ck %} aria-current="true"{% endif %}>전체</a>
+        {% for k in CARD_TYPES %}<a href="/{{ qs(filters, ck=k, run=None) }}"{% if ck == k %} aria-current="true"{% endif %}>{{ ui.ctype(k) }}</a>{% endfor %}
+      </div>
+    </details>
+    <details class="dd">
       <summary class="btn sm{{ ' on' if kind }}">인사이트 종류: {{ ('좁히기·바꾸기' if kind == '좁히기' else kind) or '전체' }} ▾</summary>
       <div class="dd-menu">
         <a href="/{{ qs(filters, kind='', run=None) }}"{% if not kind %} aria-current="true"{% endif %}>전체</a>
@@ -221,7 +231,7 @@
       </div>
     </details>
     <a class="btn sm filter" href="/{{ qs(filters, bm=('' if bookmark else '1'), run=None) }}" aria-pressed="{{ 'true' if bookmark else 'false' }}">북마크만</a>
-    {% if kind or kr or bookmark %}<a class="btn sm ghost" href="/{{ qs(filters, kind='', kr='', bm='', run=None) }}">필터 지우기</a>{% endif %}
+    {% if ck or kind or kr or bookmark %}<a class="btn sm ghost" href="/{{ qs(filters, ck='', kind='', kr='', bm='', run=None) }}">필터 지우기</a>{% endif %}
   </div>
 </div>
 

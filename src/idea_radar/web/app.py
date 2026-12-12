@@ -151,9 +151,9 @@ def make_templates() -> Jinja2Templates:
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
-                       CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS,
+                       CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS, CARD_TYPES=data.CARD_TYPES,
                        SOURCE_HEALTH_LABEL=data.SOURCE_HEALTH_LABEL, card_status=data.card_status,
-                       card_kinds=data.card_kinds, card_kr=data.card_kr, qs=_qs, LANG_NAMES=LANG_NAMES)
+                       card_kinds=data.card_kinds, card_kr=data.card_kr, card_type=data.card_type, qs=_qs, LANG_NAMES=LANG_NAMES)
     return Jinja2Templates(env=env)
 
 
@@ -368,25 +368,26 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 카드 ──
 
     @app.get("/", response_class=HTMLResponse)
-    def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", bm: str = "",
+    def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", bm: str = "", ck: str = "",
               run: int | None = None, q: str = "", n: int = LIST_PAGE, qn: int = LIST_PAGE,
               part: str = "", offset: int = 0):
         status = status if status in data.CARD_STATUS or status == "skipped" else "all"
         kind = kind if kind in data.INSIGHT_KINDS else ""
         kr = kr if kr in data.KR_VALUES else ""
+        ck = ck if ck in data.CARD_TYPES else ""
         bookmark = bm == "1"
         q = q.strip()[:100]
         words = data.search_words(q)
         with conn() as c:
             d = data.explore_cards(c)
             pool = d["skipped"] if status == "skipped" else d["cards"]
-            shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark)
+            shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark, ck)
             quiet = d["quiet"]
             if words:   # 서버 검색: 아직 화면에 안 붙은 줄까지 (회사 이름이 필요해 전체를 읽는다)
                 names = data.companies_by_id(c, {x["company_id"] for x in shown + quiet})
                 shown = [x for x in shown if data.card_matches(x, names, words)]
                 quiet = [x for x in quiet if data.card_matches(x, names, words)]
-            filters = {"status": "" if status == "all" else status, "kind": kind, "kr": kr,
+            filters = {"status": "" if status == "all" else status, "ck": ck, "kind": kind, "kr": kr,
                        "bm": "1" if bookmark else "", "q": q}
             if part in ("cards", "quiet"):   # 무한 스크롤 조각
                 rows_ = shown if part == "cards" else quiet
@@ -412,7 +413,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             **d, **looks, "shown": shown, "quiet": quiet, "card_page": card_page, "quiet_page": quiet_page,
             "card_more": _more("/", {**filters, "qn": page_params["qn"]}, "cards", cb, len(shown)),
             "quiet_more": _more("/", {**filters, "n": page_params["n"]}, "quiet", qb, len(quiet)),
-            "sel": sel, "status": status, "kind": kind, "kr": kr, "bookmark": bookmark, "q": q,
+            "sel": sel, "status": status, "ck": ck, "kind": kind, "kr": kr, "bookmark": bookmark, "q": q,
             "tab_counts": tab_counts, "filters": filters, "busy": app.state.jobs.active_for_runs(),
             "quiet_sel": bool(sel) and any(x is sel for x in d["quiet"]),
             "forcing": set(forcing),

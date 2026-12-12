@@ -6,7 +6,7 @@
 - mentions: A단계 결과마다 1행. 판정(judge.judge_mention)을 바로 적용해 kept·discarded(사유)·kr_index.
   kept·kr_index는 회사에 묶는다 (companies.upsert).
 - companies: rec IS NULL이고 kept 언급이 있으면 C단계 (data.rec_batch로 제출 중 표시).
-  rec='추천'이고 kr_similar IS NULL이면 B단계 (data.kr_batch). B가 끝나면 explore 이벤트를 만든다.
+  rec가 추천·혁신이고 kr_similar IS NULL이면 B단계 (data.kr_batch). B가 끝나면 explore 이벤트를 만든다.
 - 실패한 회사는 data.rec_attempts·kr_attempts를 올리고 max_attempts에 닿으면 더 내지 않는다.
 결과 적용은 대상의 배치 표시가 그 배치일 때만 한다 (다시 회수해도 두 번 적용하지 않는다).
 """
@@ -234,7 +234,7 @@ def apply_a(conn: psycopg.Connection, settings: Settings, batch_id: str, target:
         if decision == judge.KEPT and company_id and mid:
             # 이미 추천·B단계를 마친 회사의 새 기사: 에이전트가 침묵·갱신을 판단하게 넘긴다
             c = conn.execute("SELECT rec, kr_similar FROM companies WHERE id = %s", (company_id,)).fetchone()
-            if c and c[0] == "추천" and c[1] is not None:
+            if c and c[0] in schemas.REC_PASS and c[1] is not None:
                 _event(conn, company_id, {"trigger": "new_article", "item_id": it["id"], "mention_id": mid[0]},
                        only_if_none=False)
     extraction = {"is_funding_event": is_funding, "n_mentions": n, "model": model,
@@ -369,7 +369,7 @@ def apply_c(conn: psycopg.Connection, settings: Settings, batch_id: str, target:
     data = {"rec_reason": (rr.get("rec_reason") or "").strip(), "rec_ver": prompt_ver, "rec_model": model,
             "rec_at": _now()}
     drop = "data - 'rec_batch' - 'rec_attempts' - 'rec_error' - 'rec_pending'"
-    if rr["rec"] != "추천":
+    if rr["rec"] not in schemas.REC_PASS:
         drop += " - 'needs_rerun'"   # B단계를 받지 않으니 다시 만들 것이 없다
     conn.execute(f"UPDATE companies SET rec = %s, data = ({drop}) || %s WHERE id = %s",
                  (rr["rec"], Jsonb(data), c["id"]))
@@ -414,7 +414,7 @@ def build_b(conn: psycopg.Connection, settings: Settings, limit: int) -> Work:
     rows = _cur(conn).execute(
         f"""
         SELECT c.id, c.display_name, c.country, c.domain, c.data FROM companies c
-        WHERE c.rec = '추천' AND c.kr_similar IS NULL
+        WHERE c.rec IN ('추천', '혁신') AND c.kr_similar IS NULL
           AND EXISTS (SELECT 1 FROM mentions m WHERE m.company_id = c.id AND m.decision = 'kept')
           AND (c.data->>'kr_batch' IS NULL OR {_OPEN.format(col="c.data->>'kr_batch'")})
           AND coalesce((c.data->>'kr_attempts')::int, 0) < %s

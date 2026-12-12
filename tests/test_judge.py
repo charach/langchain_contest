@@ -33,11 +33,15 @@ def conn(temp_dsn):
         yield c
 
 
-def _card(quote="Pelion Ventures が主導する", item_id=10, similar=(2,)):
+DRAFT = IdeaDraft(title="t", problem="p", customer="c", approach="a", why_now="w", korea_diff="k")
+
+
+def _card(quote="Pelion Ventures が主導する", item_id=10, similar=(2,), kind="아이디어", draft=DRAFT):
     return ExploreOutput(
-        action="카드", reason="r", novelty=Novelty(similar_in_ledger=list(similar), kr_exists="없음", note="n"),
+        action="카드", card_kind=kind, reason="r",
+        novelty=Novelty(similar_in_ledger=list(similar), kr_exists="없음", note="n"),
         insights=[Insight(kind="옮기기", text="t", item_id=item_id, evidence_quote=quote)],
-        idea_draft=IdeaDraft(title="t", problem="p", customer="c", approach="a", why_now="w", korea_diff="k"))
+        idea_draft=draft)
 
 
 def test_explore_card(conn):
@@ -47,6 +51,15 @@ def test_explore_card(conn):
     r = judge.judge_explore(conn, _card(item_id=11, quote="Other builds robots for farms"), 1)
     assert not r.passed and "이 회사 기사가 아님" in r.summary()
     assert not judge.judge_explore(conn, _card(similar=(99,)), 1).passed
+
+
+def test_explore_card_kinds(conn):
+    # 사업 카드도 초안이 있어야 하고, 혁신 카드는 초안 없이 참고용으로만 낸다 (DESIGN §2 ①)
+    assert judge.judge_explore(conn, _card(kind="사업"), 1).passed
+    assert "초안이 없음" in judge.judge_explore(conn, _card(kind="사업", draft=None), 1).summary()
+    assert judge.judge_explore(conn, _card(kind="혁신", draft=None), 1).passed
+    assert not judge.judge_explore(conn, _card(kind="혁신"), 1).passed
+    assert "카드 종류" in judge.judge_explore(conn, _card(kind=None), 1).summary()
 
 
 def test_explore_existing_card_is_update_and_skip_blocks(conn):

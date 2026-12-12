@@ -20,7 +20,7 @@ EVIL = "<script>alert(1)</script>"
 
 
 def _card(reason="관심 분야와 맞음"):
-    return {"action": "카드", "reason": reason,
+    return {"action": "카드", "card_kind": "아이디어", "reason": reason,
             "novelty": {"similar_in_ledger": [2], "kr_exists": "없음", "note": "n"},
             "insights": [{"kind": "옮기기", "text": "t", "item_id": 10,
                           "evidence_quote": "measures AI spend and outcomes"}],
@@ -122,6 +122,21 @@ def test_card_filters_and_selection(web):
     quiet = client.get("/?run=2").text                                               # 침묵 실행의 상세
     assert "왜 카드가 안 됐나" in quiet and "흔함 &lt;script&gt;" in quiet
     assert 'aria-current="true"' in client.get("/ideas").text                      # 첫 아이디어를 고른다
+
+
+def test_card_type_filter_and_innovation_card(web):
+    # 카드 종류 (사업·아이디어·혁신, 2026-12-12): 혁신 카드는 초안 없이 참고용으로 뜬다
+    client, _, dsn, _ = web
+    inno = {**_card(), "card_kind": "혁신", "reason": "혁신: 새 측정 방식", "idea_draft": None}
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (20, 'explore', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (20, 20, 'card', %s)",
+                  (Jsonb({"thread_id": "explore-20", "output": inno}),))
+    page = client.get("/?ck=혁신").text
+    assert "혁신 카드는 참고용" in page and "무엇이 혁신적인가" in page
+    assert "AI 비용 대시보드" not in page                     # 아이디어 카드는 걸러진다
+    assert "AI 비용 대시보드" in client.get("/?ck=아이디어&status=pending").text
+    assert client.get("/?ck=nope").status_code == 200
 
 
 def test_decide_runs_in_background(web):

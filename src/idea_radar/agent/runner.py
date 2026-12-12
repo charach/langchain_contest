@@ -263,11 +263,12 @@ class Runner:
         예산이 모자라면 run_pending이 멈추고 남겨 두므로, 남은 검증은 다음 회차(또는 승인 뒤)에 돈다."""
         if not self.s["agent"].get("pre_validate", True):
             return
-        draft = (args.get("card") or {}).get("idea_draft")
-        if not draft:
+        card = args.get("card") or {}
+        draft = card.get("idea_draft")
+        if not draft or card.get("card_kind") == "혁신":   # 혁신 카드는 참고용: 아이디어·검증 없음
             return
         idea_id = _q(self.inf, "INSERT INTO ideas (source, active, data) VALUES ('agent', false, %s) RETURNING id",
-                     (Jsonb({**draft, "candidate": True, "from_run_id": run_id, "from_event_id": event_id,
+                     (Jsonb({**draft, "card_kind": card.get("card_kind"), "candidate": True, "from_run_id": run_id, "from_event_id": event_id,
                              "from_action_id": action_id}),))[0][0]
         _q(self.inf, "INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
            (idea_id, Jsonb({"trigger": "pre_validate", "action_id": action_id})))

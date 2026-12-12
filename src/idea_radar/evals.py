@@ -40,7 +40,7 @@ def export(settings: config.Settings, kind: str, n: int = 40) -> Path:
     with psycopg.connect(settings.dsn) as c:
         if kind == "explore":
             rows = ledger.list_startups(c)["companies"]
-            rows = [r for r in rows if r["rec"] in ("추천", "보류")][:n]
+            rows = [r for r in rows if r["rec"] in ("추천", "혁신", "보류")][:n]
             header = ["company_id", "name", "country", "rec", "one_liner", "label"]
             data = [[r["company_id"], r["name"], r["country"], r["rec"], r["one_liner"], ""] for r in rows]
         elif kind == "overlap":

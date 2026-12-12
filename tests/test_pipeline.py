@@ -180,7 +180,7 @@ def test_pipeline_end_to_end(conn, settings):
     assert len(c) == 1
     cid, key, dom, rec, kr, data = c[0]
     assert (key, dom, rec, kr) == ("lumora", "lumora.de", "추천", "비슷함")
-    assert data["rec_reason"] and data["rec_ver"] == "c-0.3" and data["profile"]["bm"]["from"] == "inferred"
+    assert data["rec_reason"] and data["rec_ver"] == "c-0.4" and data["profile"]["bm"]["from"] == "inferred"
     assert data["kr_candidates"][0]["item_id"] == 2 and data["kr_matches"][0]["item_id"] == 2
     assert data["signals"] == ["funding_news: Seed · €3.5M · Northfield Capital (EU News)"]
     assert not any(k in data for k in ("rec_batch", "kr_batch"))
@@ -213,6 +213,20 @@ def test_pipeline_end_to_end(conn, settings):
     assert conn.execute("SELECT count(*) FROM companies").fetchone()[0] == 1
     assert conn.execute("SELECT data->>'trigger', data->>'item_id' FROM events WHERE status = 'pending'").fetchall() == [
         ("new_article", "3")]
+
+
+@pytest.mark.parametrize("rec, explored", [("혁신", True), ("제외", False)])
+def test_innovation_rec_goes_to_explore(conn, settings, rec, explored):
+    # 혁신(직접은 못 하지만 혁신적, 2026-12-12)도 추천처럼 B단계와 탐색으로 간다. 제외는 멈춘다
+    def resp(custom_id, params):
+        if custom_id[0] == "c":
+            return {"rec": rec, "rec_reason": "r"}
+        return responder(custom_id, params)
+    api, _ = fake_api(resp)
+    rep = run.run(conn, settings, api, sleep=lambda s: None)
+    assert ("b" in [s for s, _ in rep.submitted]) is explored
+    assert conn.execute("SELECT rec FROM companies").fetchone()[0] == rec
+    assert conn.execute("SELECT count(*) FROM events WHERE kind = 'explore'").fetchone()[0] == int(explored)
 
 
 def test_failures_retry_and_budget(conn, settings):

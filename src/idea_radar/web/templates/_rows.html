@@ -15,6 +15,7 @@
     </span>
     {% if co and co.one_liner %}<span class="row-line">{{ co.one_liner }}</span>{% endif %}
     <span class="chips">
+      {{ ui.ctype(card_type(r)) }}
       {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
       {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
       {{ ui.pre_badge(r.pre) }}
@@ -63,7 +64,7 @@
 {# 분석: 회사 한 줄 #}
 {% macro company_row(r) %}
           <tr>
-            <td><b>{{ r.display_name }}</b>{% if r.rec == '추천' %} <span class="b b-go" title="C단계 추천">추천</span>{% endif %}</td>
+            <td><b>{{ r.display_name }}</b>{% if r.rec == '추천' %} <span class="b b-go" title="C단계 추천">추천</span>{% elif r.rec == '혁신' %} <span class="b b-go-o" title="C단계 혁신: 직접은 못 하지만 혁신적">혁신</span>{% endif %}</td>
             <td>{{ r.one_liner or '—' }}{% set u = r.url | safe_url %}{% if u %} <a class="small muted" href="{{ u }}" target="_blank" rel="noopener" title="{{ r.item_title }}">기사 ↗</a>{% endif %}</td>
             <td class="nowrap">{{ r.category }}</td>
             <td>{{ r.theme or '—' }}</td>

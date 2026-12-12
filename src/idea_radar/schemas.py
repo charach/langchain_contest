@@ -37,13 +37,21 @@ class IdeaDraft(BaseModel):
     korea_diff: str = Field(description="한국에서의 차별점")
 
 
+CardKind = Literal["사업", "아이디어", "혁신"]
+
+
 class ExploreOutput(BaseModel):
     action: Literal["카드", "침묵", "보류"]
-    reason: str = Field(description="이 판단의 이유. 침묵이면 어떤 침묵 사유인지 (흔함·관심 밖·넘긴 것과 비슷함·중복)")
+    card_kind: CardKind | None = Field(
+        default=None,
+        description="카드일 때만. 사업: 새롭지 않아도 작은 팀이 만들어 팔 수 있음 · 아이디어: 나에게 신박함 · "
+                    "혁신: 직접은 못 하지만 정말 혁신적(초안 없음, 참고용)")
+    reason: str = Field(description="이 판단의 이유. 카드면 왜 이 종류인지, 침묵이면 어떤 침묵 사유인지 "
+                                    "(관심 없음·넘긴 것과 비슷함·내 아이디어와 같음·중복)")
     novelty: Novelty
     insights: list[Insight] = Field(default_factory=list, description="카드일 때만. 1~3개")
     related_ideas: list[int] = Field(default_factory=list, description="이어지는 내 아이디어의 idea_id")
-    idea_draft: IdeaDraft | None = Field(default=None, description="카드일 때만")
+    idea_draft: IdeaDraft | None = Field(default=None, description="사업·아이디어 카드일 때만 (혁신 카드는 비운다)")
 
 
 # ── 검증 ──

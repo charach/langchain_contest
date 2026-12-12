@@ -164,7 +164,13 @@ def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
     if out.action == "카드":
         if not out.insights:
             res.fail("카드인데 인사이트가 없음")
-        if out.idea_draft is None:
+        # 카드 종류 (DESIGN §2 ①, 2026-12-12): 혁신은 참고 카드라 초안이 없고, 사업·아이디어는 초안이 있어야 한다
+        if out.card_kind is None:
+            res.fail("카드인데 카드 종류(card_kind: 사업·아이디어·혁신)가 없음")
+        elif out.card_kind == "혁신":
+            if out.idea_draft is not None:
+                res.fail("혁신 카드는 아이디어 후보 초안을 달지 않는다 (참고용)")
+        elif out.idea_draft is None:
             res.fail("카드인데 아이디어 후보 초안이 없음")
         for n, ins in enumerate(out.insights, 1):
             where = f"인사이트 {n}"

@@ -50,7 +50,7 @@ class FakeAnthropic(ChatAnthropic):
 
 
 def _card(quote):
-    return {"action": "카드", "reason": "관심 분야와 맞음",
+    return {"action": "카드", "card_kind": "아이디어", "reason": "관심 분야와 맞음",
             "novelty": {"similar_in_ledger": [2], "kr_exists": "없음", "note": "n"},
             "insights": [{"kind": "옮기기", "text": "t", "item_id": 10, "evidence_quote": quote}],
             "related_ideas": [],

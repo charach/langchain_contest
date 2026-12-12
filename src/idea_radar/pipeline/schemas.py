@@ -16,7 +16,8 @@ ROUNDS = ["pre-seed", "seed", "series_a", "series_b", "series_c", "series_d", "s
           "bridge", "growth", "grant", "debt", "acquisition", "other"]
 CUSTOMER_TYPES = ["B2B", "B2C", "B2B2C", "B2G", "unknown"]
 COMPANY_TYPES = ["startup", "big_company", "public_company", "investor", "public_institution", "unknown"]
-RECS = ["추천", "보류", "제외"]
+RECS = ["추천", "혁신", "보류", "제외"]
+REC_PASS = ("추천", "혁신")   # B단계와 탐색으로 가는 판정 (혁신: 직접은 못 하지만 혁신적, 2026-12-12)
 KR_SIMILAR = ["있음", "비슷함", "없음", "모름"]
 
 _STR = {"type": "string"}

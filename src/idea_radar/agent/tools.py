@@ -138,12 +138,15 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
 
     @tool
     def propose_idea(card: ExploreOutput, runtime: ToolRuntime[Ctx]) -> str:
-        """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (action이 카드일 때만).
+        """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (사업·아이디어 카드일 때만. 혁신 카드는 부르지 않는다).
         사용자가 승인하거나 고쳐서 승인하면 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
+        if card.card_kind == "혁신":
+            return "등록하지 않음: 혁신 카드는 참고용이라 제안하지 않는다. propose_idea 없이 최종 출력으로 카드를 내라"
         if card.idea_draft is None:
             return "등록하지 않음: idea_draft가 없다"
         ctx = runtime.context
         draft = card.idea_draft.model_dump()
+        kind = {"card_kind": card.card_kind}
         with pool.connection() as c:
             # 미리 검증한 후보가 있으면 그것을 활성화한다 (runner._pre_validate)
             cand = c.execute(
@@ -153,7 +156,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                 idea_id, old = cand
                 edited = any(old.get(k) != v for k, v in draft.items())
                 c.execute("UPDATE ideas SET active = true, data = data || %s, updated_at = now() WHERE id = %s",
-                          (Jsonb({**draft, "candidate": False, "edited_on_approve": edited}), idea_id))
+                          (Jsonb({**draft, **kind, "candidate": False, "edited_on_approve": edited}), idea_id))
                 covered = c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s "
                                     "AND status IN ('pending', 'running', 'done') AND data->>'cancelled' IS NULL",
                                     (idea_id,)).fetchone()
@@ -164,7 +167,7 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
                 return f"승인되어 내 아이디어로 등록됨: idea_id={idea_id}"
             idea_id = c.execute(
                 "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
-                (Jsonb({**card.idea_draft.model_dump(), "from_run_id": ctx.run_id,
+                (Jsonb({**draft, **kind, "from_run_id": ctx.run_id,
                         "from_event_id": ctx.event_id}),),
             ).fetchone()[0]
             # 등록된 아이디어는 바로 검증 대기에 넣는다 (DESIGN §2 ③)

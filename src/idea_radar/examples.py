@@ -35,7 +35,7 @@ def export(conn: psycopg.Connection, n: int = 50, kr_items: int = 150, path: Pat
         """SELECT c.id FROM companies c
            WHERE EXISTS (SELECT 1 FROM mentions m WHERE m.company_id = c.id AND m.decision = 'kept')
            ORDER BY (EXISTS (SELECT 1 FROM events e WHERE e.company_id = c.id)) DESC,
-                    CASE c.rec WHEN '추천' THEN 0 WHEN '보류' THEN 1 WHEN '제외' THEN 2 ELSE 3 END,
+                    CASE c.rec WHEN '추천' THEN 0 WHEN '혁신' THEN 1 WHEN '보류' THEN 2 WHEN '제외' THEN 3 ELSE 4 END,
                     c.last_seen_at DESC NULLS LAST
            LIMIT %s""", (n,))]
     companies = cur.execute("SELECT * FROM companies WHERE id = ANY(%s) ORDER BY id", (ids,)).fetchall()
