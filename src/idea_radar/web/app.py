@@ -532,16 +532,19 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
     # ── 내 아이디어 ──
 
-    def ideas_page(request: Request, idea_id: int | None, run: int | None, view: str = ""):
-        """목록 + 고른 아이디어의 상세 (두 칸). idea_id가 없으면 맨 위 아이디어."""
+    def ideas_page(request: Request, idea_id: int | None, run: int | None, view: str = "",
+                   from_run: int | None = None):
+        """목록 + 고른 아이디어의 상세 (두 칸). idea_id가 없으면 맨 위 아이디어.
+        from_run이 있으면 그 카드 내용으로 [직접 등록] 칸을 채워 연다."""
         with conn() as c:
             rows = data.ideas_list(c)
             if idea_id is None and rows:
                 idea_id = rows[0]["id"]
             d = data.idea_detail(c, idea_id) if idea_id is not None else None
+            prefill = data.card_prefill(c, from_run) if from_run is not None else None
         if idea_id is not None and d is None:
             raise HTTPException(404, "아이디어 없음")
-        ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None,
+        ctx: dict[str, Any] = {"ideas": rows, "sel_id": idea_id, "detail": d is not None, "prefill": prefill,
                                "view": view if view in ("memo", "trace") and d is not None else "analysis"}
         if d is not None:
             runs = d["runs"]
@@ -555,8 +558,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         return render(request, "ideas.html", ctx)
 
     @app.get("/ideas", response_class=HTMLResponse)
-    def ideas(request: Request, run: int | None = None, view: str = ""):
-        return ideas_page(request, None, run, view)
+    def ideas(request: Request, run: int | None = None, view: str = "", from_run: int | None = None):
+        return ideas_page(request, None, run, view, from_run)
 
     def _idea_fields(form: dict) -> dict:
         out = {k: form.get(k, "").strip() for k, _ in data.IDEA_FIELDS}
@@ -568,12 +571,19 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         check_origin(request)
         form = await read_form(request)
         fields = _idea_fields(form)
+        from_run = form.get("from_run", "")
         if not fields.get("title"):
-            return _redirect("/ideas#new", err="제목은 꼭 적어야 한다")
+            return _redirect(f"/ideas?from_run={from_run}#new" if from_run.isdigit() else "/ideas#new",
+                             err="제목은 꼭 적어야 한다")
 
         def work():
             with conn() as c:
-                return events.register_manual_idea(c, fields)
+                if from_run.isdigit():   # 카드에서 가져온 것: 카드와 잇는다 (카드함에 "내 아이디어 N 보기"가 뜬다)
+                    pre = data.card_prefill(c, int(from_run))
+                    if pre is None:
+                        raise HTTPException(409, "이미 내 아이디어로 이어진 카드이거나 카드가 아니다")
+                    fields.update(from_run_id=int(from_run), card_kind=pre["card_kind"])
+                return events.register_manual_idea(c, fields, via="card" if from_run.isdigit() else None)
         idea_id = await run_in_threadpool(work)
         queue_analysis(idea_id)
         return _redirect(f"/ideas/{idea_id}", msg="등록함. 분석을 쓰는 중이고, 검증 대기에 넣었다")

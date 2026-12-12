@@ -2,7 +2,8 @@
 
 넣는 것: 회사(이름·나라·추천 판정과 우리 LLM이 쓴 소개·한국 비교), 기사 제목·링크·게시일,
 기사에서 뽑은 짧은 인용(언급의 evidence_quote, 300자까지). 기사 본문 자리에는 그 인용만 둔다
-(그래서 예제에서도 judge의 인용 대조가 그대로 돈다). 홈페이지 본문(homepage_text)은 뺀다.
+(그래서 예제에서도 judge의 인용 대조가 그대로 돈다). 여러 회사를 다룬 기사도 한 기사에서 가져오는
+인용은 합쳐 600자까지다: 앞 순위 회사의 인용부터 남기고, 넘치는 인용은 본문과 언급 양쪽에서 뺀다. 홈페이지 본문(homepage_text)은 뺀다.
 한국 비교 인덱스는 최근 한국 기사 제목·링크만 넣는다.
 """
 
@@ -20,12 +21,31 @@ from .config import ROOT
 
 EXAMPLES_DIR = ROOT / "examples"
 QUOTE_MAX = 300
+ITEM_QUOTE_MAX = 600  # 한 기사에서 가져오는 인용 합계
 SUMMARY_MAX = 200  # 피드 요약도 짧은 인용 길이까지만 (search_startups가 제목·요약을 본다)
 DROP_COMPANY_KEYS = {"homepage_text", "go"}
 
 
 def _clip(s: Any, n: int) -> str | None:
     return None if s is None else str(s)[:n]
+
+
+def limit_quotes(mentions: list[dict], rank: dict[int, int]) -> dict[int, list[str]]:
+    """언급의 인용을 300자로 자르고, 기사마다 합계 600자까지만 남긴다 (rank가 작은 회사부터).
+    남지 못한 언급은 data.evidence_quote를 지운다. 기사 id → 남긴 인용 목록을 돌려준다."""
+    quotes: dict[int, list[str]] = {}
+    used: dict[int, int] = {}
+    for m in sorted(mentions, key=lambda m: (rank.get(m["company_id"], len(rank)), m["id"])):
+        q = _clip(m["data"].get("evidence_quote"), QUOTE_MAX)
+        if not q:
+            continue
+        if used.get(m["item_id"], 0) + len(q) > ITEM_QUOTE_MAX:
+            m["data"] = {k: v for k, v in m["data"].items() if k != "evidence_quote"}
+            continue
+        used[m["item_id"]] = used.get(m["item_id"], 0) + len(q)
+        m["data"] = {**m["data"], "evidence_quote": q}
+        quotes.setdefault(m["item_id"], []).append(q)
+    return quotes
 
 
 def export(conn: psycopg.Connection, n: int = 300, kr_items: int = 150, path: Path | None = None) -> Path:
@@ -42,11 +62,7 @@ def export(conn: psycopg.Connection, n: int = 300, kr_items: int = 150, path: Pa
     mentions = cur.execute("SELECT * FROM mentions WHERE company_id = ANY(%s) ORDER BY id", (ids,)).fetchall()
     item_ids = sorted({m["item_id"] for m in mentions})
     items = cur.execute("SELECT * FROM items WHERE id = ANY(%s) ORDER BY id", (item_ids,)).fetchall()
-    quotes: dict[int, list[str]] = {}
-    for m in mentions:
-        q = _clip(m["data"].get("evidence_quote"), QUOTE_MAX)
-        if q:
-            quotes.setdefault(m["item_id"], []).append(q)
+    quotes = limit_quotes(mentions, {cid: i for i, cid in enumerate(ids)})
     kr = cur.execute(
         "SELECT * FROM items WHERE status = 'kr_index' ORDER BY published_at DESC NULLS LAST LIMIT %s",
         (kr_items,)).fetchall()

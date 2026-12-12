@@ -4,6 +4,7 @@
 
 {% macro idea_form(action, d, submit) %}
   <form method="post" action="{{ action }}" class="form-grid">
+    {% if d and d.run_id %}<input type="hidden" name="from_run" value="{{ d.run_id }}">{% endif %}
     {% for key, label in IDEA_FIELDS %}
       <label class="{{ 'full' if key == 'title' }}">{{ label }}{% if key == 'title' %} <span class="req">필수</span>{% endif %}
         {% if key == 'title' %}<input name="title" required placeholder="한 줄로" value="{{ d.title if d }}">
@@ -259,9 +260,10 @@
   <a class="btn ink" href="#new">직접 등록</a>
 </header>
 
-<details class="more" id="new">
+<details class="more" id="new"{% if prefill %} open{% endif %}>
   <summary>직접 등록 <span class="muted">· 저장하면 바로 분석(줄글, 몇십 초)을 쓰고, 검증은 대기에 들어간다 (다음 에이전트 실행에서 주간 예산 안에서 돈다)</span></summary>
-  {{ idea_form('/ideas', None, '등록하고 분석하기') }}
+  {% if prefill %}<p class="small from-card">{{ prefill.company }}의 {{ prefill.card_kind or '' }} 카드 내용으로 채웠다. 내 아이템에 맞게 고쳐서 등록한다. <a href="/?run={{ prefill.run_id }}">카드 보기 →</a></p>{% endif %}
+  {{ idea_form('/ideas', prefill, '등록하고 분석하기') }}
 </details>
 
 <div class="split">

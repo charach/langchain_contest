@@ -145,7 +145,8 @@
     {% if c.idea_draft %}
       {% set d = c.idea_draft %}
       <section class="sec">
-        <div class="sec-head"><h3 class="sec-h">내 아이디어 후보 초안</h3>{% if run.idea_id %}<a class="small" href="/ideas/{{ run.idea_id }}">아이디어 {{ run.idea_id }} →</a>{% endif %}</div>
+        <div class="sec-head"><h3 class="sec-h">내 아이디어 후보 초안</h3>{% if run.idea_id %}<a class="small" href="/ideas/{{ run.idea_id }}">아이디어 {{ run.idea_id }} →</a>
+          {% elif not run.pending %}<a class="btn" href="/ideas?from_run={{ run.run_id }}#new" title="거절한 후보도 고쳐서 직접 등록할 수 있다">내 아이디어로</a>{% endif %}</div>
         <dl class="kv-rows">
           {% for key, label in IDEA_FIELDS %}
             {% if d[key] %}<div class="{{ 'title' if key == 'title' }}"><dt>{{ label }}</dt><dd>{{ d[key] }}</dd></div>{% endif %}
@@ -153,7 +154,13 @@
         </dl>
       </section>
     {% elif c.card_kind == '혁신' %}
-      <section class="sec"><p class="muted small">혁신 카드는 참고용이다. 직접 하기 어려운 아이템이라 내 아이디어로 등록하지 않고 검증하지 않는다.</p></section>
+      <section class="sec">
+        {% if run.idea_id %}<p class="small"><a href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a></p>
+        {% else %}
+        <div class="sec-head"><p class="muted small">혁신 카드는 참고용이라 저절로 내 아이디어가 되지 않는다. 여기서 내 아이템을 떠올렸다면 직접 옮긴다.</p>
+          <a class="btn" href="/ideas?from_run={{ run.run_id }}#new">내 아이디어로</a></div>
+        {% endif %}
+      </section>
     {% endif %}
 
     {% set pv = run.pre %}

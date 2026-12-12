@@ -152,6 +152,21 @@ def test_card_type_filter_and_innovation_card(web):
     assert "AI 비용 대시보드" in client.get("/?ck=아이디어&status=pending").text
     assert client.get("/?ck=nope").status_code == 200
 
+    # [내 아이디어로]: 카드 내용으로 채운 [직접 등록] 칸이 열리고, 등록하면 카드와 이어진다
+    assert 'href="/ideas?from_run=20#new"' in page
+    form = client.get("/ideas?from_run=20").text
+    assert '<details class="more" id="new" open>' in form and 'name="from_run" value="20"' in form
+    assert "혁신: 새 측정 방식" in form and "AI 비용 측정" in form and "Larridin의 혁신 카드에서 가져옴" in form
+    assert "<details class=\"more\" id=\"new\" open>" not in client.get("/ideas?from_run=2").text  # 침묵은 카드가 아님
+    r = client.post("/ideas", data={"title": "측정 SaaS", "from_run": "20"}, follow_redirects=False)
+    assert r.status_code == 303
+    with psycopg.connect(dsn) as c:
+        iid, d = c.execute("SELECT id, data FROM ideas WHERE data->>'from_run_id' = '20'").fetchone()
+        assert d["card_kind"] == "혁신" and d["via"] == "card"
+        assert c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s", (iid,)).fetchone()
+    assert f"내 아이디어 {iid} 보기" in client.get("/?ck=혁신").text
+    assert client.post("/ideas", data={"title": "또", "from_run": "20"}).status_code == 409   # 두 번 잇지 않는다
+
 
 def test_decide_runs_in_background(web):
     client, app, _, calls = web

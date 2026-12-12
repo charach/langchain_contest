@@ -186,6 +186,42 @@ def explore_cards(conn: psycopg.Connection) -> dict:
     return {"cards": cards, "quiet": quiet, "skipped": skipped, "running": running}
 
 
+def card_prefill(conn: psycopg.Connection, run_id: int) -> dict | None:
+    """카드 → [직접 등록] 칸에 미리 채울 값 (DESIGN §7 카드함 [내 아이디어로]).
+    초안이 있는 카드(거절한 사업·아이디어 카드)는 초안을, 혁신 카드는 회사 요약·혁신 이유·인사이트를 쓴다.
+    카드가 아니거나 이미 내 아이디어가 이어져 있으면 None."""
+    r = _cur(conn).execute(
+        """SELECT r.id, r.action, r.data->'output' AS output, e.company_id FROM agent_runs r
+           JOIN events e ON e.id = r.event_id WHERE r.id = %s AND e.kind = 'explore'""", (run_id,)).fetchone()
+    if not r:
+        return None
+    card = r["output"] if (r["output"] or {}).get("action") == "카드" else None
+    if card is None:
+        last = _cur(conn).execute(
+            "SELECT data FROM agent_actions WHERE run_id = %s AND kind = 'idea' "
+            "AND coalesce((data->>'auto_decision')::boolean, false) = false ORDER BY id DESC LIMIT 1",
+            (run_id,)).fetchone()
+        card = _decided_card(last) if last else None
+    if not card:
+        return None
+    if conn.execute("SELECT 1 FROM ideas WHERE data->>'from_run_id' = %s", (str(run_id),)).fetchone():
+        return None
+    co = companies_by_id(conn, [r["company_id"]]).get(r["company_id"]) or {}
+    name = co.get("display_name") or f"회사 {r['company_id']}"
+    kind = card.get("card_kind")
+    d = card.get("idea_draft") or {}
+    if d:
+        out = {k: d.get(k) or "" for k, _ in IDEA_FIELDS}
+    else:
+        out = {"title": (co.get("one_liner") or name)[:40],
+               "problem": card.get("reason") or "",
+               "customer": co.get("customer") or "",
+               "approach": "\n".join(f"- {i.get('text')}" for i in card.get("insights") or [] if i.get("text")),
+               "why_now": "", "korea_diff": (card.get("novelty") or {}).get("note") or ""}
+    out["note"] = f"{name}의 {kind + ' ' if kind else ''}카드에서 가져옴"
+    return {**out, "run_id": run_id, "card_kind": kind, "company": name}
+
+
 def card_lookups(conn: psycopg.Connection, shown: list[dict]) -> dict:
     """화면에 그리는 카드·실행(한 쪽 분량 + 고른 것)에 필요한 회사·기사·아이디어만 읽는다."""
     cids, item_ids, idea_ids = set(), set(), set()
