@@ -448,4 +448,4 @@ Watch    { action: "제안"|"침묵", reason, match | null,
   - 녹화·재생: `IDEA_RADAR_LLM_MODE=record|replay`, `IDEA_RADAR_RECORDING=<jsonl>`. 에이전트의 모델 응답을 순서대로 적고, 재생 때는 API를 부르지 않고 같은 순서로 돌려준다 (`make record`로 녹화). 웹 검색은 Anthropic 서버 쪽이라 응답에 같이 녹화된다. 특허·논문 결과는 녹화 때 `<녹화 파일>.prior_art.json`으로 같이 저장하고 재생 때 캐시에 넣어, 바깥 요청 없이 같은 결과와 같은 judge가 나온다.
   - 예제 장부는 `idea-radar export-examples`로 만든다: 회사 50곳(이미 본 회사 → 추천 → 보류 순), 기사 제목·링크·요약 200자, 언급의 근거 인용 300자. 기사 본문 자리에는 그 인용만 넣어 judge 대조가 예제에서도 돈다. 홈페이지 본문은 뺀다.
 - 실행 기록 JSON (LangSmith trace 사본): `idea-radar export-runs`. 실행마다 DB 기록(출력·judge·도구 호출·비용·승인 결정·웹 근거 URL)과 invoke별 LangSmith run 트리를 담는다. 원문이 섞이는 도구 결과는 400자로 자른다.
-- 설명서 [SUBMISSION.md](SUBMISSION.md): 요약, Deep Agents가 맡은 단계, 정확성·개인화·통제, 실행 기록, 재현, "기존 자산(Go 레이더에서 가져온 설정 값·규칙·데이터) vs 새 구현(전부)", 알려진 한계.
+- 설명서 (제출 때 쓴다): 요약, Deep Agents가 맡은 단계, 정확성·개인화·통제, 실행 기록, 재현, "기존 자산(Go 레이더에서 가져온 설정 값·규칙·데이터) vs 새 구현(전부)", 알려진 한계.

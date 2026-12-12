@@ -67,7 +67,6 @@ make docker-replay-recorded   # 컨테이너 안에서 녹화 재생
 
 ## 문서
 
-- [docs/SUBMISSION.md](docs/SUBMISSION.md): 설명서 (심사용)
 - [docs/DESIGN.md](docs/DESIGN.md): 설계 기준 (작품, 구조, 파이프라인, 데이터, 에이전트, 화면, 시나리오)
 - [docs/CONTEST.md](docs/CONTEST.md): 대회 요건, 심사, 제출 체크리스트
 - [docs/PLAN.md](docs/PLAN.md): 결정, 일정, 비용 계산, 위험
