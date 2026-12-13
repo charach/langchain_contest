@@ -37,7 +37,7 @@ enrich_body:                 # A단계 전 원문 보강 (Go 레이더 llm.enric
   max_per_run: 200
 
 llm:
-  weekly_budget_usd: 15      # 배치 + 에이전트 합계. PLAN §3 추정(주 $10–13)에 여유를 둔 값
+  weekly_budget_usd: 30      # 배치 + 에이전트 합계. 2026-12-13 사용자 요청으로 15 → 30 (Mac mini에 쌓인 기술 조사 26건을 며칠 안에 돌리려고. 월 크레딧 $200 안)
   max_attempts: 3
   batch_poll_sec: 120
   batch_max_wait_hours: 6
