@@ -7,7 +7,7 @@
 - **`docs/DESIGN.md`가 설계 기준이다.** 구현이 설계와 달라져야 하면 문서를 먼저 고치고 사용자에게 알린다.
 - 대회 요건·심사·제출물은 `docs/CONTEST.md`, 일정·비용·위험·결정할 것은 `docs/PLAN.md`에 있다.
 - 추측으로 진행하지 않는다. 불명확하면 먼저 묻는다. `docs/PLAN.md` §2 "결정할 것"에 걸리는 구현은 답을 받고 진행한다.
-- 앞서 만든 Go 레이더 `../hack_idea`는 참고만 한다. 코드는 가져오지 않는다 (전부 새로 만든다). 설정 값·판정 규칙·장부 데이터는 가져와도 된다. 그 레포와 Mac mini 운영은 건드리지 않는다. 단, Mac mini 장부는 읽기 전용 덤프(`pg_dump`)로 받아 `data/go_ledger/`에 두고 `idea-radar import-go`로 쓸 수 있다 (2026-12-10 사용자 허락).
+- 앞서 만든 Go 레이더 `../hack_idea`는 참고만 한다. 코드는 가져오지 않는다 (전부 새로 만든다). 설정 값·판정 규칙·장부 데이터는 가져와도 된다. 그 레포는 건드리지 않는다. Mac mini의 Go 레이더 수집·화면(launchd `local.startup-radar.run`·`.serve`)은 2026-12-13 사용자 결정으로 껐다 (`launchctl disable`, plist와 레포·DB는 남김). 이 서비스가 대체한다. 단, Mac mini 장부는 읽기 전용 덤프(`pg_dump`)로 받아 `data/go_ledger/`에 두고 `idea-radar import-go`로 쓸 수 있다 (2026-12-10 사용자 허락).
 
 ## 지켜야 할 규칙
 
