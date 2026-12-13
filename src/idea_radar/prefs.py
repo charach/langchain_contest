@@ -54,7 +54,6 @@ def reasons(conn: psycopg.Connection, limit: int = 40) -> list[dict]:
                CASE d.target
                  WHEN 'card' THEN coalesce(c.display_name, '회사 ' || e.company_id)
                       || coalesce(' (' || (r.data->'output'->>'card_kind') || ' 카드)', '')
-                      || coalesce(' · 초안 ' || (r.data->'output'->'idea_draft'->>'title'), '')
                  WHEN 'idea' THEN coalesce(i.data->>'title', '아이디어 ' || d.target_id)
                       || coalesce(' · ' || left(i.data->>'problem', 80), '')
                END
@@ -65,15 +64,23 @@ def reasons(conn: psycopg.Connection, limit: int = 40) -> list[dict]:
         LEFT JOIN ideas i ON d.target = 'idea' AND i.id = d.target_id
         WHERE d.kind = 'skip' AND d.target IN ('card', 'idea') AND coalesce(btrim(d.data->>'note'), '') <> ''
         UNION ALL
-        SELECT 'A' || a.id, a.kind, a.data->'decision'->>'message', a.decided_at, a.data ? 'prefs_seen_at',
-               coalesce(a.data->'args'->'card'->'idea_draft'->>'title', ii.data->>'title', a.kind)
+        SELECT 'A' || a.id, 'action:' || a.kind, a.data->'decision'->>'message', a.decided_at, a.data ? 'prefs_seen_at',
+               -- 카드 제안(card, 예전 idea)은 그 회사 이름과 카드 종류, 기술 메모는 아이디어 제목
+               coalesce(CASE WHEN a.kind IN ('card', 'idea') THEN coalesce(ac.display_name, '회사 ' || ae.company_id)
+                                 || coalesce(' (' || (a.data->'args'->'card'->>'card_kind') || ' 카드)', '') END,
+                        ii.data->>'title', a.kind)
         FROM agent_actions a
         LEFT JOIN ideas ii ON ii.id = (a.data->'args'->>'idea_id')::bigint
+        LEFT JOIN agent_runs ar ON ar.id = a.run_id
+        LEFT JOIN events ae ON ae.id = ar.event_id
+        LEFT JOIN companies ac ON ac.id = ae.company_id
         WHERE a.status = 'rejected' AND a.data->'auto_decision' IS NULL
           AND coalesce(btrim(a.data->'decision'->>'message'), '') <> ''
         ORDER BY 4 DESC LIMIT %s
         """, (limit,)).fetchall()
-    kinds = {"card": "카드 넘김", "idea": "아이디어 보관", "memo_patch": "메모 변경 거절", "memory": "취향 메모 거절"}
+    # D(decisions)는 target, A(agent_actions)는 'action:' + kind. 카드 제안 거절은 card(2026-12-13 저녁부터)·idea(예전)
+    kinds = {"card": "카드 넘김", "idea": "아이디어 보관", "action:card": "카드 거절", "action:idea": "카드·아이디어 후보 거절",
+             "action:memo_patch": "메모 변경 거절", "action:memory": "취향 메모 거절"}
     return [{"id": rid, "kind": kinds.get(t, "제안 거절"), "target": label or "", "note": " ".join((note or "").split()),
              "at": at, "seen": bool(seen)} for rid, t, note, at, seen, label in rows]
 

@@ -16,20 +16,27 @@ ACTION_LABEL = {
     "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
     "memo_patch": "메모 변경", "judge_failed": "검증 실패", "error": "오류", None: "진행 중",
 }
-TASK_LABEL = {"explore": "탐색", "validate": "기술 조사", "watch": "감시"}   # watch는 2026-12-13 전 감시 에이전트 실행
-ACTION_KIND_LABEL = {"idea": "아이디어 후보", "memo": "기술 메모", "memo_patch": "메모 변경", "memory": "취향 메모"}
+TASK_LABEL = {"explore": "탐색", "validate": "기술 조사", "techcheck": "회사 기술 조사",
+              "watch": "감시"}   # watch는 2026-12-13 전 감시 에이전트 실행
+ACTION_KIND_LABEL = {"card": "카드", "idea": "카드·아이디어 후보 (예전)", "memo": "기술 메모", "techcheck": "회사 기술 조사",
+                     "memo_patch": "메모 변경", "memory": "취향 메모"}
 STATUS_LABEL = {"proposed": "승인 대기", "approved": "승인함", "edited": "고쳐서 승인함", "rejected": "거절함",
                 "done": "반영됨"}
+# 내 아이디어 등록·고치기 칸 (사용자가 쓴다). 카드에서 초안을 복사하지 않는다 (2026-12-13 저녁)
 IDEA_FIELDS = [("title", "제목"), ("problem", "문제"), ("customer", "고객"), ("approach", "방식"),
                ("why_now", "왜 지금"), ("korea_diff", "한국에서의 차별점")]
+# 카드 확정 제안 (agent_actions.kind). card = propose_card (0008), idea = 예전 propose_idea (카드 + 아이디어 후보)
+CARD_ACTION_KINDS = ("card", "idea")
 QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")   # 카드가 안 된 실행 결과
 # 결론 → CSS 이름. 기간 등급(2026-12-13 오후, 건너뛰면 "건너뜀 · 등급"), 등급 없는 예전 기술 메모, 예전 시장 판정(기록에만 남음)
 GRADE_CLASS = {"2주 이내": "go", "1개월": "go", "3개월": "cond", "6개월 이상": "stop", "혼자서는 어려움": "stop"}
 VERDICT_CLASS = {**GRADE_CLASS, **{judge.SKIP_PREFIX + g: k for g, k in GRADE_CLASS.items()},
                  "3개월 가능": "go", "3개월 어려움": "stop", "건너뜀": "none",
-                 "해볼 만함": "go", "조건부": "cond", "접기 권장": "stop"}
+                 "해볼 만함": "go", "조건부": "cond", "접기 권장": "stop",
+                 # 회사 기술 조사 판정 (DESIGN §2 ③-1, 2026-12-13). 건너뜀은 위와 같은 none
+                 "가능": "go", "과장 가능성": "cond", "판단 불가": "none"}
 # 내 아이디어 목록의 묶음 (기간 등급 순, 그다음 등급 없는 예전 메모·조사 전, 보관한 것은 맨 아래)
-IDEA_GROUPS = (*judge.GRADES, "예전 메모 (등급 없음)", "조사 전", "보관·카드 후보")
+IDEA_GROUPS = (*judge.GRADES, "예전 메모 (등급 없음)", "조사 전", "보관")
 
 
 def _cur(conn: psycopg.Connection):
@@ -105,18 +112,61 @@ def web_titles(conn: psycopg.Connection, run_ids) -> dict[str, str]:
     return {u: t for u, t in rows if t}
 
 
-# 내 아이디어 목록에 나오는 아이디어. 승인 전·거절한 카드 후보(active=false, candidate)는 빼고
-# 카드함에서 본다 (DESIGN §2 ③). 사이드바 숫자도 같은 조건으로 센다.
-LISTED_IDEA = "NOT (NOT i.active AND coalesce((i.data->>'candidate')::boolean, false))"
+# 폐지한 에이전트 아이디어 (DESIGN §2 ②, 2026-12-13 저녁: data.retired). 목록·연결·숫자 어디에도 쓰지 않는다
+NOT_RETIRED = "NOT (i.data ? 'retired')"
+# 내 아이디어 목록에 나오는 아이디어: 폐지한 것과 예전 카드 후보(승인 전·거절, active=false + candidate)는 뺀다.
+# 사이드바 숫자도 같은 조건으로 센다.
+LISTED_IDEA = f"{NOT_RETIRED} AND (i.active OR NOT coalesce((i.data->>'candidate')::boolean, false))"
 
 
 def nav_counts(conn: psycopg.Connection) -> dict:
-    """사이드바 배지: 승인 대기 전체, 그중 카드 후보(아이디어 후보), 내 아이디어 목록의 줄 수."""
+    """사이드바 배지: 승인 대기 전체, 그중 카드 제안, 내 아이디어 목록의 줄 수."""
     pending, cards = conn.execute(
-        "SELECT count(*), count(*) FILTER (WHERE kind = 'idea') FROM agent_actions WHERE status = 'proposed'"
+        "SELECT count(*), count(*) FILTER (WHERE kind IN ('card', 'idea')) FROM agent_actions WHERE status = 'proposed'"
     ).fetchone()
     ideas = conn.execute(f"SELECT count(*) FROM ideas i WHERE {LISTED_IDEA}").fetchone()[0]
     return {"pending": pending, "cards": cards, "ideas": ideas}
+
+
+# ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
+
+def techcheck_evidence(tc: dict | None) -> list[dict]:
+    """회사 기술 조사 결과의 근거 전부 (주장 인용 + 기술 요소 근거)."""
+    tc = tc or {}
+    return list(tc.get("claim_evidence") or []) + [e for t in tc.get("elements") or [] for e in t.get("evidence") or []]
+
+
+def techcheck_item_ids(tc: dict | None) -> list[int]:
+    return [int(e["ref_id"]) for e in techcheck_evidence(tc)
+            if e.get("kind") == "ledger" and str(e.get("ref_id")).isdigit()]
+
+
+def techchecks(conn: psycopg.Connection, company_ids) -> dict[int, dict]:
+    """회사별 회사 기술 조사: 저장된 결과(companies.data.techcheck)와 마지막 이벤트 상태·실행.
+    결과가 없고 이벤트도 없으면 빠진다 (화면에 아무것도 그리지 않는다)."""
+    ids = sorted({int(i) for i in company_ids if i is not None})
+    if not ids:
+        return {}
+    out: dict[int, dict] = {}
+    for r in _cur(conn).execute(
+            """SELECT c.id, c.data->'techcheck' AS result, e.status AS state, r.id AS run_id, r.action AS run_action
+               FROM companies c
+               LEFT JOIN LATERAL (SELECT id, status FROM events WHERE kind = 'techcheck' AND company_id = c.id
+                                  ORDER BY id DESC LIMIT 1) e ON true
+               LEFT JOIN LATERAL (SELECT id, action FROM agent_runs WHERE event_id = e.id
+                                  ORDER BY id DESC LIMIT 1) r ON true
+               WHERE c.id = ANY(%s) AND (c.data ? 'techcheck' OR e.id IS NOT NULL)""", (ids,)):
+        res = r["result"]
+        out[r["id"]] = {**r, "verdict": judge.techcheck_verdict(res),
+                        "run_id": (res or {}).get("run_id") or r["run_id"]}
+    return out
+
+
+def techcheck_lookups(conn: psycopg.Connection, tcs) -> dict:
+    """회사 기술 조사를 그릴 때 필요한 기사(장부 근거)와 웹 근거 제목."""
+    tcs = [t for t in tcs if t]
+    return {"items": items_by_id(conn, [i for t in tcs for i in techcheck_item_ids(t.get("result"))]),
+            "web_titles": web_titles(conn, [t["run_id"] for t in tcs if t.get("run_id")])}
 
 
 # ── 카드 ──
@@ -135,13 +185,15 @@ def explore_cards(conn: psycopg.Connection) -> dict:
     actions: dict[int, list[dict]] = {}
     for a in _cur(conn).execute(
             "SELECT id, run_id, kind, status, decided_at, data FROM agent_actions "
-            "WHERE run_id = ANY(%s) AND kind = 'idea' ORDER BY id", (run_ids,)).fetchall():
+            "WHERE run_id = ANY(%s) AND kind IN ('card', 'idea') ORDER BY id", (run_ids,)).fetchall():
         actions.setdefault(a["run_id"], []).append(a)
     reactions: dict[int, set[str]] = {}
     for tid, kind in conn.execute("SELECT target_id, kind FROM decisions WHERE target = 'card'"):
         reactions.setdefault(tid, set()).add(kind)
+    # 카드에서 옮긴 내 아이디어 ([내 아이디어로]). 폐지한 에이전트 아이디어는 연결로 치지 않는다
     registered = {int(rid): iid for iid, rid in conn.execute(
-        "SELECT id, data->>'from_run_id' FROM ideas WHERE data ? 'from_run_id'") if str(rid).isdigit()}
+        f"SELECT id, data->>'from_run_id' FROM ideas i WHERE data ? 'from_run_id' AND {NOT_RETIRED}")
+        if str(rid).isdigit()}
 
     cards, quiet, skipped, running = [], [], [], 0
     for r in runs:
@@ -186,15 +238,17 @@ def explore_cards(conn: psycopg.Connection) -> dict:
         c["forced_by"] = forced_by.get(c["run_id"])
 
     pre = pre_validation(conn, [c["idea_id"] for c in cards + skipped if c["idea_id"]])
+    tcs = techchecks(conn, [c["company_id"] for c in cards + skipped])
     for c in cards + skipped:
         c["pre"] = pre.get(c["idea_id"])
+        c["tc"] = tcs.get(c["company_id"])
     return {"cards": cards, "quiet": quiet, "skipped": skipped, "running": running}
 
 
 def card_prefill(conn: psycopg.Connection, run_id: int) -> dict | None:
-    """카드 → [직접 등록] 칸에 미리 채울 값 (DESIGN §7 카드함 [내 아이디어로]).
-    초안이 있는 카드(거절한 사업·아이디어 카드)는 초안을, 혁신 카드는 회사 요약·혁신 이유·인사이트를 쓴다.
-    카드가 아니거나 이미 내 아이디어가 이어져 있으면 None."""
+    """카드 → [내 아이디어로] (DESIGN §7 카드함, 2026-12-13 저녁 바꿈): 빈 [직접 등록] 칸을 열고 출처 카드만 잇는다.
+    카드 내용(예전 초안·인사이트)을 칸에 복사하지 않는다 (사용자가 직접 쓴다). 돌려주는 것은 출처 카드 정보뿐이다.
+    카드가 아니거나 이미 내 아이디어가 이어져 있으면 None (폐지한 에이전트 아이디어는 연결로 치지 않는다)."""
     r = _cur(conn).execute(
         """SELECT r.id, r.action, r.data->'output' AS output, e.company_id FROM agent_runs r
            JOIN events e ON e.id = r.event_id WHERE r.id = %s AND e.kind = 'explore'""", (run_id,)).fetchone()
@@ -203,28 +257,37 @@ def card_prefill(conn: psycopg.Connection, run_id: int) -> dict | None:
     card = r["output"] if (r["output"] or {}).get("action") == "카드" else None
     if card is None:
         last = _cur(conn).execute(
-            "SELECT data FROM agent_actions WHERE run_id = %s AND kind = 'idea' "
-            "AND coalesce((data->>'auto_decision')::boolean, false) = false ORDER BY id DESC LIMIT 1",
-            (run_id,)).fetchone()
+            "SELECT data FROM agent_actions WHERE run_id = %s AND kind IN ('card', 'idea') "
+            "AND data->'auto_decision' IS NULL ORDER BY id DESC LIMIT 1", (run_id,)).fetchone()
         card = _decided_card(last) if last else None
     if not card:
         return None
-    if conn.execute("SELECT 1 FROM ideas WHERE data->>'from_run_id' = %s", (str(run_id),)).fetchone():
+    if conn.execute(f"SELECT 1 FROM ideas i WHERE data->>'from_run_id' = %s AND {NOT_RETIRED}",
+                    (str(run_id),)).fetchone():
         return None
     co = companies_by_id(conn, [r["company_id"]]).get(r["company_id"]) or {}
     name = co.get("display_name") or f"회사 {r['company_id']}"
-    kind = card.get("card_kind")
-    d = card.get("idea_draft") or {}
-    if d:
-        out = {k: d.get(k) or "" for k, _ in IDEA_FIELDS}
+    return {"run_id": run_id, "card_kind": card.get("card_kind"), "company": name}
+
+
+def card_korea(card: dict | None, co: dict | None = None) -> dict:
+    """카드의 한국 비교 두 칸 (DESIGN §2 ① "한국 비교", §7). 새 카드와 예전 카드를 같은 모양으로 맞춘다.
+    - 새 카드 (2026-12-13 저녁부터): novelty.kr_similar(이름·무엇이 비슷한지·한국 기사 인용), kr_diff, note(검색 기록).
+    - 예전 카드: novelty.kr_exists 라벨 + note, 한국에서의 차별점은 예전 초안의 idea_draft.korea_diff. 다시 돌리지 않는다.
+    B단계 kr_matches(회사 단위, 참고)는 co에서 따로 붙인다.
+    {legacy, similar, diff, note, label, b_matches}. label은 필터·배지용: 새 카드는 서버가 만든다 (있으면 비슷함, 없으면 찾지 못함)."""
+    card = card or {}
+    nv = card.get("novelty") or {}
+    legacy = "kr_similar" not in nv
+    similar = [] if legacy else [k for k in nv.get("kr_similar") or [] if isinstance(k, dict)]
+    if legacy:
+        diff = (card.get("idea_draft") or {}).get("korea_diff") or ""
+        label = nv.get("kr_exists") or "모름"
     else:
-        out = {"title": (co.get("one_liner") or name)[:40],
-               "problem": card.get("reason") or "",
-               "customer": co.get("customer") or "",
-               "approach": "\n".join(f"- {i.get('text')}" for i in card.get("insights") or [] if i.get("text")),
-               "why_now": "", "korea_diff": (card.get("novelty") or {}).get("note") or ""}
-    out["note"] = f"{name}의 {kind + ' ' if kind else ''}카드에서 가져옴"
-    return {**out, "run_id": run_id, "card_kind": kind, "company": name}
+        diff = nv.get("kr_diff") or ""
+        label = "비슷함" if similar else judge.KR_NOT_FOUND
+    return {"legacy": legacy, "similar": similar, "diff": diff, "note": nv.get("note") or "", "label": label,
+            "b_matches": ((co or {}).get("kr_matches") or [])}
 
 
 def card_lookups(conn: psycopg.Connection, shown: list[dict]) -> dict:
@@ -235,9 +298,13 @@ def card_lookups(conn: psycopg.Connection, shown: list[dict]) -> dict:
         cids.add(c["company_id"])
         cids |= set((src.get("novelty") or {}).get("similar_in_ledger") or [])
         item_ids |= {i.get("item_id") for i in src.get("insights") or []}
+        item_ids |= {k.get("item_id") for k in (src.get("novelty") or {}).get("kr_similar") or [] if isinstance(k, dict)}
         idea_ids |= set(src.get("related_ideas") or [])
+        if c.get("tc"):   # 회사 기술 조사의 장부 근거 (2026-12-13)
+            item_ids |= set(techcheck_item_ids(c["tc"].get("result")))
+    tc_runs = [c["tc"]["run_id"] for c in shown if c.get("tc") and c["tc"].get("run_id")]
     return {"companies": companies_by_id(conn, cids), "items": items_by_id(conn, item_ids),
-            "ideas": ideas_by_id(conn, idea_ids)}
+            "ideas": ideas_by_id(conn, idea_ids), "web_titles": web_titles(conn, tc_runs)}
 
 
 def search_words(q: str) -> list[str]:
@@ -245,17 +312,17 @@ def search_words(q: str) -> list[str]:
 
 
 def card_matches(c: dict, companies: dict, words: list[str]) -> bool:
-    """서버 검색: 화면의 줄 검색과 같은 글 (회사·한 줄 아이템·나라·카테고리·후보 제목·사유)."""
+    """서버 검색: 화면의 줄 검색과 같은 글 (회사·한 줄 아이템·나라·카테고리·한국에서 비슷한 곳 이름·사유)."""
     co = companies.get(c["company_id"]) or {}
-    src = c["card"] or c["output"] or {}
+    kr = card_korea(c["card"] or c["output"])
     text = " ".join(str(x or "") for x in (co.get("display_name"), co.get("one_liner"), co.get("country"),
-                                           co.get("category"), (src.get("idea_draft") or {}).get("title"),
+                                           co.get("category"), " ".join(k.get("name") or "" for k in kr["similar"]),
                                            (c["output"] or {}).get("reason"), c.get("error"))).lower()
     return all(w in text for w in words)
 
 
 CARD_STATUS = {"pending": "승인 대기", "approved": "승인함", "rejected": "거절함", "all": "전체"}
-KR_VALUES = ("없음", "비슷함", "있음", "모름")
+KR_VALUES = ("없음", "비슷함", "있음", "모름", "찾지 못함")   # 찾지 못함: 새 카드에서 한국 비슷한 곳이 빈 것 (2026-12-13 저녁)
 INSIGHT_KINDS = ("옮기기", "좁히기", "빌려오기", "관점")
 CARD_TYPES = ("사업", "아이디어", "혁신")   # 탐색 카드 종류 (DESIGN §2 ①, 2026-12-12)
 
@@ -280,7 +347,8 @@ def card_type(c: dict) -> str:
 
 
 def card_kr(c: dict) -> str:
-    return ((c.get("card") or {}).get("novelty") or {}).get("kr_exists") or "모름"
+    """한국 유무 필터 라벨. 새 카드는 서버가 만든다 (card_korea), 예전 카드는 저장된 kr_exists."""
+    return card_korea(c.get("card"))["label"]
 
 
 def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str = "",
@@ -304,14 +372,15 @@ def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str
 
 
 def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, dict]:
-    """카드 후보의 미리 기술 조사 상태: 저장된 메모 → 승인 대기 메모 → 조사 이벤트 상태 순으로 본다."""
+    """카드에서 옮긴 내 아이디어의 기술 조사 상태: 저장된 메모 → 승인 대기 메모 → 조사 이벤트 상태 순으로 본다.
+    (이름은 예전 "미리 조사" 그대로. 2026-12-13 저녁부터 카드 후보는 없고 사용자가 [내 아이디어로]로 등록한 것만 이어진다)"""
     if not idea_ids:
         return {}
     out: dict[int, dict] = {}
     for r in _cur(conn).execute("SELECT id, active, data FROM ideas WHERE id = ANY(%s)", (idea_ids,)):
         d = r["data"] or {}
-        out[r["id"]] = {"idea_id": r["id"], "active": r["active"], "candidate": d.get("candidate"),
-                        "rejected": d.get("rejected"), "memo": d.get("memo"), "memo_pending": False, "state": None}
+        out[r["id"]] = {"idea_id": r["id"], "active": r["active"], "memo": d.get("memo"), "memo_pending": False,
+                        "state": None}
     for r in _cur(conn).execute(
             """SELECT e.idea_id, a.data->'args'->'memo' AS memo FROM agent_actions a
                JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
@@ -347,11 +416,9 @@ def ideas_list(conn: psycopg.Connection) -> list[dict]:
         r["problem"] = d.get("problem")
         r["verdict"] = judge.memo_verdict(d.get("memo"))
         r["grade"] = judge.memo_grade(d.get("memo"))
-        r["group"] = ("보관·카드 후보" if not r["active"] else r["grade"] or
+        r["group"] = ("보관" if not r["active"] else r["grade"] or
                       ("예전 메모 (등급 없음)" if r["verdict"] else "조사 전"))
         r["refs"] = len(d.get("refs") or [])
-        r["candidate"] = bool(d.get("candidate")) and not r["active"]   # 카드 후보 (승인 전 미리 조사)
-        r["rejected"] = bool(d.get("rejected"))
     # 기간 등급별로 묶는다 (2026-12-13). 묶음 안에서는 SQL 순서(최근에 바뀐 순)를 그대로 둔다
     rows.sort(key=lambda r: IDEA_GROUPS.index(r["group"]))
     sizes = {g: sum(r["group"] == g for r in rows) for g in IDEA_GROUPS}
@@ -512,7 +579,11 @@ def run_detail(conn: psycopg.Connection, run_id: int) -> dict | None:
     web = _cur(conn).execute(
         "SELECT url, fetched_at, data->>'title' AS title, data->>'query' AS query FROM web_evidence "
         "WHERE run_id = %s ORDER BY id", (run_id,)).fetchall()
-    return {"run": run, "data": run["data"] or {}, "actions": actions, "web": web}
+    out = {"run": run, "data": run["data"] or {}, "actions": actions, "web": web}
+    if run["task"] == "techcheck":   # 실행 상세에 회사 기술 조사를 그린다 (2026-12-13)
+        out |= {"items": items_by_id(conn, techcheck_item_ids((run["data"] or {}).get("output"))),
+                "web_titles": {w["url"]: w["title"] for w in web if w["title"]}}
+    return out
 
 
 def coverage(conn: psycopg.Connection) -> dict:
@@ -960,7 +1031,7 @@ def _funnel(conn: psycopg.Connection, days: int | None) -> list[dict]:
           (SELECT count(DISTINCT company_id) FROM runs),
           (SELECT count(DISTINCT company_id) FROM runs WHERE action = 'card'),
           (SELECT count(*) FROM ideas i WHERE (i.data->>'from_run_id')::bigint IN (SELECT id FROM runs)
-             AND coalesce((i.data->>'candidate')::boolean, false) = false)
+             AND coalesce((i.data->>'candidate')::boolean, false) = false AND NOT i.data ? 'retired')
         """, (days, days, days, days, days, days)).fetchone()
     labels = ["수집한 기사", "기사에 나온 회사", "판정 통과", "C단계 추천·혁신", "에이전트가 본 회사", "카드", "내 아이디어"]
     out, prev = [], None
@@ -1127,7 +1198,8 @@ def companies_ledger(conn: psycopg.Connection, q: str = "", rec: str = "", categ
                (SELECT json_agg(json_build_object('id', i.id, 'title', i.data->>'title') ORDER BY i.id)
                   FROM ideas i JOIN agent_runs rr ON rr.id = (i.data->>'from_run_id')::bigint
                   JOIN events ee ON ee.id = rr.event_id
-                  WHERE ee.company_id = c.id AND coalesce((i.data->>'candidate')::boolean, false) = false) AS ideas
+                  WHERE ee.company_id = c.id AND coalesce((i.data->>'candidate')::boolean, false) = false
+                    AND NOT i.data ? 'retired') AS ideas
         FROM companies c
         JOIN LATERAL (SELECT country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
                       ORDER BY id DESC LIMIT 1) m ON true
@@ -1155,6 +1227,11 @@ def companies_ledger(conn: psycopg.Connection, q: str = "", rec: str = "", categ
             r["display_name"], r["one_liner"], r["customer"], " ".join(r["keywords"]), r["category"], r["theme"],
             r["product"], r["business"], " ".join(map(str, r["investors"])), r["rec_reason"], r["homepage"]] if x)
         out.append(r)
+    tcs = techchecks(conn, [r["id"] for r in out])   # 회사 기술 조사 판정 (2026-12-13)
+    for r in out:
+        r["tc"] = tcs.get(r["id"])
+        if r["tc"] and r["tc"]["verdict"]:
+            r["text"] += f" 기술 {r['tc']['verdict']}"
     categories = sorted({r["category"] for r in out}, key=lambda c: (c == "기타", c))
     country_n: dict[str, int] = {}
     for r in out:
@@ -1172,6 +1249,6 @@ def companies_ledger(conn: psycopg.Connection, q: str = "", rec: str = "", categ
         picked.sort(key=lambda r: r["display_name"].lower())
     else:
         picked.sort(key=lambda r: (r["first_seen_at"].timestamp() if r["first_seen_at"] else 0, r["id"]), reverse=True)
-    return {"companies": picked, "total": len(out), "categories": categories,
+    return {"companies": picked, "total": len(out), "categories": categories, **techcheck_lookups(conn, tcs.values()),
             "countries": sorted(country_n, key=lambda c: (-country_n[c], c)),
             "rec_counts": {k: sum(1 for r in out if r["rec"] == k) for k in COMPANY_RECS if k}}

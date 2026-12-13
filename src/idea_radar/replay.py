@@ -3,7 +3,8 @@
 새 DB(<db>_replay)를 만들고 → 마이그레이션 → 소스 동기화 → 예제 장부 → 예제 프로필을 넣은 뒤
 examples/scenario.yaml의 단계를 차례로 실제 API로 돈다 (ANTHROPIC_API_KEY 필요, 비용은 주간 예산에 넣는다).
 
-단계: explore {company_id} · validate {idea_id} · idea {title, problem, ...} (직접 등록 + 기술 조사 대기) ·
+단계: explore {company_id} · validate {idea_id} · techcheck {company_id} (회사 기술 조사, 2026-12-13) ·
+idea {title, problem, ...} (직접 등록 + 기술 조사 대기) ·
 approval {mode} · approve/reject {kinds} · prefs {force?} (취향 정리 1회, 2026-12-13) · match-watch {days} ·
 run-events {kinds, limit}.
 
@@ -54,8 +55,8 @@ def prepare(settings: config.Settings) -> dict:
 
 
 def _estimate(settings: config.Settings, steps: list[dict]) -> float:
-    """시나리오 추정 비용: 에이전트 단계는 agent.estimate_usd, run-events는 종류별 추정 × limit, 감시 거르기는 watch,
-    취향 정리는 prefs.estimate_usd."""
+    """시나리오 추정 비용: 에이전트 단계(explore·validate·techcheck)는 agent.estimate_usd, run-events는 종류별 추정 × limit
+    (회사 기술 조사는 agent.estimate_usd.techcheck), 감시 거르기는 watch, 취향 정리는 prefs.estimate_usd."""
     est_agent = settings["agent"]["estimate_usd"]
     total = 0.0
     for step in steps:
@@ -66,7 +67,7 @@ def _estimate(settings: config.Settings, steps: list[dict]) -> float:
         elif name == "prefs":
             total += float(settings["prefs"]["estimate_usd"])
         elif name == "run-events":
-            kinds = arg.get("kinds", ("explore", "validate", "watch"))
+            kinds = arg.get("kinds", ("explore", "validate", "techcheck", "watch"))
             per = max(float(settings["watch"]["estimate_usd"]) if k == "watch" else float(est_agent.get(k, 0))
                       for k in kinds)
             total += per * int(arg.get("limit", 10))
@@ -74,7 +75,7 @@ def _estimate(settings: config.Settings, steps: list[dict]) -> float:
 
 
 def _pending_of_last_run(inf, kinds: list[str] | None = None) -> list[int]:
-    """마지막 실행의 대기 제안. kinds를 주면 그 종류(idea·memo·memory)만."""
+    """마지막 실행의 대기 제안. kinds를 주면 그 종류(card·memo·techcheck·memory)만."""
     with inf.app_pool.connection() as c:
         return [r[0] for r in c.execute(
             "SELECT id FROM agent_actions WHERE status = 'proposed' AND (%s::text[] IS NULL OR kind = ANY(%s)) "
@@ -121,6 +122,8 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
                 res = {"run_id": runner.start_explore(int(arg["company_id"]))}
             elif name == "validate":
                 res = {"run_id": runner.start_validate(int(arg["idea_id"]))}
+            elif name == "techcheck":
+                res = {"run_id": runner.start_techcheck(int(arg["company_id"]))}
             elif name == "idea":
                 fields = {k: str(v) for k, v in arg.items()}
                 if not fields.get("title"):
@@ -156,7 +159,7 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
                 res = {"events": events.match_watch(conn, since_days=int(arg.get("days", 3650)))}
             elif name == "run-events":
                 st = events.run_pending(runner, conn, limit=int(arg.get("limit", 10)),
-                                        kinds=tuple(arg.get("kinds", ("explore", "validate", "watch"))))
+                                        kinds=tuple(arg.get("kinds", ("explore", "validate", "techcheck", "watch"))))
                 res = {"done": st.done, "failed": st.failed, "deferred": st.deferred}
             else:
                 raise ValueError(f"알 수 없는 단계: {name}")

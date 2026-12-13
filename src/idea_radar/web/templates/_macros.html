@@ -40,6 +40,40 @@
   {% else %}<p class="muted small">{{ empty_text }}</p>{% endif %}
 {%- endmacro %}
 
+{# 카드의 한국 비교 두 칸 (DESIGN §2 ① "한국 비교", §7): 한국에서 비슷한 곳 + 한국에서의 차별점.
+   새 카드는 novelty.kr_similar(한국 기사 인용)·kr_diff, 예전 카드는 저장된 kr_exists·note와 예전 초안의 korea_diff를 그대로 보인다.
+   B단계 kr_matches(회사 단위)는 접어 둔 참고. compact=True면 승인 대기 같은 좁은 곳용 (B단계 참고 생략). #}
+{% macro korea_section(card, co, items, compact=False) -%}
+  {% set k = card_korea(card, co) %}
+  <section class="cols korea">
+    <div class="sec tight">
+      <h3 class="sec-h">한국에서 비슷한 곳 {{ kr(k.label) }}</h3>
+      {% if k.similar %}
+        {% for s in k.similar %}
+          <div class="ins">
+            <div class="ins-head"><strong>{{ s.name }}</strong><span>{{ s.what }}</span></div>
+            {{ source_quote(s.evidence_quote, items.get(s.item_id)) }}
+          </div>
+        {% endfor %}
+      {% elif k.legacy %}
+        <p class="muted small">예전 카드: 한국 비교는 위 라벨과 아래 메모뿐이다 (다시 돌리지 않았다).</p>
+      {% else %}
+        <p class="muted small">한국 기사에서 비슷한 곳을 찾지 못했다.</p>
+      {% endif %}
+      {% if k.note %}<p class="prose small ink2">{{ k.note }}</p>{% endif %}
+      {% if not compact and k.b_matches %}
+        <details class="more"><summary>B단계가 찾은 한국의 비슷한 곳 {{ k.b_matches | length }} <span class="muted">· 회사 단위 참고</span></summary>
+          <div class="more-body">{{ kr_list(co) }}</div></details>
+      {% endif %}
+    </div>
+    <div class="sec tight">
+      <h3 class="sec-h">한국에서의 차별점</h3>
+      {% if k.diff %}<p class="prose">{{ k.diff }}</p>
+      {% else %}<p class="muted small">{{ '예전 카드라 적힌 차별점이 없다.' if k.legacy else '적힌 차별점이 없다.' }}</p>{% endif %}
+    </div>
+  </section>
+{%- endmacro %}
+
 {% macro level(l, prefix='') -%}
   <span class="b bold {{ {'같음': 'b-ink', '비슷함': 'b-sim', '인접': 'b-line'}.get(l, 'b-line') }}">{{ prefix }}{{ l }}</span>
 {%- endmacro %}
@@ -53,12 +87,12 @@
 {# 제안 상태: 내 결정은 채움, 서버가 자동으로 한 것은 점선 #}
 {% macro status_badge(s, auto=False) -%}
   {% if auto %}<span class="b bold b-drop-dash">자동 거절</span>
-  {% else %}{% set m = {'proposed': ('b-support', '승인 대기'), 'approved': ('b-go', '승인' if manual_approval else '자동 등록'), 'edited': ('b-go-o', '고쳐서 승인'), 'rejected': ('b-drop', '거절'), 'done': ('b-go', '반영됨')}.get(s, ('', s)) %}<span class="b bold {{ m[0] }}">{{ m[1] }}</span>{% endif %}
+  {% else %}{% set m = {'proposed': ('b-support', '승인 대기'), 'approved': ('b-go', '승인' if manual_approval else '자동 승인'), 'edited': ('b-go-o', '고쳐서 승인'), 'rejected': ('b-drop', '거절'), 'done': ('b-go', '반영됨')}.get(s, ('', s)) %}<span class="b bold {{ m[0] }}">{{ m[1] }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro card_state(st) -%}
   {% if st == 'pending' %}<span class="b b-accent">승인 대기</span>
-  {% elif st == 'approved' %}<span class="b b-go">{{ '승인' if manual_approval else '내 아이디어로 등록' }}</span>
+  {% elif st == 'approved' %}<span class="b b-go">{{ '승인' if manual_approval else '카드 확정' }}</span>
   {% elif st == 'rejected' %}<span class="b b-drop">거절</span>{% endif %}
 {%- endmacro %}
 
@@ -69,7 +103,7 @@
   {% else %}<span class="b b-line ink">{{ {'patent': '특허', 'paper': '논문'}.get(k, k) }}</span>{% endif %}
 {%- endmacro %}
 
-{# 미리 기술 조사 결과 (카드 후보 아이디어의 메모 상태) #}
+{# 카드에서 옮긴 내 아이디어의 기술 조사 상태 (예전: 카드 후보 미리 조사) #}
 {% macro pre_badge(pv) -%}
   {% if pv %}
     {% if pv.verdict %}{{ verdict(pv.verdict, prefix=('기술 · ' if pv.verdict in ('3개월 가능', '3개월 어려움', '건너뜀') else '기간 · ')) }}
@@ -275,7 +309,7 @@
 {%- endmacro %}
 
 {# 승인 · 고쳐서 승인 · 거절 (항상 이 순서, 단축키를 버튼 안에). data-decide는 단축키(a/e/r)가 찾는 표시다. #}
-{% macro decide_forms(a, next, busy=None, draft=None) -%}
+{% macro decide_forms(a, next, busy=None) -%}
   {% if busy %}
     <div class="decide"><span class="busy-note"><span class="spinner" aria-hidden="true"></span>처리 중 · 에이전트가 이어서 돌고 있다</span></div>
   {% else %}
@@ -285,35 +319,13 @@
       <button class="btn primary" title="승인 (a)">승인 <kbd>a</kbd></button>
     </form>
     <details class="pop" data-decide="edit">
-      <summary class="btn accent-o" title="고쳐서 승인 (e)">고쳐서 승인{% if not draft %} · JSON{% endif %} <kbd>e</kbd></summary>
+      <summary class="btn accent-o" title="고쳐서 승인 (e)">고쳐서 승인 · JSON <kbd>e</kbd></summary>
       <div class="pop-body">
-        {% if draft %}
-          <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
-            <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
-            <p class="small muted">아이디어 후보 초안 6칸을 고쳐서 승인한다.</p>
-            {% for key, label in IDEA_FIELDS %}
-              <label>{{ label }}
-                {% if key == 'title' %}<input name="draft_{{ key }}" value="{{ draft[key] }}">
-                {% else %}<textarea name="draft_{{ key }}" rows="2">{{ draft[key] }}</textarea>{% endif %}
-              </label>
-            {% endfor %}
-            <div class="pop-row"><button class="btn primary">고친 내용으로 승인</button><button type="button" class="btn ghost" data-close>취소 <kbd>Esc</kbd></button></div>
-          </form>
-          <details class="json-edit">
-            <summary>JSON으로 고치기</summary>
-            <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
-              <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
-              <label>도구 인자 (JSON)<textarea name="args" rows="14" class="code">{{ a.data.args | pretty }}</textarea></label>
-              <div class="pop-row"><button class="btn primary">JSON으로 승인</button></div>
-            </form>
-          </details>
-        {% else %}
           <form method="post" action="/actions/{{ a.id }}/decide" class="stack">
             <input type="hidden" name="type" value="edit"><input type="hidden" name="next" value="{{ next }}">
             <label>도구 인자 (JSON)<textarea name="args" rows="16" class="code">{{ a.data.args | pretty }}</textarea></label>
             <div class="pop-row"><button class="btn primary">고친 내용으로 승인</button><button type="button" class="btn ghost" data-close>취소 <kbd>Esc</kbd></button></div>
           </form>
-        {% endif %}
       </div>
     </details>
     <details class="pop rej" data-decide="reject">
@@ -528,4 +540,61 @@
       {% if not actions and not d.judge and not d.error %}<li class="muted small">제안 없음</li>{% endif %}
     </ol>
   </section>
+{%- endmacro %}
+
+{# ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13): 카드·회사 장부·실행 상세·승인 대기가 같이 쓴다 ── #}
+
+{# 목록 줄의 작은 배지: 판정, 없으면 이벤트 상태 #}
+{% macro tc_badge(tc) -%}
+  {% if tc %}
+    {% if tc.verdict %}{{ verdict(tc.verdict, prefix='기술 주장 · ') }}
+    {% elif tc.state == 'running' %}<span class="b">기술 주장 조사 중…</span>
+    {% elif tc.state == 'pending' %}<span class="b" title="다음 회차에 주간 예산 안에서 돈다">기술 주장 조사 대기</span>
+    {% elif tc.state == 'failed' or tc.run_action in ('judge_failed', 'error') %}<span class="b b-drop-dash">기술 주장 조사 실패</span>{% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{# 조사 결과 본문: 회사 주장(기사 인용) · 기술 요소별 지금 수준과 근거 · 가장 어려운 부분 · 확인 못 한 것 #}
+{% macro techcheck_body(t, items, web_titles) -%}
+  <section class="sec tight">
+    <h4 class="sec-hl">회사가 내세운 주장</h4>
+    <p>{{ t.claim or '—' }}</p>
+    {% for ev in t.claim_evidence or [] %}{{ source_quote(ev.quote, items.get(ev.ref_id | int) if ev.kind == 'ledger' else None, ev.kind) }}{% endfor %}
+  </section>
+  {% if t.elements %}
+  <section class="sec tight">
+    <h4 class="sec-hl">기술 요소와 지금 수준</h4>
+    {% for e in t.elements %}
+      <div class="rt">
+        <div class="rt-head"><span class="mono">T{{ loop.index }}</span><strong>{{ e.element }}</strong></div>
+        <p>{{ e.state }}</p>
+        {% if e.evidence %}<div class="evs">{% for ev in e.evidence %}{{ evidence(ev, items, web_titles) }}{% endfor %}</div>{% endif %}
+      </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+  {% if t.hardest %}<section class="sec tight"><h4 class="sec-hl">그 회사가 넘어야 할 가장 어려운 부분</h4><p>{{ t.hardest }}</p></section>{% endif %}
+  {% if t.unverified %}<section class="sec tight"><h4 class="sec-hl">확인하지 못한 것</h4><ul class="plain">{% for x in t.unverified %}<li>{{ x }}</li>{% endfor %}</ul></section>{% endif %}
+{%- endmacro %}
+
+{# 카드 상세·회사 장부 펼침: 판정 배지와 한 줄 이유, 펼치면 본문 #}
+{% macro techcheck_section(tc, items, web_titles) -%}
+  {% if tc %}
+  {% set t = tc.result or {} %}
+  <section class="sec tight techcheck">
+    <div class="sec-head"><h3 class="sec-h">회사 기술 조사 <span class="muted small">· 내세운 기술이 지금 수준으로 가능한가 (공개 자료와 견준 LLM 판단)</span></h3>
+      {% if tc.run_id %}<a class="small" href="/runs/{{ tc.run_id }}">실행 #{{ tc.run_id }}</a>{% endif %}</div>
+    {% if tc.verdict %}
+      <div class="chips">{{ verdict(tc.verdict) }}<span class="small">{{ t.why }}</span></div>
+      {% if tc.verdict != '건너뜀' %}
+      <details class="more">
+        <summary>주장 · 기술 요소별 근거 {{ (t.elements or []) | length }}</summary>
+        <div class="more-body">{{ techcheck_body(t, items, web_titles) }}</div>
+      </details>
+      {% endif %}
+    {% else %}
+      <div class="chips">{{ tc_badge(tc) }}</div>
+    {% endif %}
+  </section>
+  {% endif %}
 {%- endmacro %}

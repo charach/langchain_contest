@@ -6,19 +6,23 @@
   {% set co = companies.get(r.company_id) %}
   {% set c = r.card or r.output or {} %}
   {% set st = card_status(r) %}
+  {% set k = card_korea(c, co) %}
   <a class="row" id="row-{{ r.run_id }}" href="/{{ qs(filters, run=r.run_id) }}" data-item
-     data-text="{{ co.display_name if co }} {{ co.one_liner if co }} {{ co.country if co }} {{ (co.country | country) if co }} {{ co.category if co }} {{ (c.idea_draft or {}).title }}"
+     data-text="{{ co.display_name if co }} {{ co.one_liner if co }} {{ co.country if co }} {{ (co.country | country) if co }} {{ co.category if co }} {% for s in k.similar %}{{ s.name }} {% endfor %}"
      {% if sel and sel.run_id == r.run_id %} aria-current="true"{% endif %}>
     <span class="row-top">
       <span class="row-name">{{ co.display_name if co else '회사 ' ~ r.company_id }}{% if co and co.country %} <small>{{ co.country | country }}</small>{% endif %}{% if 'bookmark' in r.reactions %} <small title="북마크">★</small>{% endif %}</span>
       <span class="row-date">{{ r.started_at | kst('%m.%d') }}</span>
     </span>
     {% if co and co.one_liner %}<span class="row-line">{{ co.one_liner }}</span>{% endif %}
+    {% if k.diff %}<span class="row-line sm" title="한국에서의 차별점"><span class="muted">한국 차별점 ·</span> {{ k.diff | truncate(90) }}</span>{% endif %}
     <span class="chips">
       {{ ui.ctype(card_type(r)) }}
       {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
-      {% if co and co.kr_matches %}<span class="b b-line" title="B단계가 찾은 한국의 비슷한 곳 (참고)">한국 비슷한 곳 {{ co.kr_matches | length }}</span>{% endif %}
+      {% if k.similar %}<span class="b b-line" title="한국에서 비슷한 곳: {% for s in k.similar %}{{ s.name }}{{ ', ' if not loop.last }}{% endfor %}">한국 비슷한 곳 {{ k.similar | length }}</span>
+      {% else %}{{ ui.kr(k.label) }}{% endif %}
       {{ ui.pre_badge(r.pre) }}
+      {{ ui.tc_badge(r.tc) }}
       {% if r.update_of %}<span class="b b-line ink">갱신됨</span>{% endif %}
       {{ ui.card_state(st) }}
     </span>
@@ -90,6 +94,7 @@
         {% if r.rec == '추천' %}<span class="b b-go" title="C단계 추천">추천</span>{% elif r.rec == '혁신' %}<span class="b b-go-o" title="C단계 혁신">혁신</span>{% elif r.rec == '보류' %}<span class="b b-dash">보류</span>{% elif r.rec == '제외' %}<span class="b b-line">제외</span>{% endif %}
         {% if r.run_action == 'card' %}<span class="b b-accent" title="탐색 에이전트가 카드로 냈다">카드</span>{% endif %}
         {% if r.ideas %}<span class="b bold b-accent" title="이 회사에서 내 아이디어가 나왔다">아이디어 {{ r.ideas | length }}</span>{% endif %}
+        {{ ui.tc_badge(r.tc) }}
       </span>
       <span class="co-line">{{ r.one_liner or '—' }}</span>
       <span class="co-meta mono small">{{ r.category }}{% if r.country %} · {{ r.country | country }}{% endif %}{% if r.round %} · {{ r.round }}{% endif %}{% if r.amount_usd %} · {{ r.amount_usd | amount }}{% endif %} · {{ r.first_seen_at.strftime('%Y-%m-%d') if r.first_seen_at else '—' }}</span>
@@ -107,6 +112,7 @@
         {% if r.kr_similar %}<dt>한국 비교</dt><dd><b>{{ r.kr_similar }}</b>{% if r.kr_reason %} — {{ r.kr_reason }}{% endif %}</dd>{% endif %}
         {% set hp = r.homepage | safe_url %}{% if hp %}<dt>홈페이지</dt><dd><a href="{{ hp }}" target="_blank" rel="noopener">{{ hp | host }} ↗</a></dd>{% endif %}
       </dl>
+      {{ ui.techcheck_section(r.tc, items or {}, web_titles or {}) }}
       {% if r.articles %}
         <p class="cap">기사 {{ r.articles | length }}</p>
         <ul class="co-arts">

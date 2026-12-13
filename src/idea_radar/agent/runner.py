@@ -1,6 +1,6 @@
 """에이전트 실행과 승인 재개 (서버 쪽).
 
-- start_explore / start_validate(기술 가능성 조사): 예산 확인 → 이벤트·실행 기록 → invoke → settle.
+- start_explore / start_validate(기술 가능성 조사) / start_techcheck(회사 기술 조사): 예산 확인 → 이벤트·실행 기록 → invoke → settle.
 - settle: interrupt가 오면 승인 도구 인자를 judge로 검사한다.
   실패한 제안은 서버가 사유를 담아 reject로 바로 재개한다 (고쳐서 다시 제안하게 한다).
   통과한 제안·취향 메모 쓰기는 agent_actions에 승인 대기로 남기고 멈춘다.
@@ -24,18 +24,20 @@ from .. import budget, judge, ledger
 from ..config import Settings
 from . import prompts
 from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent, feasibility_flags
-from .tools import apply_memo
+from .tools import apply_memo, apply_techcheck
 from .context import Ctx, Task
 from .middleware import UNTRUSTED_HEAD, UNTRUSTED_TAIL, UsageCallback
 
 log = logging.getLogger(__name__)
 
 ACTION_OF = {"카드": "card", "침묵": "silent", "보류": "held", "제안": "proposal"}
-PROPOSAL_KINDS = ("idea", "memo")   # memo_patch(감시 에이전트의 메모 변경)는 2026-12-13에 지웠다
+# 승인 도구 제안 종류. card = propose_card (2026-12-13 저녁, 예전 propose_idea는 'idea'). memo는 예전 save_memo 기록.
+# memo_patch(감시 에이전트의 메모 변경)는 2026-12-13에 지웠다. techcheck는 interrupt가 아니다
+PROPOSAL_KINDS = ("card", "memo")
 MAX_AUTO_REJECTS = 2          # 서버 검증 실패로 자동 거절하는 횟수 (한 실행)
 # 자동 거절이 상한에 닿았을 때 덧붙이는 지시 (제안 종류별)
 LAST_REJECT_TAIL = {
-    "idea": " — 다시 제안하지 말고 최종 출력을 보류로 내라.",
+    "card": " — 다시 제안하지 말고 최종 출력을 보류로 내라.",
     "memory": " — 메모는 고치지 말고 하던 작업을 끝내라.",
 }
 DECISION_STATUS = {"approve": "approved", "edit": "edited", "reject": "rejected"}
@@ -107,10 +109,9 @@ class Runner:
 
     def start_validate(self, idea_id: int, event_id: int | None = None) -> int:
         self._require_budget("validate")
-        row = _q(self.inf, "SELECT data->>'title' FROM ideas WHERE id = %s AND (active OR "
-                           "(data->>'candidate' = 'true' AND data->>'rejected' IS NULL))", (idea_id,))
+        row = _q(self.inf, "SELECT data->>'title' FROM ideas WHERE id = %s AND active", (idea_id,))
         if not row:
-            raise ValueError(f"idea_id {idea_id} 없음 (또는 거절된 후보)")
+            raise ValueError(f"idea_id {idea_id} 없음 (또는 보관·폐지한 아이디어)")
         event_id = self._event("validate", event_id, idea_id=idea_id)
         run_id, thread_id = self._new_run("validate", event_id)
         msg = prompts.TASK_MESSAGE["validate"].format(event_id=event_id, idea_id=idea_id, title=row[0][0],
@@ -126,6 +127,33 @@ class Runner:
         inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["validate"]}
         self._invoke("validate", inp, event_id, run_id, thread_id)
         return run_id
+
+    def start_techcheck(self, company_id: int, event_id: int | None = None) -> int:
+        """회사 기술 조사 (DESIGN §2 ③-1): 카드가 된 회사가 내세운 핵심 기술이 지금 수준으로 가능한가."""
+        self._require_budget("techcheck")
+        name = _q(self.inf, "SELECT display_name FROM companies WHERE id = %s", (company_id,))
+        if not name:
+            raise ValueError(f"company_id {company_id} 없음")
+        event_id = self._event("techcheck", event_id, company_id=company_id)
+        run_id, thread_id = self._new_run("techcheck", event_id)
+        tc = self.s["agent"].get("techcheck") or {}
+        msg = prompts.TASK_MESSAGE["techcheck"].format(
+            event_id=event_id, company_id=company_id, name=name[0][0],
+            web_searches=int(tc.get("web_search_total", self.s["agent"]["web_search_total"])))
+        if not self.s.secret("KIPRIS_SERVICE_KEY"):
+            msg += prompts.TECHCHECK_NO_PATENT
+        msg += self._techcheck_context(company_id)
+        inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["techcheck"]}
+        self._invoke("techcheck", inp, event_id, run_id, thread_id)
+        return run_id
+
+    def _techcheck_context(self, company_id: int) -> str:
+        """회사 기술 조사가 늘 처음에 읽는 그 회사의 get_company 결과를 첫 메시지에 넣는다 (기술 조사와 같은 토큰 절약)."""
+        with self.inf.app_pool.connection() as c:
+            company = ledger.get_company(c, company_id)
+        dump = json.dumps(company, ensure_ascii=False, default=str)
+        return (prompts.TECHCHECK_CONTEXT_HEAD + f"\n[get_company {company_id}]\n" + UNTRUSTED_HEAD + dump
+                + UNTRUSTED_TAIL)
 
     def _validate_context(self, idea_id: int) -> str:
         """조사가 늘 처음에 읽는 것(아이디어, 프로필, 출처 카드의 회사)을 첫 메시지에 넣는다 (2026-12-12).
@@ -208,12 +236,9 @@ class Runner:
         for e in pending:
             auto = e.get("auto_decision")
             status = "proposed" if auto is None else ("approved" if auto["type"] == "approve" else "rejected")
-            action_id = _q(self.inf,
-                           "INSERT INTO agent_actions (run_id, kind, thread_id, status, decided_at, data) "
-                           "VALUES (%s, %s, %s, %s, CASE WHEN %s <> 'proposed' THEN now() END, %s) RETURNING id",
-                           (run_id, e["kind"], thread_id, status, status, Jsonb(e)))[0][0]
-            if e["kind"] == "idea" and status != "rejected":
-                self._pre_validate(run_id, event_id, action_id, e["args"])
+            _q(self.inf, "INSERT INTO agent_actions (run_id, kind, thread_id, status, decided_at, data) "
+                         "VALUES (%s, %s, %s, %s, CASE WHEN %s <> 'proposed' THEN now() END, %s)",
+               (run_id, e["kind"], thread_id, status, status, Jsonb(e)))
 
         if any_human:
             if any(e["kind"] in PROPOSAL_KINDS and "auto_decision" not in e for e in pending):
@@ -225,30 +250,6 @@ class Runner:
         decisions = [e["auto_decision"] for e in pending]
         rejected = any(d["type"] == "reject" for d in decisions)
         self._resume(task, event_id, run_id, thread_id, decisions, auto_rejects + (1 if rejected else 0))
-
-    def _pre_validate(self, run_id: int, event_id: int, action_id: int, args: dict) -> None:
-        """카드가 후보 초안을 달고 나가면 승인을 기다리지 않고 검증 대기에 넣는다 (DESIGN §2 ③).
-        후보는 비활성 아이디어(data.candidate)로 두고, 승인되면 propose_idea가 활성화한다.
-        예산이 모자라면 run_pending이 멈추고 남겨 두므로, 남은 검증은 다음 회차(또는 승인 뒤)에 돈다."""
-        if not self.s["agent"].get("pre_validate", True):
-            return
-        card = args.get("card") or {}
-        draft = card.get("idea_draft")
-        if not draft or card.get("card_kind") == "혁신":   # 혁신 카드는 참고용: 아이디어·검증 없음
-            return
-        idea_id = _q(self.inf, "INSERT INTO ideas (source, active, data) VALUES ('agent', false, %s) RETURNING id",
-                     (Jsonb({**draft, "card_kind": card.get("card_kind"), "candidate": True, "from_run_id": run_id, "from_event_id": event_id,
-                             "from_action_id": action_id}),))[0][0]
-        _q(self.inf, "INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
-           (idea_id, Jsonb({"trigger": "pre_validate", "action_id": action_id})))
-
-    def _on_idea_rejected(self, action_id: int) -> None:
-        """후보를 거절하면 그 후보의 대기 중 검증을 취소한다 (이미 끝난 검증의 메모 제안은 따로 결정한다)."""
-        rows = _q(self.inf, "UPDATE ideas SET data = data || '{\"rejected\": true}'::jsonb, updated_at = now() "
-                            "WHERE NOT active AND (data->>'from_action_id')::bigint = %s RETURNING id", (action_id,))
-        for (idea_id,) in rows:
-            _q(self.inf, "UPDATE events SET status = 'done', data = data || '{\"cancelled\": \"후보 거절\"}'::jsonb "
-                         "WHERE kind = 'validate' AND idea_id = %s AND status = 'pending'", (idea_id,))
 
     def _resume(self, task: Task, event_id: int, run_id: int, thread_id: str, decisions: list[dict],
                 auto_rejects: int = 0) -> None:
@@ -268,11 +269,14 @@ class Runner:
         if task == "validate":
             self._on_memo(out, event_id, run_id, thread_id, auto_rejects, idea_id)
             return
-        # 서버가 자동 거절하지 않은 제안(자동 승인 포함)이 있었는가
-        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind IN ('idea', 'memo') "
+        if task == "techcheck":
+            self._on_techcheck(out, event_id, run_id, thread_id, auto_rejects, company_id)
+            return
+        # 서버가 자동 거절하지 않은 카드 제안(자동 승인 포함)이 있었는가
+        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind = 'card' "
                                          "AND (data->>'auto_decision' IS NULL OR data->'auto_decision'->>'type' = 'approve')", (run_id,)))
         with self.inf.app_pool.connection() as c:
-            res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
+            res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id, run_id=run_id)
             judge.check_card_final(res, out, had_proposal)
         # 결과는 최종 출력을 따른다 (제안이 승인됐어도 최종이 침묵이면 침묵)
         action = ACTION_OF[out.action]
@@ -283,6 +287,71 @@ class Runner:
             "judge": {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
                       "update_of": res.update_of, "web_evidence": res.web_evidence},
         })
+        if action == "card" and (self.s["agent"].get("techcheck") or {}).get("on_card", True):
+            # 모든 카드에 회사 기술 조사 (DESIGN §2 ③-1). 회사당 한 번이고, 회차의 에이전트 이벤트 단계가 돌린다
+            from .. import events
+            with self.inf.app_pool.connection() as c:
+                events.queue_techcheck(c, company_id)
+
+    def _on_techcheck(self, out, event_id: int, run_id: int, thread_id: str, auto_rejects: int,
+                      company_id: int) -> None:
+        """회사 기술 조사의 최종 출력 (DESIGN §2 ③-1). 기술 메모(_on_memo)와 같은 관문: judge 통과면 자동 승인해 저장
+        (사람 승인 모드면 승인 대기), 실패면 같은 thread에 사유를 보내 고치게 한다 (최대 MAX_AUTO_REJECTS회).
+        건너뜀은 저장하되 실행 결과는 침묵(silent)이다."""
+        with self.inf.app_pool.connection() as c:
+            res = judge.judge_techcheck(c, out, company_id, run_id)
+        judged = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
+                  "update_of": None, "web_evidence": res.web_evidence}
+        entry: dict[str, Any] = {"index": 0, "tool": "save_techcheck", "kind": "techcheck", "judge": judged,
+                                 "args": {"company_id": company_id, "techcheck": out.model_dump()}}
+        auto_approve = self.s["agent"].get("auto_approve", True)
+        if not res.passed:
+            entry["auto_decision"] = {"type": "reject", "message": res.summary()}
+            _q(self.inf, "INSERT INTO agent_actions (run_id, kind, thread_id, status, decided_at, data) "
+                         "VALUES (%s, 'techcheck', %s, 'rejected', now(), %s)", (run_id, thread_id, Jsonb(entry)))
+            if auto_rejects < MAX_AUTO_REJECTS:
+                msg = ("서버 검증 실패로 저장하지 않았다: " + res.summary() +
+                       "\n지적된 부분만 도구 결과에서 다시 확인해 고친 결과를 최종 출력으로 다시 내라. "
+                       "주장 인용은 이 회사 기사 원문에서 글자 그대로, 고칠 수 없는 근거는 뺀다 "
+                       "(근거가 남지 않으면 판정은 판단 불가).")
+                self._invoke("techcheck", {"messages": [{"role": "user", "content": msg}]},
+                             event_id, run_id, thread_id, auto_rejects + 1)
+                return
+            action = "judge_failed"
+        else:
+            if auto_approve:
+                entry |= {"auto_decision": {"type": "approve"}, "auto_approved": True}
+            status = "approved" if auto_approve else "proposed"
+            _q(self.inf, "INSERT INTO agent_actions (run_id, kind, thread_id, status, decided_at, data) "
+                         "VALUES (%s, 'techcheck', %s, %s, CASE WHEN %s = 'approved' THEN now() END, %s)",
+               (run_id, thread_id, status, status, Jsonb(entry)))
+            if auto_approve:
+                with self.inf.app_pool.connection() as c:
+                    apply_techcheck(c, company_id, out.model_dump(), run_id)
+            action = ("silent" if out.verdict == judge.TECH_SKIP else "memo") if auto_approve else "proposal"
+        _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (out.verdict, run_id))
+        self._finish(run_id, event_id, action, {"output": out.model_dump(), "judge": judged})
+
+    def _decide_techcheck(self, action_id: int, run_id: int, data: dict, decision: dict) -> None:
+        """사람 승인 모드의 회사 기술 조사 결정. 재개할 에이전트가 없다 (결과가 이미 최종 출력이다)."""
+        kind = decision["type"]
+        args = decision["args"] if kind == "edit" else data["args"]
+        company_id = int(data["args"]["company_id"])
+        if kind != "reject":
+            out = OUTPUT["techcheck"].model_validate(args["techcheck"])
+            with self.inf.app_pool.connection() as c:
+                res = judge.judge_techcheck(c, out, company_id, run_id)
+                if not res.passed:
+                    raise ValueError("고친 회사 기술 조사가 서버 검사를 통과하지 못함: " + res.summary())
+                apply_techcheck(c, company_id, out.model_dump(), run_id)
+        final = {"type": kind, **({"message": decision.get("message") or "사용자가 거절함"} if kind == "reject" else {}),
+                 **({"edited_action": {"name": "save_techcheck", "args": args}} if kind == "edit" else {})}
+        _q(self.inf, "UPDATE agent_actions SET status = %s, decided_at = now(), "
+                     "data = data || jsonb_build_object('decision', %s::jsonb) WHERE id = %s",
+           (DECISION_STATUS[kind], Jsonb(final), action_id))
+        if kind != "reject":
+            skipped = (args.get("techcheck") or {}).get("verdict") == judge.TECH_SKIP
+            _q(self.inf, "UPDATE agent_runs SET action = %s WHERE id = %s", ("silent" if skipped else "memo", run_id))
 
     def _on_memo(self, out, event_id: int, run_id: int, thread_id: str, auto_rejects: int, idea_id: int) -> None:
         """기술 가능성 메모 = 조사의 최종 출력 (2026-12-12: save_memo 승인 도구를 없앴다, 2026-12-13: 기술 메모로 바꿈).
@@ -385,6 +454,9 @@ class Runner:
         if data.get("tool") == "save_memo" and "interrupt_id" not in data:
             self._decide_memo(action_id, run_id, data, decision)
             return
+        if data.get("tool") == "save_techcheck" and "interrupt_id" not in data:
+            self._decide_techcheck(action_id, run_id, data, decision)
+            return
         if kind == "edit":
             final = {"type": "edit", "edited_action": {"name": data["tool"], "args": decision["args"]}}
         elif kind == "reject":
@@ -399,8 +471,6 @@ class Runner:
         _q(self.inf, "UPDATE agent_actions SET status = %s, decided_at = now(), "
                      "data = data || jsonb_build_object('decision', %s::jsonb) WHERE id = %s",
            (DECISION_STATUS[kind], Jsonb(final), action_id))
-        if data.get("tool") == "propose_idea" and kind == "reject":
-            self._on_idea_rejected(action_id)
 
         group = _q(self.inf, "SELECT status, data FROM agent_actions WHERE run_id = %s AND "
                              "data->>'interrupt_id' = %s ORDER BY (data->>'index')::int",

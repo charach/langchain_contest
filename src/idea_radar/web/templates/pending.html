@@ -3,14 +3,15 @@
 {% block title %}승인 대기 · 아이디어 레이더{% endblock %}
 
 {% macro title_of(a) -%}
-  {% if a.kind == 'idea' %}{{ a.data.args.card.idea_draft.title if a.data.args.card and a.data.args.card.idea_draft else '아이디어 후보' }}
+  {% if a.kind in ('card', 'idea') %}{{ (a.company or '회사') }} {{ ((a.data.args.card or {}).card_kind or '') }} 카드{{ ' (예전 아이디어 후보)' if a.kind == 'idea' }}
   {% elif a.kind == 'memo' %}기술 메모 {{ memo_verdict_text(a.data.args.memo or {}) or '' }} · {{ a.idea_title or '아이디어' }}
   {% elif a.kind == 'memo_patch' %}{{ (a.data.args.change or {}).reason | truncate(60) if (a.data.args.change or {}).reason else (a.idea_title or '아이디어') ~ ' 메모 변경' }}
+  {% elif a.kind == 'techcheck' %}회사 기술 조사 {{ (a.data.args.techcheck or {}).verdict or '' }} · {{ a.company or '회사' }}
   {% else %}{{ a.data.args.file_path or '취향 메모' }}{% endif %}
 {%- endmacro %}
 
 {% macro where(a) -%}
-  {% if a.kind == 'idea' and a.company %}카드 {{ a.company }} · {% elif a.idea_title %}{{ a.idea_title | truncate(40) }} · {% endif %}{{ TASK_LABEL.get(a.task, a.task) }} #{{ a.run_id }}
+  {% if a.kind in ('card', 'idea', 'techcheck') and a.company %}{{ '회사' if a.kind == 'techcheck' else '카드' }} {{ a.company }} · {% elif a.idea_title %}{{ a.idea_title | truncate(40) }} · {% endif %}{{ TASK_LABEL.get(a.task, a.task) }} #{{ a.run_id }}
 {%- endmacro %}
 
 {% block content %}
@@ -78,7 +79,7 @@
       </p>
     </div>
 
-    {% if a.kind == 'idea' %}
+    {% if a.kind in ('card', 'idea') %}
       {% set c = a.data.args.card or {} %}
       <section class="sec tight">
         <h3 class="sec-hl">에이전트의 요약</h3>
@@ -90,19 +91,20 @@
         <ul class="changes">{% for ins in c.insights %}<li>{{ ui.kind(ins.kind, strong=True) }}<span class="grow">{{ ins.text }}</span></li>{% endfor %}</ul>
       </section>
       {% endif %}
-      {% if c.novelty %}<p class="chips">{{ ui.kr(c.novelty.kr_exists) }}<span class="small">장부 안 비슷한 회사 <strong>{{ (c.novelty.similar_in_ledger or []) | length }}곳</strong></span></p>{% endif %}
-      {% if c.idea_draft %}
-        <section class="sec tight">
-          <h3 class="sec-hl">내 아이디어 후보 초안</h3>
-          <dl class="kv-rows">{% for key, label in IDEA_FIELDS %}{% if c.idea_draft[key] %}<div class="{{ 'title' if key == 'title' }}"><dt>{{ label }}</dt><dd>{{ c.idea_draft[key] }}</dd></div>{% endif %}{% endfor %}</dl>
-        </section>
-      {% endif %}
+      {% if c.novelty %}<p class="chips"><span class="small">장부 안 비슷한 회사 <strong>{{ (c.novelty.similar_in_ledger or []) | length }}곳</strong></span></p>{% endif %}
+      {{ ui.korea_section(c, None, items, compact=True) }}
       <p><a href="/?run={{ a.run_id }}">카드 전체 보기 →</a></p>
     {% elif a.kind == 'memo' %}
       {% set m = a.data.args.memo or {} %}
       {{ ui.memo_verdict(m, anchor='a' ~ a.id) }}
       <p class="counts">기술 요소 {{ (m.core_tech or []) | length }}개 · 가져다 쓸 것 {{ (m.reuse or []) | length }}개 · 가설 {{ (m.hypotheses or []) | length }}개 · 웹 근거 {{ a.data.judge.web_evidence or 0 }}건</p>
       {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}#action-{{ a.id }}">메모 전체 보기 →</a></p>{% endif %}
+    {% elif a.kind == 'techcheck' %}
+      {% set t = a.data.args.techcheck or {} %}
+      <section class="sec tight">
+        <div class="chips">{{ ui.verdict(t.verdict) }}<span>{{ t.why }}</span></div>
+      </section>
+      {% if t.verdict != '건너뜀' %}{{ ui.techcheck_body(t, items, {}) }}{% endif %}
     {% elif a.kind == 'memo_patch' %}
       {% set ch = a.data.args.change or {} %}
       {% set mt = ch.match or {} %}
@@ -147,7 +149,7 @@
     {% endif %}
 
     <section class="sec decide-sec">
-      {{ ui.decide_forms(a, '/pending', busy.get(a.run_id), draft=(a.data.args.card.idea_draft if a.kind == 'idea' and a.data.args and a.data.args.card else None)) }}
+      {{ ui.decide_forms(a, '/pending', busy.get(a.run_id)) }}
     </section>
   </article>
   </div>

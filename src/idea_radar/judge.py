@@ -20,7 +20,7 @@ import psycopg
 from pydantic import ValidationError
 
 from . import schemas
-from .schemas import BuildBrief, ExploreOutput, FeasibilityOutput, WatchCheck
+from .schemas import BuildBrief, ExploreOutput, FeasibilityOutput, TechcheckOutput, WatchCheck
 
 MIN_QUOTE_CHARS = 8
 _QUOTES = str.maketrans({"“": '"', "”": '"', "„": '"', "«": '"', "»": '"', "「": '"', "」": '"', "『": '"',
@@ -79,6 +79,18 @@ def _item_mentions_company(conn: psycopg.Connection, item_id: int, company_id: i
     return conn.execute(
         "SELECT 1 FROM mentions WHERE item_id = %s AND company_id = %s", (item_id, company_id)
     ).fetchone() is not None
+
+
+def _item_status(conn: psycopg.Connection, item_id: int) -> str | None:
+    r = conn.execute("SELECT status FROM items WHERE id = %s", (item_id,)).fetchone()
+    return r[0] if r else None
+
+
+def _called_tool(conn: psycopg.Connection, run_id: int, tool: str) -> bool:
+    """이 실행에서 그 도구를 부른 기록이 있는가 (ToolLogMiddleware가 agent_runs.data.tool_calls에 남긴다)."""
+    return conn.execute(
+        "SELECT 1 FROM agent_runs r, jsonb_array_elements(coalesce(r.data->'tool_calls', '[]'::jsonb)) t "
+        "WHERE r.id = %s AND t->>'name' = %s LIMIT 1", (run_id, tool)).fetchone() is not None
 
 
 def _exists(conn: psycopg.Connection, table: str, ids: list[int]) -> set[int]:
@@ -148,8 +160,47 @@ def check_evidence(conn: psycopg.Connection, res: JudgeResult, where: str, kind:
 
 # ── 탐색 ──
 
+KR_NOT_FOUND = "찾지 못함"
+
+
+def check_korea(conn: psycopg.Connection, res: JudgeResult, out: ExploreOutput, run_id: int | None) -> None:
+    """카드의 한국 비교 (DESIGN §2 ① "한국 비교", 2026-12-13 저녁).
+    - 한국에서 비슷한 곳마다 이름·무엇이 비슷한지가 있고, 근거가 한국 소스 기사(kr_index, search_korea가 찾는 것)이며
+      인용이 그 원문에 글자 그대로 있다. 이름이 그 기사에 안 보이면 경고만 (표기가 달라도 같은 곳일 수 있다).
+    - 카드면 한국에서의 차별점이 비지 않았다.
+    - 카드인데 비슷한 곳이 비었으면 이 실행에서 search_korea를 부른 기록이 있어야 한다 (run_id가 없으면 확인하지 않는다).
+      note에 "찾지 못함"이 없으면 경고.
+    침묵·보류는 한국 칸을 비워도 되고, 낸 근거는 같은 검사를 한다."""
+    nv = out.novelty
+    for n, k in enumerate(nv.kr_similar, 1):
+        where = f"한국에서 비슷한 곳 {n}"
+        if not k.name.strip() or not k.what.strip():
+            res.fail(f"{where}: 이름이나 무엇이 비슷한지가 비었음")
+        text = item_text(conn, k.item_id)
+        if text is None:
+            res.fail(f"{where}: item_id {k.item_id} 없음")
+        elif _item_status(conn, k.item_id) != "kr_index":
+            res.fail(f"{where}: 기사 {k.item_id}가 한국 소스 기사가 아님 (search_korea 결과의 item_id를 쓴다)")
+        elif not quote_in(k.evidence_quote, text):
+            res.fail(f"{where}: 인용이 기사 {k.item_id} 원문에 없음")
+        elif k.name.strip() and normalize(k.name) not in normalize(text):
+            res.warnings.append(f"{where}: 이름 '{k.name}'이 기사 {k.item_id}에 그대로 보이지 않음")
+    if out.action != "카드":
+        return
+    if not nv.kr_diff.strip():
+        res.fail("카드인데 한국에서의 차별점(novelty.kr_diff)이 비었음")
+    if not nv.kr_similar:
+        if run_id is not None and not _called_tool(conn, run_id, "search_korea"):
+            res.fail("한국에서 비슷한 곳이 비었는데 이 실행에서 search_korea로 찾은 기록이 없음 "
+                     "(찾아 보고, 못 찾았으면 note에 검색어와 '찾지 못함'을 적는다)")
+        if KR_NOT_FOUND not in nv.note:
+            res.warnings.append("한국에서 비슷한 곳이 비었는데 note에 '찾지 못함'과 검색 기록이 없음")
+
+
 def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
-                  exclude_run_id: int | None = None) -> JudgeResult:
+                  exclude_run_id: int | None = None, run_id: int | None = None) -> JudgeResult:
+    """탐색 카드 검사. exclude_run_id: 같은 회사의 이전 카드를 찾을 때 뺄 실행(지금 실행).
+    run_id: 지금 실행 (한국 비교의 검색 기록 확인). 보통 둘은 같다."""
     res = JudgeResult()
     if not _exists(conn, "companies", [company_id]):
         res.fail(f"이벤트 회사 {company_id} 없음")
@@ -169,14 +220,9 @@ def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
     if out.action == "카드":
         if not out.insights:
             res.fail("카드인데 인사이트가 없음")
-        # 카드 종류 (DESIGN §2 ①, 2026-12-12): 혁신은 참고 카드라 초안이 없고, 사업·아이디어는 초안이 있어야 한다
+        # 카드 종류 (DESIGN §2 ①, 2026-12-12). 2026-12-13 저녁: 아이디어 후보 초안은 없앴다 (세 종류 모두 카드로 끝난다)
         if out.card_kind is None:
             res.fail("카드인데 카드 종류(card_kind: 사업·아이디어·혁신)가 없음")
-        elif out.card_kind == "혁신":
-            if out.idea_draft is not None:
-                res.fail("혁신 카드는 아이디어 후보 초안을 달지 않는다 (참고용)")
-        elif out.idea_draft is None:
-            res.fail("카드인데 아이디어 후보 초안이 없음")
         for n, ins in enumerate(out.insights, 1):
             where = f"인사이트 {n}"
             text = item_text(conn, ins.item_id)
@@ -204,14 +250,15 @@ def judge_explore(conn: psycopg.Connection, out: ExploreOutput, company_id: int,
             ).fetchone()
             if skipped:
                 res.fail("이미 넘긴(또는 이미 안다고 한) 카드의 회사")
+    check_korea(conn, res, out, run_id)
     return res
 
 
 def check_card_final(res: JudgeResult, out: ExploreOutput, had_proposal: bool) -> None:
-    """탐색 최종 출력: 사업·아이디어 카드는 propose_idea가 (자동) 승인돼 아이디어로 등록된 뒤에만 카드다.
-    제안 없이 최종 출력만 카드면 아이디어도 사전 검증도 없는 카드가 된다 (DESIGN §2 ②)."""
-    if out.action == "카드" and out.card_kind != "혁신" and not had_proposal:
-        res.fail("사업·아이디어 카드는 propose_idea로 제안해 승인된 뒤에 최종 출력으로 낸다")
+    """탐색 최종 출력: 카드는 (세 종류 모두) propose_card가 (자동) 승인된 뒤에만 카드다 (DESIGN §6, 2026-12-13 저녁).
+    승인 관문을 건너뛴 카드는 사람 승인 모드에서 거절할 기회가 없다."""
+    if out.action == "카드" and not had_proposal:
+        res.fail("카드는 propose_card로 제안해 승인된 뒤에 최종 출력으로 낸다")
 
 
 # ── 승인 도구 호출 (DESIGN §2 공통 규칙: 통과하면 자동 승인) ──
@@ -314,15 +361,15 @@ def check_prefs(rules: list[dict], reason_ids: set[str], memory: str) -> tuple[l
 def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_id: int | None,
                    idea_id: int | None, run_id: int) -> tuple[str, JudgeResult]:
     """승인 도구 호출 하나를 검사한다. (기록 종류, 결과). 통과하면 runner가 자동 승인한다."""
-    if tool == "propose_idea":
-        kind = "idea"
+    if tool == "propose_card":
+        kind = "card"   # agent_actions.kind (마이그레이션 0008). 예전 propose_idea 기록은 'idea'
         try:
             card = ExploreOutput.model_validate(args.get("card"))
         except ValidationError as e:
             return kind, _invalid("카드", e)
-        res = judge_explore(conn, card, company_id, exclude_run_id=run_id)
+        res = judge_explore(conn, card, company_id, exclude_run_id=run_id, run_id=run_id)
         if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
-            res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
+            res.fail(f"propose_card는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
         return kind, res
     if tool in ("write_file", "edit_file"):
         return "memory", judge_memory(conn, tool, args, run_id)
@@ -505,6 +552,66 @@ def check_brief(b: BuildBrief, memo: dict) -> JudgeResult:
         if not any(normalize(n) in text for n in cores):
             res.fail("메모의 가져다 쓸 것이 구성(stack)이나 단계에 하나도 없음")
     return res
+
+
+# ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
+
+TECH_SKIP = "건너뜀"
+TECH_NEEDS_EVIDENCE = ("가능", "과장 가능성")   # 이 판정이면 기술 요소 근거가 하나 이상 있어야 한다
+
+
+def judge_techcheck(conn: psycopg.Connection, out: TechcheckOutput, company_id: int,
+                    run_id: int | None) -> JudgeResult:
+    """회사 기술 조사 검사. 주장 인용은 이 회사 기사의 원문에 있어야 하고, 요소 근거는 기술 메모와 같은 검사를 한다."""
+    res = JudgeResult()
+    if not _exists(conn, "companies", [company_id]):
+        res.fail(f"이벤트 회사 {company_id} 없음")
+        return res
+    skipped = out.verdict == TECH_SKIP
+    if not out.why.strip():
+        res.fail("건너뛴 이유(why)가 비어 있음" if skipped else "판정 이유(why)가 비어 있음")
+
+    if not skipped:
+        if not out.claim.strip():
+            res.fail("회사가 내세운 주장(claim)이 비어 있음")
+        if not out.claim_evidence:
+            res.fail("주장의 근거 인용(claim_evidence)이 없음 (이 회사 기사 원문에서 그대로)")
+    for n, ev in enumerate(out.claim_evidence, 1):
+        where = f"주장 근거 {n}"
+        if ev.kind != "ledger" or not str(ev.ref_id).isdigit():
+            res.fail(f"{where}: 주장은 이 회사 기사(kind=ledger, ref_id=item_id)에서 인용한다")
+            continue
+        text = item_text(conn, int(ev.ref_id))
+        if text is None:
+            res.fail(f"{where}: item_id {ev.ref_id} 없음")
+        elif not _item_mentions_company(conn, int(ev.ref_id), company_id):
+            res.fail(f"{where}: 기사 {ev.ref_id}가 이 회사 기사가 아님")
+        elif not quote_in(ev.quote, text):
+            res.fail(f"{where}: 인용이 기사 {ev.ref_id} 원문에 없음")
+    if skipped:
+        return res
+
+    if not out.elements:
+        res.fail("핵심 기술 요소(elements)가 없음")
+    n_ev = 0
+    for n, t in enumerate(out.elements, 1):
+        where = f"기술 요소 {n}({t.element[:20]})"
+        if not t.state.strip():
+            res.fail(f"{where}: 지금 수준이 비어 있음")
+        n_ev += len(t.evidence)
+        for k, ev in enumerate(t.evidence, 1):
+            check_evidence(conn, res, f"{where} 근거 {k}", ev.kind, ev.ref_id, ev.quote, run_id)
+    if out.verdict in TECH_NEEDS_EVIDENCE and n_ev == 0:
+        res.fail(f"판정이 {out.verdict}인데 기술 요소의 근거가 하나도 없음 (근거가 없으면 판단 불가)")
+    if not out.hardest.strip():
+        res.fail("그 회사가 넘어야 할 가장 어려운 부분(hardest)이 비어 있음")
+    return res
+
+
+def techcheck_verdict(tc: dict | None) -> str | None:
+    """회사 기술 조사의 한 줄 결론 (실행 기록의 verdict, 화면 배지)."""
+    v = (tc or {}).get("verdict")
+    return v if v in schemas.TECH_VERDICTS else None
 
 
 # ── 감시 거르기 (DESIGN §2 ④, watch.py) ──

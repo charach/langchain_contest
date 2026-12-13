@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import threading
@@ -33,7 +32,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import budget, config, countries, evals, events, fmt, judge, prefs, profile, telegram
 from ..egress import Egress
-from ..schemas import ExploreOutput, FeasibilityOutput
+from ..schemas import ExploreOutput, FeasibilityOutput, TechcheckOutput
 from . import agentstate, data
 from .feedback import LangSmith
 from .forms import check_origin, read_form, safe_next
@@ -144,7 +143,7 @@ def make_templates() -> Jinja2Templates:
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
                        CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS, CARD_TYPES=data.CARD_TYPES,
                        SOURCE_HEALTH_LABEL=data.SOURCE_HEALTH_LABEL, card_status=data.card_status,
-                       card_kinds=data.card_kinds, card_kr=data.card_kr, card_type=data.card_type, qs=_qs, LANG_NAMES=LANG_NAMES)
+                       card_kinds=data.card_kinds, card_kr=data.card_kr, card_korea=data.card_korea, card_type=data.card_type, qs=_qs, LANG_NAMES=LANG_NAMES)
     return Jinja2Templates(env=env)
 
 
@@ -430,7 +429,6 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 승인 결정 ──
 
     def _edit_args(action: dict, form: dict) -> dict:
-        args = (action["data"] or {}).get("args") or {}
         if form.get("args", "").strip():
             try:
                 new = json.loads(form["args"])
@@ -438,23 +436,19 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
                 raise ValueError(f"JSON 형식 오류: {e}") from e
             if not isinstance(new, dict):
                 raise ValueError("인자는 JSON 객체여야 한다")
-        elif action["kind"] == "idea":
-            new = copy.deepcopy(args)
-            draft = (new.get("card") or {}).get("idea_draft")
-            if draft is None:
-                raise ValueError("고칠 아이디어 초안이 없다")
-            for key, _ in data.IDEA_FIELDS:
-                if f"draft_{key}" in form:
-                    draft[key] = form[f"draft_{key}"].strip()
         else:
             raise ValueError("고친 인자가 비어 있다")
         try:
-            if action["kind"] == "idea":
+            if action["kind"] in data.CARD_ACTION_KINDS:   # 카드 확정 (card, 예전 idea): 카드 JSON만 고친다
                 ExploreOutput.model_validate(new.get("card"))
             elif action["kind"] == "memo":
                 FeasibilityOutput.model_validate(new.get("memo"))
                 if not isinstance(new.get("idea_id"), int):
                     raise ValueError("idea_id(정수)가 필요하다")
+            elif action["kind"] == "techcheck":
+                TechcheckOutput.model_validate(new.get("techcheck"))
+                if not isinstance(new.get("company_id"), int):
+                    raise ValueError("company_id(정수)가 필요하다")
             elif action["kind"] == "memory" and not isinstance(new.get("file_path"), str):
                 raise ValueError("file_path가 필요하다")
         except ValidationError as e:
@@ -500,7 +494,7 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     def ideas_page(request: Request, idea_id: int | None, run: int | None, view: str = "",
                    from_run: int | None = None):
         """목록 + 고른 아이디어의 상세 (두 칸). idea_id가 없으면 맨 위 아이디어.
-        from_run이 있으면 그 카드 내용으로 [직접 등록] 칸을 채워 연다."""
+        from_run이 있으면 빈 [직접 등록] 칸을 열고 그 카드만 잇는다 (카드 내용은 복사하지 않는다, 2026-12-13 저녁)."""
         with conn() as c:
             rows = data.ideas_list(c)
             if idea_id is None and rows:
@@ -592,7 +586,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         def work():
             with conn() as c:
                 row = c.execute("UPDATE ideas SET active = NOT active, updated_at = now() WHERE id = %s "
-                                "AND coalesce((data->>'candidate')::boolean, false) = false RETURNING active",
+                                "AND coalesce((data->>'candidate')::boolean, false) = false "
+                                "AND NOT data ? 'retired' RETURNING active",   # 폐지한 에이전트 아이디어는 되살리지 않는다
                                 (idea_id,)).fetchone()
                 if row is None:
                     raise HTTPException(404, "아이디어 없음")
@@ -623,7 +618,13 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             decided = data.recent_decisions(c)
             matches = [((((a["data"] or {}).get("args") or {}).get("change") or {}).get("match") or {})
                        for a in rows if a["kind"] == "memo_patch"]
-            items = data.items_by_id(c, [m.get("item_id") for m in matches])
+            tc_items = [i for a in rows if a["kind"] == "techcheck"
+                        for i in data.techcheck_item_ids(((a["data"] or {}).get("args") or {}).get("techcheck"))]
+            # 카드 확정 제안의 한국 비교 근거 (kr_similar 인용, 2026-12-13 저녁)
+            kr_items = [k.get("item_id") for a in rows if a["kind"] in data.CARD_ACTION_KINDS
+                        for k in ((((a["data"] or {}).get("args") or {}).get("card") or {}).get("novelty") or {})
+                        .get("kr_similar") or [] if isinstance(k, dict)]
+            items = data.items_by_id(c, [m.get("item_id") for m in matches] + tc_items + kr_items)
         groups = [(k, [a for a in rows if a["kind"] == k]) for k in data.ACTION_KIND_LABEL]
         groups += [(k, [a for a in rows if a["kind"] == k]) for k in sorted({a["kind"] for a in rows}
                                                                             - set(data.ACTION_KIND_LABEL))]
@@ -728,8 +729,8 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         if part == "rows":   # 무한 스크롤 조각
             a, b = _window(total, 0, offset, True)
             return templates.TemplateResponse(request, "_more.html", {
-                "page_rows": d["companies"][a:b], "row_macro": "ledger_row",
-                "more": _more("/companies", params, "rows", b, total)})
+                "page_rows": d["companies"][a:b], "row_macro": "ledger_row", "items": d["items"],
+                "web_titles": d["web_titles"], "more": _more("/companies", params, "rows", b, total)})
         _, b = _window(total, n, 0, False)
         return render(request, "companies.html", {
             **d, "page_rows": d["companies"][:b], "more": _more("/companies", params, "rows", b, total),

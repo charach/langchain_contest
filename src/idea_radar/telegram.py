@@ -30,11 +30,12 @@ API = "https://api.telegram.org"
 MAX_TEXT = 3900            # 텔레그램 한 메시지 4096자, 여유를 둔다
 TITLE_MAX = 80
 MIN_IDEA_CHARS = 6        # 공백 뺀 글자 수가 이보다 적으면 ("하이" 같은 인사) 아이디어로 등록하지 않는다
-HELP = ("아이디어를 보내면 내 아이디어로 등록하고, 내 DB로 분석한 글을 답장으로 보낸다.\n"
+HELP = ("아이디어를 보내면 내 아이디어로 등록하고, 다음 회차에 기술 조사를 돌린다 (결과는 웹에서 본다).\n"
         "첫 줄은 제목, 나머지는 문제 설명이다.\n"
-        "매주 월요일 오전 9시에 새로 들어온 아이디어를 보낸다.")
-# 지금 살아 있는 아이디어: 보관한 것과 카드 후보(승인 전·거절)는 뺀다. 웹 목록(web.data.LISTED_IDEA)은 보관한 것도 보인다
-ACTIVE_IDEA = "i.active AND NOT coalesce((i.data->>'candidate')::boolean, false)"
+        "매주 월요일 오전 9시에 새 카드와 아이디어 조사 결과를 보낸다.")
+# 지금 살아 있는 아이디어: 보관한 것, 예전 카드 후보(승인 전·거절), 폐지한 에이전트 아이디어(data.retired,
+# 2026-12-13 저녁)는 뺀다. 웹 목록(web.data.LISTED_IDEA)은 보관한 것도 보인다
+ACTIVE_IDEA = "i.active AND NOT coalesce((i.data->>'candidate')::boolean, false) AND NOT i.data ? 'retired'"
 
 
 class TelegramError(Exception):

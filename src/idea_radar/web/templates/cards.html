@@ -34,7 +34,8 @@
       <h3 class="sec-h">왜 카드가 안 됐나</h3>
       {% if r.output.reason %}<p class="prose">{{ r.output.reason }}</p>{% else %}<p class="muted">사유 없음</p>{% endif %}
       {% if r.output.novelty %}
-        <div class="chips">{{ ui.kr(r.output.novelty.kr_exists) }}<span class="small">장부 안 비슷한 회사 <strong>{{ (r.output.novelty.similar_in_ledger or []) | length }}</strong>곳</span></div>
+        {% set k = card_korea(r.output) %}
+        <div class="chips">{% if k.legacy or k.similar %}{{ ui.kr(k.label) }}{% endif %}<span class="small">장부 안 비슷한 회사 <strong>{{ (r.output.novelty.similar_in_ledger or []) | length }}</strong>곳</span></div>
         {% if r.output.novelty.note %}<p class="prose ink2 small">{{ r.output.novelty.note }}</p>{% endif %}
       {% endif %}
       {% if r.error %}<div class="alert" role="alert"><strong>오류</strong><span>{{ r.error }}</span></div>{% endif %}
@@ -93,7 +94,7 @@
 
     <div class="actbar">
       {% if run.pending %}
-        {{ ui.decide_forms(run.pending, here, busy.get(run.run_id), draft=(run.pending.data.args.card.idea_draft if run.pending.data.args and run.pending.data.args.card else None)) }}
+        {{ ui.decide_forms(run.pending, here, busy.get(run.run_id)) }}
       {% elif run.decision %}
         <div class="decided">
           {% if run.decision.status == 'rejected' %}<span class="small"><span class="muted">거절 사유</span> {{ run.decision.data.decision.message }}</span>
@@ -123,9 +124,9 @@
     </section>
 
     {% set nv = c.novelty or {} %}
-    <section class="cols">
-      <div class="sec tight">
-        <h3 class="sec-h">신박함 근거</h3>
+    <section class="sec tight">
+      <div>
+        <h3 class="sec-h">신박함 근거 <span class="muted small">· 장부 안</span></h3>
         <p>장부 안 비슷한 회사 <strong>{{ (nv.similar_in_ledger or []) | length }}곳</strong></p>
         {% if nv.similar_in_ledger %}
           <div class="chips">{% for sid in nv.similar_in_ledger %}{% set s = companies.get(sid) %}<span class="chip" title="{{ s.one_liner if s and s.one_liner }}">{{ s.display_name if s else sid }}{% if s and s.country %} · {{ s.country | country }}{% endif %}</span>{% endfor %}</div>
@@ -135,40 +136,24 @@
           <div class="chips">{% for iid in c.related_ideas %}{% set i = ideas.get(iid) %}<a class="chip idea" href="/ideas/{{ iid }}">{{ i.title if i else '아이디어 ' ~ iid }}</a>{% endfor %}</div>
         {% endif %}
       </div>
-      <div class="sec tight">
-        <h3 class="sec-h">한국에서 비슷한 곳 <span class="muted small">· 참고</span></h3>
-        {{ ui.kr_list(co) }}
-        {% if nv.note %}<p class="prose small">{{ nv.note }}</p>{% endif %}
-      </div>
     </section>
 
-    {% if c.idea_draft %}
-      {% set d = c.idea_draft %}
-      <section class="sec">
-        <div class="sec-head"><h3 class="sec-h">내 아이디어 후보 초안</h3>{% if run.idea_id %}<a class="small" href="/ideas/{{ run.idea_id }}">아이디어 {{ run.idea_id }} →</a>
-          {% elif not run.pending %}<a class="btn" href="/ideas?from_run={{ run.run_id }}#new" title="거절한 후보도 고쳐서 직접 등록할 수 있다">내 아이디어로</a>{% endif %}</div>
-        <dl class="kv-rows">
-          {% for key, label in IDEA_FIELDS %}
-            {% if d[key] %}<div class="{{ 'title' if key == 'title' }}"><dt>{{ label }}</dt><dd>{{ d[key] }}</dd></div>{% endif %}
-          {% endfor %}
-        </dl>
-      </section>
-    {% elif c.card_kind == '혁신' %}
-      <section class="sec">
-        {% if run.idea_id %}<p class="small"><a href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a></p>
-        {% else %}
-        <div class="sec-head"><p class="muted small">혁신 카드는 참고용이라 저절로 내 아이디어가 되지 않는다. 여기서 내 아이템을 떠올렸다면 직접 옮긴다.</p>
-          <a class="btn" href="/ideas?from_run={{ run.run_id }}#new">내 아이디어로</a></div>
-        {% endif %}
-      </section>
-    {% endif %}
+    {{ ui.korea_section(c, co, items) }}
+
+    <section class="sec">
+      {% if run.idea_id %}<p class="small"><a href="/ideas/{{ run.idea_id }}">내 아이디어 {{ run.idea_id }} 보기 →</a></p>
+      {% elif not run.pending %}
+      <div class="sec-head"><p class="muted small">카드는 참고 자료다. 여기서 내 아이템을 떠올렸다면 직접 적는다 (빈 칸으로 열리고 이 카드와 이어진다).</p>
+        <a class="btn" href="/ideas?from_run={{ run.run_id }}#new">내 아이디어로</a></div>
+      {% endif %}
+    </section>
 
     {% set pv = run.pre %}
     {% if pv %}
       {% set vk = VERDICT_CLASS.get(pv.verdict) if pv.verdict else None %}
       <section class="prebox{{ ' v-' ~ vk if vk }}">
         <div class="pb-main">
-          <div class="pb-head"><span class="pb-label">{{ '기술 조사' if pv.active or not manual_approval else '미리 기술 조사' }}</span>
+          <div class="pb-head"><span class="pb-label">{{ '기술 조사' if pv.active else '기술 조사 (보관한 아이디어)' }}</span>
             {% if pv.verdict %}<span class="pb-verdict v-{{ vk }}"><span class="vdot" aria-hidden="true"></span>{{ pv.verdict }}</span>
               {% if pv.memo_pending %}<span class="b b-accent">메모 승인 대기</span>{% endif %}
             {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>조사 중…</span>
@@ -183,6 +168,8 @@
         <a class="btn" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a>
       </section>
     {% endif %}
+
+    {{ ui.techcheck_section(run.tc, items, web_titles or {}) }}
 
     {% if run.auto_rejected %}
       <details class="more">

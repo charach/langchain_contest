@@ -86,3 +86,15 @@ def test_retry_failed_requeues_but_skips_rejected_candidates(temp_dsn):
                           (gone,)).fetchone()[0]
         assert events.retry_failed(conn) == [e1]
         assert _status(conn, e1) == ("pending", 0) and _status(conn, e2)[0] == "failed"
+
+
+def test_retry_failed_skips_retired_agent_ideas(temp_dsn):
+    """폐지한 에이전트 아이디어(data.retired, 2026-12-13 저녁)는 실패한 조사를 다시 넣지 않는다."""
+    with db.connect(temp_dsn, autocommit=True) as conn:
+        db.migrate(conn)
+        iid = conn.execute("INSERT INTO ideas (source, active, data) VALUES ('agent', true, "
+                           "'{\"retired\": \"x\"}') RETURNING id").fetchone()[0]
+        eid = conn.execute("INSERT INTO events (kind, idea_id, status) VALUES ('validate', %s, 'failed') RETURNING id",
+                           (iid,)).fetchone()[0]
+        assert events.retry_failed(conn) == []
+        assert _status(conn, eid)[0] == "failed"

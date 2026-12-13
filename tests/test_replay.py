@@ -26,6 +26,13 @@ def test_scenario_steps_are_known_and_estimated():
     ids = {c["id"] for c in ledger["companies"]}
     assert all(s["explore"]["company_id"] in ids for s in steps if "explore" in s)
     assert sum("idea" in s for s in steps) == 2
+    # 2026-12-13 저녁: 카드가 내 아이디어를 만들지 않는다. 첫 직접 등록 전에는 기술 조사(validate) 단계가 없고,
+    # 거절 대상은 카드 확정 제안(card)이다. 기술 조사는 직접 등록한 두 아이디어마다 한 번
+    first_idea = next(i for i, s in enumerate(steps) if "idea" in s)
+    before = [s["run-events"]["kinds"] for s in steps[:first_idea] if "run-events" in s]
+    assert before == [["techcheck"]]
+    assert [s["reject"]["kinds"] for s in steps if "reject" in s] == [["card"]]
+    assert sum(s.get("run-events", {}).get("kinds") == ["validate"] for s in steps) == 2
     settings = config.load()
     with_prefs = replay._estimate(settings, [{"prefs": {}}])
     assert with_prefs == float(settings["prefs"]["estimate_usd"]) > 0

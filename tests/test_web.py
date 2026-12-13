@@ -19,14 +19,30 @@ BODY = "Larridin measures AI spend and outcomes for enterprise finance teams."
 EVIL = "<script>alert(1)</script>"
 
 
+KR_DIFF = "한국은 지출만 보고 성과는 안 본다"
+
+
 def _card(reason="관심 분야와 맞음"):
+    """새 카드 (2026-12-13 저녁): 내 아이디어 초안 없음, 한국 비교 두 칸."""
     return {"action": "카드", "card_kind": "아이디어", "reason": reason,
-            "novelty": {"similar_in_ledger": [2], "kr_exists": "없음", "note": "n"},
+            "novelty": {"similar_in_ledger": [2],
+                        "kr_similar": [{"name": "클라우드핏", "what": "AI 지출을 부서별로 보여 준다", "item_id": 30,
+                                        "evidence_quote": "생성형 AI 지출을 부서별로 보여 주는 서비스"}],
+                        "kr_diff": KR_DIFF, "note": "n"},
+            "insights": [{"kind": "옮기기", "text": "t", "item_id": 10,
+                          "evidence_quote": "measures AI spend and outcomes"}],
+            "related_ideas": []}
+
+
+def _old_card():
+    """예전 카드 (2026-12-13 저녁 전): 한국 라벨 kr_exists + 내 아이디어 초안의 한국에서의 차별점."""
+    return {"action": "카드", "card_kind": "사업", "reason": "예전 카드 이유",
+            "novelty": {"similar_in_ledger": [], "kr_exists": "비슷함", "note": "예전 한국 메모"},
             "insights": [{"kind": "옮기기", "text": "t", "item_id": 10,
                           "evidence_quote": "measures AI spend and outcomes"}],
             "related_ideas": [],
-            "idea_draft": {"title": "AI 비용 대시보드", "problem": "p", "customer": "c", "approach": "a",
-                           "why_now": "w", "korea_diff": "k"}}
+            "idea_draft": {"title": "예전 초안 제목", "problem": "p", "customer": "c", "approach": "a",
+                           "why_now": "w", "korea_diff": "예전 초안의 한국 차별점"}}
 
 
 def _memo():
@@ -71,6 +87,9 @@ def web(temp_dsn, monkeypatch, tmp_path):
                   "(10, 'bridge', 'funding_news', 'javascript:alert(1)', 'h1', %s, %s)", (EVIL, Jsonb({"body": BODY})))
         c.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (10, 0, 1, 'kept', %s)",
                   (Jsonb({"one_liner_ko": "AI 비용 측정"}),))
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title, summary, status) VALUES "
+                  "(30, 'platum', 'kr_news', 'https://platum.example/30', 'h30', '클라우드핏 출시', %s, 'kr_index')",
+                  ("클라우드핏이 생성형 AI 지출을 부서별로 보여 주는 서비스를 내놨다",))
         c.execute("INSERT INTO ideas (id, source, data) VALUES (5, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
         c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (1, 'explore', 1, 'done'), "
                   "(2, 'explore', 2, 'done')")
@@ -84,8 +103,8 @@ def web(temp_dsn, monkeypatch, tmp_path):
                                                                 "novelty": _card()["novelty"]}}),
                    Jsonb({"thread_id": "validate-3", "task": "validate"})))
         c.execute("INSERT INTO agent_actions (id, run_id, kind, thread_id, status, data) VALUES "
-                  "(1, 1, 'idea', 'explore-1', 'proposed', %s), (2, 3, 'memo', 'validate-3', 'proposed', %s)",
-                  (Jsonb({"tool": "propose_idea", "index": 0, "interrupt_id": "i1", "args": {"card": _card(EVIL)},
+                  "(1, 1, 'card', 'explore-1', 'proposed', %s), (2, 3, 'memo', 'validate-3', 'proposed', %s)",
+                  (Jsonb({"tool": "propose_card", "index": 0, "interrupt_id": "i1", "args": {"card": _card(EVIL)},
                           "judge": {"passed": True, "errors": [], "warnings": []}}),
                    Jsonb({"tool": "save_memo", "index": 0, "interrupt_id": "i2",
                           "args": {"idea_id": 5, "memo": _memo()},
@@ -115,7 +134,7 @@ def test_pages_render_and_escape(web):
         assert EVIL not in r.text, path            # 기사·에이전트 글은 이스케이프된다
         assert 'href="javascript:' not in r.text, path
     home = client.get("/").text
-    assert "&lt;script&gt;" in home and "AI 비용 대시보드" in home and "침묵·보류" in home
+    assert "&lt;script&gt;" in home and KR_DIFF in home and "침묵·보류" in home
     idea = client.get("/ideas/5?view=memo").text
     assert "새 기술 메모 제안" in idea and "웹 근거" in idea and "3개월 가능" in idea
     assert "회사마다 다른 청구서 형식" in idea                  # 가장 어려운 부분은 늘 보인다
@@ -159,41 +178,80 @@ def test_card_filters_and_selection(web):
         r = client.get(path)
         assert r.status_code == 200, path
         assert EVIL not in r.text, path
-    assert "AI 비용 대시보드" in client.get("/?status=pending&kind=옮기기").text      # 필터에 맞는 카드
-    assert "AI 비용 대시보드" not in client.get("/?status=approved").text           # 승인한 카드 없음
+    assert KR_DIFF in client.get("/?status=pending&kind=옮기기").text      # 필터에 맞는 카드
+    assert KR_DIFF not in client.get("/?status=approved").text           # 승인한 카드 없음
     quiet = client.get("/?run=2").text                                               # 침묵 실행의 상세
     assert "왜 카드가 안 됐나" in quiet and "흔함 &lt;script&gt;" in quiet
     assert 'aria-current="true"' in client.get("/ideas").text                      # 첫 아이디어를 고른다
 
 
 def test_card_type_filter_and_innovation_card(web):
-    # 카드 종류 (사업·아이디어·혁신, 2026-12-12): 혁신 카드는 초안 없이 참고용으로 뜬다
+    # 카드 종류 (사업·아이디어·혁신, 2026-12-12): 세 종류 모두 같은 카드 (2026-12-13 저녁: 초안 없음)
     client, _, dsn, _ = web
-    inno = {**_card(), "card_kind": "혁신", "reason": "혁신: 새 측정 방식", "idea_draft": None}
+    inno = {**_card(), "card_kind": "혁신", "reason": "혁신: 새 측정 방식"}
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (20, 'explore', 1, 'done')")
         c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (20, 20, 'card', %s)",
                   (Jsonb({"thread_id": "explore-20", "output": inno}),))
     page = client.get("/?ck=혁신").text
-    assert "혁신 카드는 참고용" in page and "무엇이 혁신적인가" in page
-    assert "AI 비용 대시보드" not in page                     # 아이디어 카드는 걸러진다
-    assert "AI 비용 대시보드" in client.get("/?ck=아이디어&status=pending").text
+    assert "혁신: 새 측정 방식" in page and "무엇이 혁신적인가" in page
+    assert "관심 분야와 맞음" not in page                     # 아이디어 카드는 걸러진다
+    assert KR_DIFF in client.get("/?ck=아이디어&status=pending").text
     assert client.get("/?ck=nope").status_code == 200
 
-    # [내 아이디어로]: 카드 내용으로 채운 [직접 등록] 칸이 열리고, 등록하면 카드와 이어진다
+    # [내 아이디어로] (2026-12-13 저녁 바꿈): 빈 [직접 등록] 칸이 열리고 카드만 잇는다. 카드 내용은 복사하지 않는다
     assert 'href="/ideas?from_run=20#new"' in page
     form = client.get("/ideas?from_run=20").text
     assert '<details class="more" id="new" open>' in form and 'name="from_run" value="20"' in form
-    assert "혁신: 새 측정 방식" in form and "AI 비용 측정" in form and "Larridin의 혁신 카드에서 가져옴" in form
+    assert "Larridin의 혁신 카드에서 왔다" in form
+    assert "혁신: 새 측정 방식" not in form and "AI 비용 측정" not in form and KR_DIFF not in form
+    assert 'name="title" required placeholder="한 줄로" value=""' in form
     assert "<details class=\"more\" id=\"new\" open>" not in client.get("/ideas?from_run=2").text  # 침묵은 카드가 아님
     r = client.post("/ideas", data={"title": "측정 SaaS", "from_run": "20"}, follow_redirects=False)
     assert r.status_code == 303
     with psycopg.connect(dsn) as c:
         iid, d = c.execute("SELECT id, data FROM ideas WHERE data->>'from_run_id' = '20'").fetchone()
-        assert d["card_kind"] == "혁신" and d["via"] == "card"
+        assert d["card_kind"] == "혁신" and d["via"] == "card" and d["title"] == "측정 SaaS"
+        assert "problem" not in d                              # 카드 내용을 채우지 않았다
         assert c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s", (iid,)).fetchone()
     assert f"내 아이디어 {iid} 보기" in client.get("/?ck=혁신").text
     assert client.post("/ideas", data={"title": "또", "from_run": "20"}).status_code == 409   # 두 번 잇지 않는다
+
+
+def test_card_korea_new_and_old(web):
+    """한국 비교 두 칸 (DESIGN §2 ① "한국 비교", §7): 새 카드는 이름·무엇·한국 기사 인용과 차별점,
+    예전 카드는 저장된 kr_exists·note와 예전 초안의 korea_diff를 같은 자리에 (다시 돌리지 않는다)."""
+    client, _, dsn, _ = web
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (21, 'explore', 1, 'done'), "
+                  "(22, 'explore', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (21, 21, 'card', %s), (22, 22, 'card', %s)",
+                  (Jsonb({"output": _card("새 카드 이유")}), Jsonb({"output": _old_card()})))
+        empty = {**_card("못 찾은 카드"), "card_kind": "사업"}
+        empty["novelty"] = {**empty["novelty"], "kr_similar": [], "note": "한국: 찾지 못함 (검색어: AI 지출)"}
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (23, 'explore', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (23, 23, 'card', %s)",
+                  (Jsonb({"output": empty}),))
+    new = client.get("/?run=21").text
+    assert "한국에서 비슷한 곳" in new and "한국에서의 차별점" in new
+    assert "클라우드핏" in new and "생성형 AI 지출을 부서별로 보여 주는 서비스" in new and KR_DIFF in new
+    assert "https://platum.example/30" in new                      # 근거 한국 기사 링크
+    assert "한국 비슷함" in new
+    old = client.get("/?run=22").text
+    assert "한국 비슷함" in old and "예전 한국 메모" in old and "예전 초안의 한국 차별점" in old
+    assert "예전 카드: 한국 비교는" in old
+    assert "예전 초안 제목" not in old                              # 예전 초안은 내 아이디어 칸으로 보이지 않는다
+    none = client.get("/?run=23").text
+    assert "한국 찾지 못함" in none and "한국: 찾지 못함 (검색어: AI 지출)" in none
+    # 목록 줄에도 한국 비교가 보이고, 필터 라벨로 쓴다
+    assert "한국 차별점" in new and "예전 초안의 한국 차별점" in client.get("/").text
+    sim = client.get("/?kr=비슷함").text
+    assert 'id="row-21"' in sim and 'id="row-22"' in sim and 'id="row-23"' not in sim
+    nf = client.get("/?kr=찾지 못함").text
+    assert 'id="row-23"' in nf and 'id="row-21"' not in nf
+    # 승인 대기 화면에도 한국 비교가 보인다 (카드 확정 제안)
+    pend = client.get("/pending").text
+    assert "한국에서 비슷한 곳" in pend and "클라우드핏" in pend and KR_DIFF in pend
 
 
 def test_decide_runs_in_background(web):
@@ -212,13 +270,20 @@ def test_decide_runs_in_background(web):
 
 def test_decide_edit(web):
     client, app, _, calls = web
-    # 카드 화면의 초안 고치기
-    client.post("/actions/1/decide", data={"type": "edit", "draft_title": "고친 제목", "draft_problem": "고친 문제"})
+    # 카드 확정 제안은 JSON으로 고친다 (2026-12-13 저녁: 초안 칸 없음)
+    import json
+    card = {**_card(), "novelty": {**_card()["novelty"], "kr_diff": "고친 차별점"}}
+    client.post("/actions/1/decide", data={"type": "edit", "args": json.dumps({"card": card}, ensure_ascii=False)})
     _wait(app)
     action_id, decision = calls[-1]
-    assert decision["type"] == "edit"
-    assert decision["args"]["card"]["idea_draft"]["title"] == "고친 제목"
-    assert decision["args"]["card"]["idea_draft"]["customer"] == "c"
+    assert action_id == 1 and decision["type"] == "edit"
+    assert decision["args"]["card"]["novelty"]["kr_diff"] == "고친 차별점"
+    r = client.post("/actions/1/decide", data={"type": "edit", "draft_title": "고친 제목"}, follow_redirects=False)
+    assert "err=" in r.headers["location"]                                      # 초안 칸은 없다
+    bad = {**_card(), "idea_draft": {"title": "x"}}
+    bad["novelty"] = {"similar_in_ledger": [], "kr_exists": "없음", "note": "n"}  # 예전 형식은 고쳐 승인할 수 없다
+    r = client.post("/actions/1/decide", data={"type": "edit", "args": json.dumps({"card": bad})}, follow_redirects=False)
+    assert "err=" in r.headers["location"]
     # JSON이 틀리면 결정하지 않고 사유를 보인다
     n = len(calls)
     r = client.post("/actions/2/decide", data={"type": "edit", "args": "{not json"}, follow_redirects=False)
@@ -340,7 +405,8 @@ def test_analysis_page(web):
 
 
 def test_ideas_list_hides_card_candidates(web):
-    """승인 전·거절한 카드 후보는 내 아이디어 목록과 사이드바 숫자에 들어가지 않는다 (DESIGN §2 ③)."""
+    """예전 카드 후보(승인 전·거절)는 내 아이디어 목록과 사이드바 숫자에 들어가지 않는다 (DESIGN §2 ③).
+    2026-12-13 저녁에 카드 후보 기능을 없앴다: 상세는 "예전" 표시로만 뜬다."""
     client, _, dsn, _ = web
     with psycopg.connect(dsn) as c:
         c.execute("INSERT INTO ideas (id, source, active, data) VALUES (6, 'agent', false, %s), (7, 'agent', false, %s)",
@@ -351,7 +417,36 @@ def test_ideas_list_hides_card_candidates(web):
     assert 'title="내 아이디어 목록">1</span>' in page                         # 숫자 = 목록 줄 수
     assert page.count('class="row compact') == 1
     cand = client.get("/ideas/6").text                                          # 카드에서 여는 상세는 뜬다
-    assert "카드 후보 · 승인 전 미리 검증" in cand
+    assert "카드 후보 (예전)" in cand
+
+
+def test_retired_agent_ideas_hidden(web):
+    """폐지한 에이전트 아이디어 (data.retired, 2026-12-13 저녁): 목록·숫자·카드 연결·보관 목록에서 빠진다."""
+    from idea_radar import events, ledger
+    client, _, dsn, _ = web
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (24, 'explore', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (24, 24, 'card', %s)",
+                  (Jsonb({"output": _old_card()}),))
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (8, 'agent', %s), (9, 'manual', %s)",
+                  (Jsonb({"title": "에이전트 초안", "from_run_id": 24}), Jsonb({"title": "내가 쓴 것"})))
+        c.execute("INSERT INTO events (id, kind, idea_id, status) VALUES (25, 'validate', 8, 'pending')")
+        out = events.retire_agent_ideas(c)
+        assert sorted(out["retired"]) == [5, 8] and out["cancelled_events"] == 1
+        assert events.retire_agent_ideas(c) == {"retired": [], "cancelled_events": 0}   # 다시 돌려도 그대로
+        assert c.execute("SELECT active, data ? 'retired' FROM ideas WHERE id = 9").fetchone() == (True, False)
+        assert c.execute("SELECT status FROM events WHERE id = 25").fetchone()[0] == "done"
+        profile = ledger.get_my_profile(c)
+    assert [i["title"] for i in profile["ideas"]] == ["내가 쓴 것"]
+    page = client.get("/ideas").text
+    assert "에이전트 초안" not in page and "내가 쓴 것" in page
+    assert 'title="내 아이디어 목록">1</span>' in page
+    detail = client.get("/ideas/8").text                                         # 주소로 열면 폐지 표시
+    assert "폐지 · 에이전트 초안" in detail and "/ideas/8/archive" not in detail
+    assert client.post("/ideas/8/archive").status_code == 404                     # 되살리지 않는다
+    card = client.get("/?run=24").text                                           # 카드는 다시 [내 아이디어로]를 보인다
+    assert 'href="/ideas?from_run=24#new"' in card and "내 아이디어 8 보기" not in card
+    assert "Larridin" in client.get("/ideas?from_run=24").text
 
 
 def test_memo_tab_skips_checkpoint_history(web, monkeypatch):
@@ -505,3 +600,46 @@ def test_eval_label_page(web, monkeypatch, tmp_path):
     assert client.post("/eval/explore/99", data={"label": "card"}).status_code == 400
     client.post("/eval/explore/1", data={"label": ""})
     assert [x["label"] for x in evals.label_rows("explore")] == ["", ""]
+
+
+def test_techcheck_shown_on_card_ledger_and_run(web):
+    """회사 기술 조사 (2026-12-13): 카드·회사 장부에 판정 배지와 한 줄 이유, 펼치면 주장 인용·요소별 근거. 실행 기록에도."""
+    client, _, dsn, _ = web
+    tc = {"claim": "AI 지출을 자동으로 잰다", "verdict": "과장 가능성", "why": f"공개 수준보다 높다 {EVIL}",
+          "claim_evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"}],
+          "elements": [{"element": "청구서 읽기", "state": "영수증 데이터셋 95%",
+                        "evidence": [{"kind": "web", "ref_id": "javascript:alert(1)", "quote": "q"}]}],
+          "hardest": "형식이 수십 종인 청구서", "unverified": ["회사 내부 기술"]}
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (30, 'techcheck', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, verdict, data) VALUES (30, 30, 'memo', '과장 가능성', %s)",
+                  (Jsonb({"thread_id": "techcheck-30-30", "task": "techcheck", "output": tc,
+                          "judge": {"passed": True, "errors": [], "warnings": [], "web_evidence": 1}}),))
+        c.execute("UPDATE companies SET data = data || %s WHERE id = 1", (Jsonb({"techcheck": {**tc, "run_id": 30}}),))
+    for path in ["/?run=1", "/companies", "/companies?q=과장", "/runs/30", "/runs?task=techcheck"]:
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert EVIL not in r.text and 'href="javascript:' not in r.text, path
+    card = client.get("/?run=1").text
+    assert "기술 주장 · 과장 가능성" in card and "회사 기술 조사" in card and "형식이 수십 종인 청구서" in card
+    ledger = client.get("/companies").text
+    assert "기술 주장 · 과장 가능성" in ledger and "AI 지출을 자동으로 잰다" in ledger
+    assert "Larridin" in client.get("/companies?q=과장").text
+    run = client.get("/runs/30").text
+    assert "회사 기술 조사" in run and "청구서 읽기" in run and "measures AI spend" in run
+
+
+def test_techcheck_pending_in_human_mode(web):
+    client, _, dsn, _ = web
+    tc = {"claim": "c", "claim_evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"}],
+          "elements": [], "verdict": "판단 불가", "why": "기사에 수치가 없다", "hardest": "h", "unverified": []}
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (40, 'techcheck', 1, 'done')")
+        c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (40, 40, 'proposal', %s)",
+                  (Jsonb({"thread_id": "techcheck-40-40", "task": "techcheck"}),))
+        c.execute("INSERT INTO agent_actions (id, run_id, kind, thread_id, status, data) VALUES "
+                  "(40, 40, 'techcheck', 'techcheck-40-40', 'proposed', %s)",
+                  (Jsonb({"tool": "save_techcheck", "index": 0, "args": {"company_id": 1, "techcheck": tc},
+                          "judge": {"passed": True, "errors": [], "warnings": []}}),))
+    page = client.get("/pending?action=40").text
+    assert "회사 기술 조사 판단 불가 · Larridin" in page and "기사에 수치가 없다" in page

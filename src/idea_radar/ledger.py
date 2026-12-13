@@ -119,6 +119,22 @@ def list_startups(conn: psycopg.Connection) -> dict:
     return {"count": len(rows), "companies": [_company_row(r) for r in rows]}
 
 
+def _kr_matches(conn: psycopg.Connection, matches: list | None) -> list | None:
+    """B단계가 찾은 한국 비슷한 곳에 그 한국 기사의 제목·요약을 붙인다 (2026-12-13).
+    카드의 "한국에서 비슷한 곳"은 그 기사 원문 인용이 있어야 judge를 통과하는데, item_id만 있으면 에이전트가 인용할 글이
+    없어 비워 두었다 (재생: Syn2core의 딥파인·와트). 한국 소스 기사(kr_index)만 붙인다."""
+    if not matches:
+        return matches
+    ids = [m["item_id"] for m in matches if isinstance(m, dict) and isinstance(m.get("item_id"), int)]
+    rows = {r["id"]: r for r in _cur(conn).execute(
+        "SELECT id, title, summary FROM items WHERE id = ANY(%s) AND status = 'kr_index'", (ids,)).fetchall()} if ids else {}
+    out = []
+    for m in matches:
+        r = rows.get(m.get("item_id")) if isinstance(m, dict) else None
+        out.append({**m, "title": r["title"], "summary": _clip(r["summary"], SUMMARY_CHARS)} if r else m)
+    return out
+
+
 def get_company(conn: psycopg.Connection, company_id: int) -> dict:
     """회사 정보, 보존 기사(제목·요약·본문 발췌·URL), 추천 판정·이유, 회사 소개·한국 비교."""
     c = _cur(conn).execute("SELECT * FROM companies WHERE id = %s", (company_id,)).fetchone()
@@ -163,7 +179,7 @@ def get_company(conn: psycopg.Connection, company_id: int) -> dict:
         "profile": d.get("profile"),
         "kr_similar": c["kr_similar"],
         "kr_reason": d.get("kr_reason"),
-        "kr_matches": d.get("kr_matches"),
+        "kr_matches": _kr_matches(conn, d.get("kr_matches")),
         "needs_rerun": bool(d.get("needs_rerun")),
         "articles": articles,
     })
@@ -232,7 +248,8 @@ def get_my_profile(conn: psycopg.Connection) -> dict:
     """관심 분야·고객 유형·관심 없음·기술, 그리고 내 아이디어 목록."""
     p = conn.execute("SELECT data FROM profile WHERE id = 1").fetchone()
     ideas = _cur(conn).execute(
-        "SELECT id, source, data, updated_at FROM ideas WHERE active ORDER BY id"
+        # 폐지한 에이전트 아이디어(data.retired, 2026-12-13 저녁)는 탐색 기준에서 뺀다 (active=false지만 한 번 더 막는다)
+        "SELECT id, source, data, updated_at FROM ideas WHERE active AND NOT data ? 'retired' ORDER BY id"
     ).fetchall()
     return _jsonable({
         "profile": p[0] if p else {},
@@ -271,10 +288,14 @@ def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
     rejected = _cur(conn).execute(
         """
         SELECT a.id AS action_id, a.kind, a.decided_at,
-               coalesce(a.data->'args'->'card'->'idea_draft'->>'title', i.data->>'title') AS title,
+               -- 카드 제안(card, 예전 idea)은 그 회사 이름, 기술 메모는 아이디어 제목
+               coalesce(CASE WHEN a.kind IN ('card', 'idea') THEN c.display_name END, i.data->>'title') AS title,
                a.data->'decision'->>'message' AS reason
         FROM agent_actions a
         LEFT JOIN ideas i ON i.id = (a.data->'args'->>'idea_id')::bigint
+        LEFT JOIN agent_runs r ON r.id = a.run_id
+        LEFT JOIN events e ON e.id = r.event_id
+        LEFT JOIN companies c ON c.id = e.company_id
         -- 사람이 거절한 것만 (서버 자동 거절은 형식·근거 오류라 취향이 아니다)
         WHERE a.status = 'rejected' AND a.data->'auto_decision' IS NULL
         ORDER BY a.decided_at DESC LIMIT %s

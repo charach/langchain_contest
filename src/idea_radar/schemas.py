@@ -10,9 +10,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_serializer, model_validator
 
-KrExists = Literal["있음", "비슷함", "없음", "모름"]
-
-
 # ── 탐색 ──
 
 class Insight(BaseModel):
@@ -22,19 +19,23 @@ class Insight(BaseModel):
     evidence_quote: str = Field(description="그 기사 원문에 그대로 있는 짧은 인용 (번역하지 않는다)")
 
 
+class KrSimilar(BaseModel):
+    """한국에서 비슷한 곳 1개 (DESIGN §2 ① "한국 비교", 2026-12-13 저녁). 근거는 인사이트와 같은 형식(item_id + 원문 인용)."""
+    name: str = Field(description="한국 서비스·회사 이름 (근거 기사에 나온 대로)")
+    what: str = Field(description="무엇이 비슷하고 무엇이 다른지 한 문장 (고객·문제·방식)")
+    item_id: int = Field(description="근거 한국 기사의 item_id (search_korea 결과, 또는 get_company의 kr_matches에 있는 것)")
+    evidence_quote: str = Field(description="그 기사 원문에 그대로 있는 짧은 인용 (이 서비스를 가리키는 문장, 번역하지 않는다)")
+
+
 class Novelty(BaseModel):
+    """겹침과 한국 비교. 2026-12-13 저녁에 kr_exists 라벨(있음·비슷함·없음·모름)을 kr_similar·kr_diff로 바꿨다:
+    라벨은 서버가 만든다 (web.data.card_kr). 새 칸은 기본값 없는 필수 칸이다 (구조화 출력 문법 한도: 선택 칸을 줄인다)."""
     similar_in_ledger: list[int] = Field(description="장부에서 찾은 비슷한 회사의 company_id. 열어서 고객·문제가 정말 같은지 비교한 것만")
-    kr_exists: KrExists
-    note: str = Field(description="비슷한 회사와 무엇이 같고 다른지, 한국 유사 서비스 근거")
-
-
-class IdeaDraft(BaseModel):
-    title: str = Field(description="한 줄 아이템 이름, 공백 포함 40자 이내")
-    problem: str
-    customer: str
-    approach: str
-    why_now: str
-    korea_diff: str = Field(description="한국에서의 차별점")
+    kr_similar: list[KrSimilar] = Field(description="한국에서 비슷한 곳 0~3개. 근거 한국 기사가 있는 것만. 못 찾으면 빈 목록")
+    kr_diff: str = Field(description="한국에서의 차별점: 이 아이템을 한국에서 할 때 무엇이 다른가·어디가 빈자리인가 "
+                                     "(카드면 꼭 쓴다. 침묵·보류는 빈칸)")
+    note: str = Field(description="장부의 비슷한 회사와 무엇이 같고 다른지, 그리고 한국 검색 기록 "
+                                  "(쓴 검색어와 결과. 못 찾았으면 \"한국: 찾지 못함 (검색어: …)\")")
 
 
 CardKind = Literal["사업", "아이디어", "혁신"]
@@ -45,18 +46,19 @@ class ExploreOutput(BaseModel):
     card_kind: CardKind | None = Field(
         default=None,
         description="카드일 때만. 사업: 새롭지 않아도 작은 팀이 만들어 팔 수 있음 · 아이디어: 나에게 신박함 · "
-                    "혁신: 직접은 못 하지만 정말 혁신적(초안 없음, 참고용)")
+                    "혁신: 직접은 못 하지만 정말 혁신적(참고용)")
     reason: str = Field(description="이 판단의 이유. 카드면 왜 이 종류인지, 침묵이면 어떤 침묵 사유인지 "
                                     "(관심 없음·넘긴 것과 비슷함·내 아이디어와 같음·중복)")
     novelty: Novelty
     insights: list[Insight] = Field(default_factory=list, description="카드일 때만. 1~3개")
     related_ideas: list[int] = Field(default_factory=list, description="이어지는 내 아이디어의 idea_id")
-    idea_draft: IdeaDraft | None = Field(default=None, description="사업·아이디어 카드일 때만 (혁신 카드는 비운다)")
+    # idea_draft("내 아이디어 후보" 초안)는 2026-12-13 저녁에 지웠다 (DESIGN §2 ②). 예전 카드의 저장된 초안은 화면이 읽기만 한다
 
 
 class CardProposal(ExploreOutput):
-    """propose_idea의 인자 (2026-12-13). 출력 스키마(ExploreOutput)를 그대로 쓰면 인자에서 침묵·보류를 고를 수 있어
-    보류 실행에서 propose_idea(보류)가 나왔다 (재생 실행 4). 카드만 받게 좁힌다. 검사는 judge_proposal이 그대로 한다."""
+    """propose_card의 인자 (2026-12-13, 저녁에 propose_idea에서 바꿈). 출력 스키마(ExploreOutput)를 그대로 쓰면 인자에서
+    침묵·보류를 고를 수 있어 보류 실행에서 propose_idea(보류)가 나왔다 (재생 실행 4). 카드만 받게 좁힌다.
+    검사는 judge_proposal이 그대로 한다."""
     action: Literal["카드"] = Field(description="제안은 카드일 때만. 침묵·보류는 이 도구를 부르지 않고 최종 출력으로 낸다")
 
 
@@ -186,6 +188,29 @@ class FeasibilityOutput(BaseModel):
         self.grade = p.grade if p else None
         self.grade_driver = p.driver if p else None
         self.grade_why = p.why if p else ""
+
+
+# ── 회사 기술 조사 (내부 이름 techcheck, DESIGN §2 ③-1, 2026-12-13) ──
+
+TechVerdict = Literal["가능", "과장 가능성", "판단 불가", "건너뜀"]
+TECH_VERDICTS: tuple[str, ...] = ("가능", "과장 가능성", "판단 불가", "건너뜀")
+
+
+class TechcheckOutput(BaseModel):
+    """회사 기술 조사: 이 회사가 내세운 핵심 기술이 지금 수준으로 가능한가, 근거는 무엇인가.
+    FeasibilityOutput과 따로 둔다 (그쪽은 도구 스키마와 합친 구조화 출력 문법 한도에 거의 꽉 찼다, 2026-12-13 실측).
+    칸·enum·선택 칸을 최소로: 칸 7개 전부 필수(기본값 없음), 건너뜀은 action·skip_reason 대신 verdict 값과 why로 받는다.
+    기술 요소는 TechElement, 근거는 Evidence를 그대로 쓴다 (같은 $defs)."""
+    claim: str = Field(description="회사가 내세운 핵심 기술 주장 한두 문장 (한국어). 성능 수치·방식·적용 범위를 기사에 있는 대로")
+    claim_evidence: list[Evidence] = Field(
+        description="그 주장의 근거: 이 회사 기사의 원문 인용 1~2개 (kind=ledger, ref_id=item_id, 번역하지 않는다)")
+    elements: list[TechElement] = Field(description="주장을 나눈 핵심 기술 요소 1~3개와 지금 수준. 건너뜀이면 빈 목록")
+    verdict: TechVerdict = Field(description=(
+        "가능: 요소마다 찾은 지금 수준이 주장에 닿는다 · 과장 가능성: 주장이 찾은 최고 수준을 넘거나 실험실 수치를 "
+        "현장처럼 말한다 · 판단 불가: 주장이 모호하거나 근거를 못 찾음 · 건너뜀: 기술 미지수가 없는 사업(흔한 웹·중개·운영)"))
+    why: str = Field(description="그 판정의 이유 (수치·조건으로). 건너뜀이면 무엇이 왜 흔한 기술인지")
+    hardest: str = Field(description="그 회사가 넘어야 할 가장 어려운 부분과 이유. 건너뜀이면 빈칸")
+    unverified: list[str] = Field(description="확인하지 못한 것")
 
 
 class Objection(BaseModel):

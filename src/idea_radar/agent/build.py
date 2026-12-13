@@ -1,8 +1,8 @@
 """에이전트 공장 (DESIGN §6).
 
 에이전트 정의(지시문·도구·스킬·메모리)는 하나이고, build_agent(task)가 작업에 맞춰 그래프를 만든다.
-작업마다 다른 것: 출력 형식, effort, 호출 상한, (기술 조사만) 웹 검색과 설정으로 켜는 계획 도구·반론 서브에이전트.
-작업은 탐색(explore)과 기술 가능성 조사(validate) 둘이다. 감시 에이전트는 2026-12-13에 지웠다 (watch.py가 Haiku로 거른다).
+작업마다 다른 것: 출력 형식, effort, 호출 상한, (두 조사) 웹 검색, (기술 조사만) 설정으로 켜는 계획 도구·반론 서브에이전트.
+작업은 탐색(explore), 기술 가능성 조사(validate), 회사 기술 조사(techcheck, 2026-12-13 추가) 셋이다. 감시 에이전트는 2026-12-13에 지웠다 (watch.py가 Haiku로 거른다).
 한 thread는 처음 만든 작업의 그래프로만 재개한다.
 
 확인 기준: deepagents 0.7.46, langchain 1.5.3, langchain-anthropic 1.9.0 (스파이크 노트, 2026-12-10).
@@ -39,16 +39,20 @@ SKILLS_DIR = ROOT / "agent" / "skills"
 MEMORY_FILE = "/memories/preferences.md"
 FS_TOOLS = ["ls", "read_file", "write_file", "edit_file", "glob", "grep"]   # delete·execute 없음
 PINNED_SKILLS: dict[str, list[str]] = {
-    "explore": ["novelty-judgment", "idea-draft"],
+    "explore": ["novelty-judgment", "korea-compare"],   # 2026-12-13 저녁: idea-draft를 한국 비교로 바꿈
     "validate": ["feasibility", "prior-art"],
+    "techcheck": ["company-tech"],
 }
 OUTPUT: dict[str, type[BaseModel]] = {
     "explore": schemas.ExploreOutput,
     "validate": schemas.FeasibilityOutput,
+    "techcheck": schemas.TechcheckOutput,
 }
 APPROVE_EDIT_REJECT = {"allowed_decisions": ["approve", "edit", "reject"]}
 # thinking.block_binding을 쓰려면 이 베타가 필요하다 (claude-api 문서 preserved thinking, 2026-12-12 확인)
 THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+# 웹 검색을 쓰는 작업 (논문·특허 도구도 붙는다). 코드 실행 컨테이너를 이어 쓰고 pause_turn을 이어 받는다
+WEB_TASKS = ("validate", "techcheck", "red_team")
 
 _registered: set[str] = set()
 
@@ -96,7 +100,7 @@ def infra(settings: Settings, setup: bool = True):
 
 
 def chat_model(settings: Settings, task: str) -> ChatAnthropic:
-    """task: explore/validate/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
+    """task: explore/validate/techcheck/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
     a = settings["agent"]
     return ChatAnthropic(
         model=a["model"],
@@ -109,7 +113,7 @@ def chat_model(settings: Settings, task: str) -> ChatAnthropic:
                   "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
         betas=[THINKING_BINDING_BETA],
         effort=a["effort"][task],
-        reuse_last_container=True if task in ("validate", "red_team") else None,
+        reuse_last_container=True if task in WEB_TASKS else None,
     )
 
 
@@ -169,10 +173,11 @@ def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
         UntrustedSourceMiddleware(UNTRUSTED),
     ]
     subagents = []
-    if task == "validate":
-        flags = feasibility_flags(settings)
+    if task in WEB_TASKS:   # 두 조사: 웹 검색 (요청당 상한, 실행 전체 횟수는 과제 문장으로)
         tools.append(web_search(a["web_search_max_uses"]))
         middleware += [AnthropicPauseTurnMiddleware(), WebEvidenceMiddleware(inf.app_pool)]
+    if task == "validate":
+        flags = feasibility_flags(settings)
         if flags["todo"]:
             middleware.append(TodoListMiddleware())
         if flags["red_team"]:

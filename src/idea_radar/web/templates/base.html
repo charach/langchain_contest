@@ -29,7 +29,7 @@
 
   <nav class="menu">
     <a href="/"{% if page == 'cards' %} aria-current="page"{% endif %}>
-      <span>카드함</span>{% if manual_approval and nav.cards %}<span class="pill" title="승인 대기 중인 카드 후보">{{ nav.cards }}</span>{% endif %}<span class="hint">g c</span>
+      <span>카드함</span>{% if manual_approval and nav.cards %}<span class="pill" title="승인 대기 중인 카드">{{ nav.cards }}</span>{% endif %}<span class="hint">g c</span>
     </a>
     <a href="/ideas"{% if page == 'ideas' %} aria-current="page"{% endif %}>
       <span>내 아이디어</span>{% if nav.ideas %}<span class="pill" title="내 아이디어 목록">{{ nav.ideas }}</span>{% endif %}<span class="hint">g i</span>

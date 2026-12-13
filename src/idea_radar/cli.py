@@ -109,6 +109,27 @@ def cmd_validate(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_techcheck(settings: config.Settings, args: argparse.Namespace) -> int:
+    ctx, Runner = _runner(settings)
+    with ctx as inf:
+        run_id = Runner(settings, inf).start_techcheck(args.company_id)
+        _print_run(inf, run_id)
+    return 0
+
+
+def cmd_techcheck_fill(settings: config.Settings, args: argparse.Namespace) -> int:
+    """회차의 "회사 기술 조사 채우기" (DESIGN §2 ③-1, LLM 없음): 카드는 있는데 회사 기술 조사 이벤트가 없는 회사에
+    대기 이벤트를 넣는다. 다음 에이전트 이벤트 단계(run-events)가 돌린다. agent.techcheck.on_card가 false면 하지 않는다."""
+    from . import events
+    if not (settings["agent"].get("techcheck") or {}).get("on_card", True):
+        print("agent.techcheck.on_card가 false라 넣지 않는다")
+        return 0
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        made = events.queue_techcheck(conn)
+    print(f"회사 기술 조사 대기 {len(made)}건" + (f": 회사 {made}" if made else ""))
+    return 0
+
+
 def cmd_match_watch(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import events
     with db.connect(settings.dsn, autocommit=True) as conn:
@@ -123,7 +144,7 @@ def cmd_run_events(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import events
     ctx, Runner = _runner(settings)
     with ctx as inf, db.connect(settings.dsn, autocommit=True) as conn:
-        st = events.run_pending(Runner(settings, inf), conn, limit=args.limit, kinds=("explore", "validate"),
+        st = events.run_pending(Runner(settings, inf), conn, limit=args.limit, kinds=("explore", "validate", "techcheck"),
                                 retries=int(settings["agent"].get("event_retries", 1)))
     print(f"처리 {len(st.done)}건, 실패 {len(st.failed)}건" + (f", 미룸: {st.deferred}" if st.deferred else ""))
     for eid, err in st.failed:
@@ -133,10 +154,20 @@ def cmd_run_events(settings: config.Settings, args: argparse.Namespace) -> int:
 
 def cmd_retry_failed(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import events
-    kinds = tuple(args.kinds.split(",")) if args.kinds else ("explore", "validate", "watch")
+    kinds = tuple(args.kinds.split(",")) if args.kinds else ("explore", "validate", "techcheck", "watch")
     with db.connect(settings.dsn, autocommit=True) as conn:
         ids = events.retry_failed(conn, kinds)
     print(f"대기로 되돌림 {len(ids)}건: {ids} (다음 run-events·cycle에서 돈다)")
+    return 0
+
+
+def cmd_retire_agent_ideas(settings: config.Settings, args: argparse.Namespace) -> int:
+    """에이전트가 카드 초안으로 만든 아이디어(source='agent')를 폐지 표시한다 (DESIGN §2 ②, LLM 없음, 멱등)."""
+    from . import events
+    with db.connect(settings.dsn, autocommit=True) as conn:
+        out = events.retire_agent_ideas(conn)
+    print(f"폐지 표시 {len(out['retired'])}개: {out['retired']} · 대기 이벤트 취소 {out['cancelled_events']}건 "
+          f"(이미 폐지한 것은 건너뛴다)")
     return 0
 
 
@@ -374,7 +405,8 @@ def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
-    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 검색어 → 감시 매칭 → 감시 거르기 → 취향 정리 → 에이전트 이벤트 → 작업 지시서.
+    """한 회차를 차례로: 수집 → 배치(A→C→B→T, 끝날 때까지) → 감시 검색어 → 감시 매칭 → 감시 거르기 → 취향 정리
+    → 회사 기술 조사 채우기 → 에이전트 이벤트 → 작업 지시서.
     한 프로세스에서 순서대로 돌리므로 수집 중인 기사를 A단계가 가져가는 일이 없다. 각 단계는 주간 예산을 거친다."""
     ns = argparse.Namespace
     steps = []
@@ -386,6 +418,8 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
     steps.append(("감시 거르기", cmd_watch_check, ns(limit=None)))
     steps.append(("취향 정리", cmd_prefs, ns(force=False)))
     if not args.no_agent:
+        # 카드는 있는데 회사 기술 조사가 없는 회사를 메운다 (LLM 없음, DESIGN §2 ③-1). 바로 다음 단계가 돌린다
+        steps.append(("회사 기술 조사 채우기", cmd_techcheck_fill, ns()))
         steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
     steps.append(("작업 지시서", cmd_brief, ns(idea_id=None, limit=None)))
     for name, fn, a in steps:
@@ -459,7 +493,7 @@ def cmd_telegram_chat_id(settings: config.Settings, args: argparse.Namespace) ->
 
 
 COMMANDS = {
-    "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B·T → 감시 검색어·매칭·거르기 → 에이전트 이벤트 → 작업 지시서 (주간 예산 안에서)"),
+    "cycle": (cmd_cycle, "한 회차: 수집 → 배치 A·C·B·T → 감시 검색어·매칭·거르기 → 취향 정리 → 회사 기술 조사 채우기 → 에이전트 이벤트 → 작업 지시서 (주간 예산 안에서)"),
     "brief": (cmd_brief, "기술 메모로 Claude 작업 지시서를 쓴다. 기본은 지시서가 없거나 낡은 것, idea_id를 주면 그 아이디어"),
     "migrate": (cmd_migrate, "DB 스키마를 최신으로 올린다"),
     "collect": (cmd_collect, "허가 소스를 한 번 수집해 중복·상태를 나누고 사전 차단까지 한다"),
@@ -470,12 +504,15 @@ COMMANDS = {
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
     "validate": (cmd_validate, "내 아이디어 1개로 기술 가능성 조사 에이전트를 돌린다 (주간 예산 확인 후)"),
+    "techcheck": (cmd_techcheck, "카드가 된 회사 1곳으로 회사 기술 조사 에이전트를 돌린다 (주간 예산 확인 후)"),
+    "techcheck-fill": (cmd_techcheck_fill, "카드는 있는데 회사 기술 조사가 없는 회사에 대기 이벤트를 넣는다 (LLM 없음, 회차도 한다)"),
     "match-watch": (cmd_match_watch, "아이디어의 감시 검색어로 최근 회사 중 감시 대상을 골라 이벤트를 만든다 (LLM 없음)"),
     "watch-check": (cmd_watch_check, "대기 중인 감시 이벤트를 Haiku로 걸러 겹치는 회사를 아이디어의 참고 목록에 더한다"),
     "prefs": (cmd_prefs, "취향 정리: 넘기기·보관·거절 이유에서 반복되는 취향을 규칙으로 취향 메모에 더한다 (새 이유 2건 이상일 때 Sonnet 1회)"),
     "watch-terms": (cmd_watch_terms, "아이디어 본문으로 한국어 감시 검색어를 쓴다 (Haiku). 기본은 없거나 낡은 것, idea_id를 주면 그 아이디어"),
-    "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트(탐색·기술 조사)를 처리한다 (주간 예산 안에서)"),
+    "run-events": (cmd_run_events, "대기 중인 에이전트 이벤트(탐색·기술 조사·회사 기술 조사)를 처리한다 (주간 예산 안에서)"),
     "retry-failed": (cmd_retry_failed, "오류로 실패한 에이전트 이벤트를 대기로 되돌린다 (새 thread로 다시 돈다)"),
+    "retire-agent-ideas": (cmd_retire_agent_ideas, "에이전트가 카드 초안으로 만든 예전 아이디어를 폐지 표시한다 (지우지 않음, 화면·탐색 기준에서 빠짐, LLM 없음, 여러 번 돌려도 같다)"),
     "eval-export": (cmd_eval_export, "평가 라벨 파일(data/eval/*.csv)을 만든다"),
     "eval-run": (cmd_eval_run, "라벨로 평가를 돌린다 (평가용 DB 사본에서, LangSmith 실험)"),
     "pipeline-submit": (cmd_pipeline_submit, "대기 중인 A·C·B·T단계 일을 배치로 낸다 (주간 예산 확인 후)"),
@@ -508,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dry-run", action="store_true", help="바꾸지 않고 몇 건이 바뀌는지만 보인다")
         if name == "set-profile":
             p.add_argument("path", nargs="?", help="프로필 YAML 경로")
-        if name == "explore":
+        if name in ("explore", "techcheck"):
             p.add_argument("company_id", type=int)
         if name == "validate":
             p.add_argument("idea_id", type=int)
@@ -523,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run-events":
             p.add_argument("--limit", type=int, default=10)
         if name == "retry-failed":
-            p.add_argument("--kinds", help="이 종류만 (쉼표: explore,validate,watch)")
+            p.add_argument("--kinds", help="이 종류만 (쉼표: explore,validate,techcheck,watch)")
         if name == "cycle":
             p.add_argument("--only", help="수집할 소스 id (쉼표)")
             p.add_argument("--skip-collect", action="store_true")

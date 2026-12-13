@@ -7,6 +7,7 @@ DB 연결은 build 때 받은 풀(기본 행 형식)에서 빌린다. 결과는 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from langchain.tools import ToolRuntime
@@ -132,6 +133,9 @@ def read_tools(pool: ConnectionPool, task: str, settings=None) -> list[BaseTool]
         # 기술 조사 (2026-12-13): 장부는 "같은 일을 하는 해외 회사 = 기술로 가능하다는 근거"에만 쓴다
         tools = [get_company, search_startups, get_idea, get_my_profile]
         return tools + (prior_art_tools(pool, settings) if settings is not None else [])
+    if task == "techcheck":
+        # 회사 기술 조사 (2026-12-13): 회사 기사와 장부의 같은 일을 하는 회사, 논문·특허. 내 아이디어·프로필은 보지 않는다
+        return [get_company, search_startups] + (prior_art_tools(pool, settings) if settings is not None else [])
     if task == "red_team":
         return prior_art_tools(pool, settings) if settings is not None else []
     return [get_company, search_startups, list_startups, search_korea, get_trend, get_my_profile, get_history]
@@ -149,48 +153,28 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
     기본은 서버가 judge로 검사해 자동 승인한다 (agent.auto_approve). false면 사람이 결정한다."""
 
     @tool
-    def propose_idea(card: CardProposal, runtime: ToolRuntime[Ctx]) -> str:
-        """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (사업·아이디어 카드일 때만. 혁신 카드는 부르지 않는다).
+    def propose_card(card: CardProposal, runtime: ToolRuntime[Ctx]) -> str:
+        """인사이트 카드(사업·아이디어·혁신)를 사용자에게 제안한다. 카드로 낼 때는 종류와 관계없이 이 도구를 먼저 부른다.
         침묵·보류로 정했으면 이 도구를 부르지 않는다: 도구 없이 최종 출력으로 낸다.
-        승인되면(기본은 서버 검사를 통과하면 자동 승인, 설정에 따라 사용자 승인) 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
-        if card.card_kind == "혁신":
-            return "등록하지 않음: 혁신 카드는 참고용이라 제안하지 않는다. propose_idea 없이 최종 출력으로 카드를 내라"
-        if card.idea_draft is None:
-            return "등록하지 않음: idea_draft가 없다"
-        ctx = runtime.context
-        draft = card.idea_draft.model_dump()
-        kind = {"card_kind": card.card_kind}
+        승인되면(기본은 서버 검사를 통과하면 자동 승인, 설정에 따라 사용자 승인) 카드가 확정된다. 내 아이디어는 만들지 않는다.
+        거절되면 그 사유를 읽고 따른다."""
+        # 카드 확정은 승인 기록(agent_actions.kind='card')과 최종 출력으로 남는다. 이 도구가 DB에 따로 쓰는 것은 없다
+        # (2026-12-13 저녁: 예전 propose_idea는 여기서 내 아이디어를 등록하고 기술 조사를 넣었다, DESIGN §2 ②)
         with pool.connection() as c:
-            # 미리 검증한 후보가 있으면 그것을 활성화한다 (runner._pre_validate)
-            cand = c.execute(
-                "SELECT id, data FROM ideas WHERE NOT active AND data->>'candidate' = 'true' "
-                "AND (data->>'from_run_id')::bigint = %s ORDER BY id DESC LIMIT 1", (ctx.run_id,)).fetchone()
-            if cand:
-                idea_id, old = cand
-                edited = any(old.get(k) != v for k, v in draft.items())
-                c.execute("UPDATE ideas SET active = true, data = data || %s, updated_at = now() WHERE id = %s",
-                          (Jsonb({**draft, **kind, "candidate": False, "edited_on_approve": edited}), idea_id))
-                covered = c.execute("SELECT 1 FROM events WHERE kind = 'validate' AND idea_id = %s "
-                                    "AND status IN ('pending', 'running', 'done') AND data->>'cancelled' IS NULL",
-                                    (idea_id,)).fetchone()
-                # 초안을 고쳤으면 다시 조사한다. 미리 조사가 실패했거나 취소됐어도 다시 넣는다.
-                if edited or not covered:
-                    c.execute("INSERT INTO events (kind, idea_id, data) VALUES ('validate', %s, %s)",
-                              (idea_id, Jsonb({"trigger": "edited" if edited else "approved"})))
-                return f"{_approved_by(c, ctx.run_id, 'idea')} 내 아이디어로 등록됨: idea_id={idea_id}"
-            idea_id = c.execute(
-                "INSERT INTO ideas (source, data) VALUES ('agent', %s) RETURNING id",
-                (Jsonb({**draft, **kind, "from_run_id": ctx.run_id,
-                        "from_event_id": ctx.event_id}),),
-            ).fetchone()[0]
-            # 등록된 아이디어는 바로 검증 대기에 넣는다 (DESIGN §2 ③)
-            c.execute("INSERT INTO events (kind, idea_id) VALUES ('validate', %s)", (idea_id,))
-            who = _approved_by(c, ctx.run_id, "idea")
-        return f"{who} 내 아이디어로 등록됨: idea_id={idea_id}"
+            who = _approved_by(c, runtime.context.run_id, "card")
+        return (f"{who} 카드가 확정됨 ({card.card_kind or '종류 없음'} 카드). "
+                "이 카드(고쳐서 승인됐으면 지금 받은 인자 그대로)를 최종 출력으로 낸다.")
 
     # 기술 메모는 승인 도구가 아니라 최종 출력으로 낸다. 서버가 judge로 검사하고 승인되면 apply_memo로 저장한다.
     # 감시는 에이전트가 아니다 (watch.py, 2026-12-13)
-    return {"explore": [propose_idea]}.get(task, [])
+    return {"explore": [propose_card]}.get(task, [])
+
+
+def apply_techcheck(conn, company_id: int, out: dict, run_id: int) -> bool:
+    """승인된 회사 기술 조사를 회사에 저장한다 (DESIGN §2 ③-1). 회사 칼럼은 바꾸지 않고 data.techcheck만 바꾼다."""
+    patch = {"techcheck": {**out, "run_id": run_id, "at": datetime.now(timezone.utc).isoformat()}}
+    return conn.execute("UPDATE companies SET data = data || %s::jsonb WHERE id = %s",
+                        (Jsonb(patch), company_id)).rowcount > 0
 
 
 def apply_memo(conn, idea_id: int, memo: dict, run_id: int) -> bool:
@@ -198,7 +182,7 @@ def apply_memo(conn, idea_id: int, memo: dict, run_id: int) -> bool:
     patch = {"memo": {**memo, "run_id": run_id}}
     return conn.execute(
         """UPDATE ideas SET data = data || %s::jsonb, updated_at = now()
-           WHERE id = %s AND (active OR data->>'candidate' = 'true')""",
+           WHERE id = %s AND active""",
         (Jsonb(patch), idea_id),
     ).rowcount > 0
 

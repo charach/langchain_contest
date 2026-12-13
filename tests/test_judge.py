@@ -4,10 +4,11 @@ from psycopg.types.json import Jsonb
 
 from idea_radar import db, judge
 from idea_radar.schemas import (BuildBrief, BuildStep, Evidence, ExploreOutput, FeasibilityOutput, Hardest,
-                                Hypothesis, IdeaDraft, Insight, Novelty, Period, Reuse, Scope3m, TechElement,
+                                Hypothesis, Insight, KrSimilar, Novelty, Period, Reuse, Scope3m, TechElement,
                                 UnitCost, WatchCheck)
 
 BODY = "Larridin は現地時間2日、Pelion Ventures が主導するシリーズ A ラウンドで3,000万ドルを調達したと発表した。 It measures “AI spend” and outcomes."
+KR_BODY = "AI 비용 관리 스타트업 클라우드핏이 기업의 생성형 AI 지출을 부서별로 보여 주는 서비스를 내놨다."
 
 
 def test_quote_in():
@@ -30,19 +31,23 @@ def conn(temp_dsn):
                   "(11, 'bridge', 'funding_news', 'u2', 'h2', 'Other raises', %s)",
                   (Jsonb({"body": BODY}), Jsonb({"body": "Other builds robots for farms."})))
         c.execute("INSERT INTO mentions (item_id, idx, company_id, decision) VALUES (10, 0, 1, 'kept'), (11, 0, 2, 'kept')")
+        # 한국 소스 기사 (search_korea가 찾는 것, status kr_index)
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title, status, data) VALUES "
+                  "(20, 'platum', 'kr_news', 'u3', 'h3', '클라우드핏 출시', 'kr_index', %s)", (Jsonb({"body": KR_BODY}),))
         c.execute("INSERT INTO ideas (id, source, data) VALUES (5, 'manual', '{}')")
         yield c
 
 
-DRAFT = IdeaDraft(title="t", problem="p", customer="c", approach="a", why_now="w", korea_diff="k")
+KR = KrSimilar(name="클라우드핏", what="AI 지출을 부서별로 보여 준다. 성과 측정은 없다", item_id=20,
+               evidence_quote="기업의 생성형 AI 지출을 부서별로 보여 주는 서비스")
 
 
-def _card(quote="Pelion Ventures が主導する", item_id=10, similar=(2,), kind="아이디어", draft=DRAFT):
+def _card(quote="Pelion Ventures が主導する", item_id=10, similar=(2,), kind="아이디어", kr=(KR,),
+          kr_diff="한국은 지출만 보고 성과는 안 본다", note="n"):
     return ExploreOutput(
         action="카드", card_kind=kind, reason="r",
-        novelty=Novelty(similar_in_ledger=list(similar), kr_exists="없음", note="n"),
-        insights=[Insight(kind="옮기기", text="t", item_id=item_id, evidence_quote=quote)],
-        idea_draft=draft)
+        novelty=Novelty(similar_in_ledger=list(similar), kr_similar=list(kr), kr_diff=kr_diff, note=note),
+        insights=[Insight(kind="옮기기", text="t", item_id=item_id, evidence_quote=quote)])
 
 
 def test_explore_card(conn):
@@ -55,12 +60,43 @@ def test_explore_card(conn):
 
 
 def test_explore_card_kinds(conn):
-    # 사업 카드도 초안이 있어야 하고, 혁신 카드는 초안 없이 참고용으로만 낸다 (DESIGN §2 ①)
-    assert judge.judge_explore(conn, _card(kind="사업"), 1).passed
-    assert "초안이 없음" in judge.judge_explore(conn, _card(kind="사업", draft=None), 1).summary()
-    assert judge.judge_explore(conn, _card(kind="혁신", draft=None), 1).passed
-    assert not judge.judge_explore(conn, _card(kind="혁신"), 1).passed
+    # 세 종류 모두 같은 카드 (2026-12-13 저녁: 내 아이디어 초안 없음). 종류는 꼭 있다 (DESIGN §2 ①)
+    for kind in ("아이디어", "사업", "혁신"):
+        assert judge.judge_explore(conn, _card(kind=kind), 1).passed
     assert "카드 종류" in judge.judge_explore(conn, _card(kind=None), 1).summary()
+    assert "idea_draft" not in ExploreOutput.model_json_schema()["properties"]
+
+
+def test_explore_korea_compare(conn):
+    """한국 비교 (DESIGN §2 ① "한국 비교", 2026-12-13 저녁): 한국 기사 인용 대조, 차별점 필수, 빈 목록은 검색 기록."""
+    ok = judge.judge_explore(conn, _card(), 1)
+    assert ok.passed and not ok.warnings
+    bad_quote = KR.model_copy(update={"evidence_quote": "클라우드핏이 1위 업체다"})
+    assert "인용이 기사 20 원문에 없음" in judge.judge_explore(conn, _card(kr=(bad_quote,)), 1).summary()
+    not_kr = KR.model_copy(update={"item_id": 10, "evidence_quote": "Pelion Ventures が主導する"})
+    assert "한국 소스 기사가 아님" in judge.judge_explore(conn, _card(kr=(not_kr,)), 1).summary()
+    assert "item_id 99 없음" in judge.judge_explore(conn, _card(kr=(KR.model_copy(update={"item_id": 99}),)), 1).summary()
+    assert "비었음" in judge.judge_explore(conn, _card(kr=(KR.model_copy(update={"what": " "}),)), 1).summary()
+    r = judge.judge_explore(conn, _card(kr=(KR.model_copy(update={"name": "CloudFit"}),)), 1)
+    assert r.passed and any("그대로 보이지 않음" in w for w in r.warnings)        # 표기 차이는 경고만
+    assert "kr_diff" in judge.judge_explore(conn, _card(kr_diff=" "), 1).summary()  # 카드면 차별점 필수
+
+    # 비슷한 곳이 비면: 이 실행에서 search_korea를 부른 기록이 있어야 한다
+    conn.execute("INSERT INTO events (id, kind, company_id) VALUES (3, 'explore', 1)")
+    conn.execute("INSERT INTO agent_runs (id, event_id, data) VALUES (30, 3, %s), (31, 3, %s)",
+                 (Jsonb({"tool_calls": [{"name": "get_company", "args": {}}]}),
+                  Jsonb({"tool_calls": [{"name": "search_korea", "args": {"query": "AI 지출"}}]})))
+    empty = _card(kr=(), note="한국: 찾지 못함 (검색어: AI 지출, AI 비용)")
+    r = judge.judge_explore(conn, empty, 1, exclude_run_id=30, run_id=30)
+    assert not r.passed and "search_korea" in r.summary()
+    r = judge.judge_explore(conn, empty, 1, exclude_run_id=31, run_id=31)
+    assert r.passed and not r.warnings
+    r = judge.judge_explore(conn, _card(kr=(), note="n"), 1, exclude_run_id=31, run_id=31)
+    assert r.passed and any("찾지 못함" in w for w in r.warnings)
+    # 침묵은 한국 칸을 비워도 된다
+    silent = ExploreOutput(action="침묵", reason="흔함",
+                           novelty=Novelty(similar_in_ledger=[], kr_similar=[], kr_diff="", note=""), insights=[])
+    assert judge.judge_explore(conn, silent, 1, run_id=30).passed
 
 
 def test_explore_existing_card_is_update_and_skip_blocks(conn):
@@ -181,15 +217,24 @@ def test_check_ref(conn):
 
 
 def test_proposal_checks_live_in_judge(conn):
-    # 카드가 아닌 propose_idea, 이 작업에서 승인하지 않는 도구는 거절한다 (메모는 최종 출력으로 검사한다)
+    # 카드가 아닌 propose_card, 이 작업에서 승인하지 않는 도구는 거절한다 (메모는 최종 출력으로 검사한다)
+    kind, r = judge.judge_proposal(conn, "propose_card", {"card": _card().model_dump()}, company_id=1,
+                                   idea_id=None, run_id=999)
+    assert kind == "card" and r.passed
+    for k in ("사업", "혁신"):   # 세 종류 모두 propose_card로 확정한다 (2026-12-13 저녁)
+        assert judge.judge_proposal(conn, "propose_card", {"card": _card(kind=k).model_dump()}, company_id=1,
+                                    idea_id=None, run_id=999)[1].passed
+    # 한국 비교 검사도 제안 단계에서 건다 (비슷한 곳이 비었는데 검색 기록 없음)
+    assert "search_korea" in judge.judge_proposal(conn, "propose_card", {"card": _card(kr=()).model_dump()},
+                                                  company_id=1, idea_id=None, run_id=999)[1].summary()
+    silent = _card().model_copy(update={"action": "침묵"})
+    assert "카드일 때만" in judge.judge_proposal(conn, "propose_card", {"card": silent.model_dump()}, company_id=1,
+                                                idea_id=None, run_id=999)[1].summary()
+    assert "형식 오류" in judge.judge_proposal(conn, "propose_card", {"card": {"x": 1}}, company_id=1,
+                                              idea_id=None, run_id=999)[1].summary()
     kind, r = judge.judge_proposal(conn, "propose_idea", {"card": _card().model_dump()}, company_id=1,
                                    idea_id=None, run_id=999)
-    assert kind == "idea" and r.passed
-    silent = _card().model_copy(update={"action": "침묵"})
-    assert "카드일 때만" in judge.judge_proposal(conn, "propose_idea", {"card": silent.model_dump()}, company_id=1,
-                                                idea_id=None, run_id=999)[1].summary()
-    assert "형식 오류" in judge.judge_proposal(conn, "propose_idea", {"card": {"x": 1}}, company_id=1,
-                                              idea_id=None, run_id=999)[1].summary()
+    assert not r.passed                                                      # 없앤 도구
     kind, r = judge.judge_proposal(conn, "delete_file", {}, company_id=1, idea_id=None, run_id=999)
     assert kind == "memory" and not r.passed
 
@@ -198,10 +243,12 @@ def test_card_final_needs_approved_proposal(conn):
     r = judge.JudgeResult()
     judge.check_card_final(r, _card(), had_proposal=False)
     assert not r.passed
-    for card, had in ((_card(), True), (_card(kind="혁신", draft=None), False)):
-        r = judge.JudgeResult()
-        judge.check_card_final(r, card, had_proposal=had)
-        assert r.passed
+    r = judge.JudgeResult()
+    judge.check_card_final(r, _card(), had_proposal=True)
+    assert r.passed
+    r = judge.JudgeResult()   # 혁신 카드도 승인 제안을 거친다 (2026-12-13 저녁)
+    judge.check_card_final(r, _card(kind="혁신"), had_proposal=False)
+    assert not r.passed and "propose_card" in r.summary()
 
 
 def test_memory_write_is_one_rule_line(conn):

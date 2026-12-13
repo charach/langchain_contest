@@ -6,7 +6,7 @@
 <header class="ph ruled">
   <div class="ph-text">
     <h1>실행 <span class="mono" style="font-weight: 500">#{{ run.id }}</span> · {{ TASK_LABEL.get(run.task, run.task) }}
-      {% if run.company %}<span class="muted"> · {% if run.task == 'explore' %}<a href="/?run={{ run.id }}">{{ run.company }}</a>{% else %}{{ run.company }}{% endif %}</span>{% endif %}
+      {% if run.company %}<span class="muted"> · {% if run.task == 'explore' %}<a href="/?run={{ run.id }}">{{ run.company }}</a>{% elif run.task == 'techcheck' %}<a href="/companies?q={{ run.company | urlencode }}">{{ run.company }}</a>{% else %}{{ run.company }}{% endif %}</span>{% endif %}
     </h1>
     <p class="sub chips">{{ ui.action_badge(run.action) }} {{ ui.verdict(run.verdict) }}
       {% if run.idea_title %}<a href="/ideas/{{ run.idea_id }}">{{ run.idea_title | truncate(50) }}</a> ·{% endif %}
@@ -27,6 +27,14 @@
     {% if run.idea_id and run.task != 'explore' %}<p><a href="/ideas/{{ run.idea_id }}?view=trace&amp;run={{ run.id }}">내 아이디어 화면에서 추론 과정 보기 →</a></p>{% endif %}
   </section>
 </div>
+
+{% if run.task == 'techcheck' and data.output %}
+<section class="panel pad" id="techcheck">
+  <div class="sec-head"><h2 class="sec-h">회사 기술 조사</h2>{{ ui.verdict(data.output.verdict) }}</div>
+  <p class="prose">{{ data.output.why }}</p>
+  {{ ui.techcheck_body(data.output, items or {}, web_titles or {}) }}
+</section>
+{% endif %}
 
 {% if data.output %}
 <details class="more" id="output">

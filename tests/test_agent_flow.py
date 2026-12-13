@@ -1,6 +1,6 @@
 """탐색 에이전트 흐름을 가짜 모델로 돌린다 (네트워크·키 없음).
 
-서버 검증 실패 → 자동 거절 → 다시 제안 → 승인 대기 → 승인 → 아이디어 등록 → 최종 출력·judge·비용 기록.
+서버 검증 실패 → 자동 거절 → 다시 제안 → 승인 대기 → 승인 → 카드 확정(내 아이디어는 만들지 않는다) → 최종 출력·judge·비용 기록.
 기본(자동 승인) 모드는 test_explore_auto_approve가 본다.
 """
 
@@ -19,6 +19,7 @@ from idea_radar.agent.build import infra
 from idea_radar.agent.runner import Runner
 
 BODY = "Larridin measures AI spend and outcomes for enterprise finance teams. It raised $30M."
+KR_SUMMARY = "클라우드핏이 기업의 생성형 AI 지출을 부서별로 보여 주는 서비스를 내놨다"
 SCRIPT: list[Message] = []
 PAYLOADS: list[dict] = []
 
@@ -49,13 +50,16 @@ class FakeAnthropic(ChatAnthropic):
         return Raw()
 
 
-def _card(quote):
-    return {"action": "카드", "card_kind": "아이디어", "reason": "관심 분야와 맞음",
-            "novelty": {"similar_in_ledger": [2], "kr_exists": "없음", "note": "n"},
+KR_SIMILAR = {"name": "클라우드핏", "what": "AI 지출을 부서별로 보여 준다. 성과 측정은 없다", "item_id": 20,
+              "evidence_quote": "기업의 생성형 AI 지출을 부서별로 보여 주는 서비스"}
+
+
+def _card(quote, kind="아이디어", kr=(KR_SIMILAR,)):
+    return {"action": "카드", "card_kind": kind, "reason": "관심 분야와 맞음",
+            "novelty": {"similar_in_ledger": [2], "kr_similar": list(kr), "kr_diff": "한국은 지출만 보고 성과는 안 본다",
+                        "note": "n"},
             "insights": [{"kind": "옮기기", "text": "t", "item_id": 10, "evidence_quote": quote}],
-            "related_ideas": [],
-            "idea_draft": {"title": "AI 비용 대시보드", "problem": "p", "customer": "c", "approach": "a",
-                           "why_now": "w", "korea_diff": "k"}}
+            "related_ideas": []}
 
 
 @pytest.fixture
@@ -74,6 +78,9 @@ def setup(temp_dsn, monkeypatch):
         c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title, data) VALUES "
                   "(10, 'bridge', 'funding_news', 'u1', 'h1', 'Larridin raises', %s)", (Jsonb({"body": BODY}),))
         c.execute("INSERT INTO mentions (item_id, idx, company_id, decision) VALUES (10, 0, 1, 'kept')")
+        c.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title, summary, status, published_at) "
+                  "VALUES (20, 'platum', 'kr_news', 'u20', 'h20', '클라우드핏 출시', %s, 'kr_index', now())",
+                  (KR_SUMMARY,))
     settings = config.load()
     settings["agent"]["auto_approve"] = False   # 아래 테스트는 사람 승인 모드. 자동 승인은 따로 본다
     with infra(settings) as inf:
@@ -84,8 +91,8 @@ def test_explore_judge_retry_then_approve(setup):
     settings, inf, dsn = setup
     SCRIPT[:] = [
         _tool("get_company", {"company_id": 1}),
-        _tool("propose_idea", {"card": _card("Sequoia led the round for Larridin")}),   # 원문에 없는 인용
-        _tool("propose_idea", {"card": _card("measures AI spend and outcomes")}),
+        _tool("propose_card", {"card": _card("Sequoia led the round for Larridin")}),   # 원문에 없는 인용
+        _tool("propose_card", {"card": _card("measures AI spend and outcomes")}),
     ]
     runner = Runner(settings, inf)
     run_id = runner.start_explore(1)
@@ -95,7 +102,7 @@ def test_explore_judge_retry_then_approve(setup):
                          (run_id,)).fetchall()
         action, tool_calls = c.execute("SELECT action, data->'tool_calls' FROM agent_runs WHERE id = %s",
                                        (run_id,)).fetchone()
-    assert [(a[1], a[2]) for a in acts] == [("idea", "rejected"), ("idea", "proposed")]
+    assert [(a[1], a[2]) for a in acts] == [("card", "rejected"), ("card", "proposed")]
     assert "원문에 없음" in acts[0][3]["auto_decision"]["message"]
     assert action == "proposal"
     assert tool_calls[0]["name"] == "get_company"
@@ -104,25 +111,26 @@ def test_explore_judge_retry_then_approve(setup):
     assert "trust=\\\"untrusted\\\"" in sent or 'trust="untrusted"' in sent
     # 자동 거절 사유가 모델에 전달됐다
     assert "검증 실패" in json.dumps(PAYLOADS[2]["messages"], ensure_ascii=False)
-    # 도구 목록: delete·execute·task 없음, 계획 도구 없음
+    # 도구 목록: delete·execute·task 없음, 계획 도구 없음, 예전 propose_idea 없음
     names = {t.get("name") for t in PAYLOADS[0]["tools"]}
-    assert {"get_company", "propose_idea", "read_file"} <= names
-    assert not names & {"delete", "execute", "task", "write_todos"}
+    assert {"get_company", "propose_card", "search_korea", "read_file"} <= names
+    assert not names & {"delete", "execute", "task", "write_todos", "propose_idea", "web_search"}
     assert PAYLOADS[0]["output_config"]["format"]["type"] == "json_schema"
     assert "tool_choice" not in PAYLOADS[0]
-    # propose_idea의 인자는 카드만 받는다 (보류 실행에서 propose_idea(보류)가 나온 것, 2026-12-13)
-    schema = next(t for t in PAYLOADS[0]["tools"] if t.get("name") == "propose_idea")["input_schema"]
+    # 출력 스키마: 내 아이디어 초안 없음, 한국 비교 칸 (2026-12-13 저녁)
+    out_schema = json.dumps(PAYLOADS[0]["output_config"]["format"]["schema"], ensure_ascii=False)
+    assert "idea_draft" not in out_schema and "kr_similar" in out_schema and "kr_diff" in out_schema
+    # propose_card의 인자는 카드만 받는다 (보류 실행에서 propose_idea(보류)가 나온 것, 2026-12-13)
+    schema = next(t for t in PAYLOADS[0]["tools"] if t.get("name") == "propose_card")["input_schema"]
     card = schema["properties"]["card"]
     card = schema.get("$defs", {}).get(card["$ref"].rsplit("/", 1)[-1], card) if "$ref" in card else card
     action = card["properties"]["action"]
     assert action.get("enum", [action.get("const")]) == ["카드"]
-    assert "침묵·보류·혁신 카드는 도구를 부르지 않고" in json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
-    # 미리 검증: 승인 전에 비활성 후보와 검증 이벤트가 생긴다
+    assert "korea-compare" in json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
+    # 승인 전에는 아이디어·기술 조사 이벤트를 만들지 않는다 (미리 검증 없앰)
     with psycopg.connect(dsn) as c:
-        cand = c.execute("SELECT id, active, data->>'candidate' FROM ideas").fetchall()
-        ev = c.execute("SELECT kind, idea_id, status, data->>'trigger' FROM events WHERE kind = 'validate'").fetchall()
-    assert [(r[1], r[2]) for r in cand] == [(False, "true")]
-    assert ev == [("validate", cand[0][0], "pending", "pre_validate")]
+        assert c.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0] == 0
 
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(_card("measures AI spend and outcomes"),
                                                            ensure_ascii=False)}])]
@@ -130,24 +138,56 @@ def test_explore_judge_retry_then_approve(setup):
     with psycopg.connect(dsn) as c:
         action, cost, data = c.execute("SELECT action, cost_usd, data FROM agent_runs WHERE id = %s",
                                        (run_id,)).fetchone()
-        ideas = c.execute("SELECT source, data->>'title' FROM ideas").fetchall()
         status = c.execute("SELECT status FROM agent_actions WHERE id = %s", (acts[1][0],)).fetchone()[0]
-    assert ideas == [("agent", "AI 비용 대시보드")]
+        assert c.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0          # 카드만 확정, 내 아이디어 없음
+        assert c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0] == 0
+        tc = c.execute("SELECT company_id, data->>'trigger' FROM events WHERE kind = 'techcheck'").fetchall()
     assert status == "approved"
-    with psycopg.connect(dsn) as c:   # 후보가 활성화되고, 고치지 않았으니 검증 이벤트는 그대로 1건
-        assert c.execute("SELECT active, data->>'candidate' FROM ideas").fetchall() == [(True, "false")]
-        assert c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0] == 1
     assert action == "card" and data["judge"]["passed"]
+    assert data["output"]["novelty"]["kr_similar"][0]["name"] == "클라우드핏"
+    assert tc == [(1, "card")]                       # 사람이 승인한 카드도 회사 기술 조사를 건다
+    assert "카드가 확정됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
     assert len(data["invocations"]) == 3 and float(cost) > 0
 
 
+def test_explore_human_reject_goes_silent_and_to_history(setup):
+    """사람 승인 모드에서 카드를 거절하면 사유가 에이전트에 가고(침묵으로 끝), 이력·취향 정리에 남는다."""
+    settings, inf, dsn = setup
+    from idea_radar import ledger, prefs
+    SCRIPT[:] = [_tool("propose_card", {"card": _card("measures AI spend and outcomes", kind="혁신")})]
+    runner = Runner(settings, inf)
+    run_id = runner.start_explore(1)
+    with psycopg.connect(dsn) as c:
+        aid, kind, status = c.execute("SELECT id, kind, status FROM agent_actions WHERE run_id = %s",
+                                      (run_id,)).fetchone()
+    assert (kind, status) == ("card", "proposed")     # 혁신 카드도 승인 도구를 거친다 (2026-12-13 저녁)
+    silent = {**_card("measures AI spend and outcomes"), "action": "침묵", "card_kind": None,
+              "reason": "사용자가 하드웨어라 거절함", "insights": [],
+              "novelty": {"similar_in_ledger": [], "kr_similar": [], "kr_diff": "", "note": ""}}
+    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(silent, ensure_ascii=False)}])]
+    runner.decide(aid, {"type": "reject", "message": "하드웨어라 맞지 않음"})
+    assert "하드웨어라 맞지 않음" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
+    with psycopg.connect(dsn) as c:
+        status, msg = c.execute("SELECT status, data->'decision'->>'message' FROM agent_actions WHERE id = %s",
+                                (aid,)).fetchone()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+        assert c.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM events WHERE kind = 'techcheck'").fetchone()[0] == 0
+        hist = ledger.get_history(c)
+        reasons = prefs.reasons(c)
+    assert status == "rejected" and msg == "하드웨어라 맞지 않음" and action == "silent"
+    assert hist["rejected_proposals"][0]["title"] == "Larridin"
+    assert hist["rejected_proposals"][0]["reason"] == "하드웨어라 맞지 않음"
+    assert any("하드웨어라 맞지 않음" in json.dumps(r, ensure_ascii=False, default=str) for r in reasons)
+
+
 def test_explore_auto_approve(setup):
-    """기본 모드: judge를 통과한 제안은 서버가 자동 승인하고 같은 실행에서 끝까지 간다."""
+    """기본 모드: judge를 통과한 제안은 서버가 자동 승인하고 같은 실행에서 끝까지 간다. 내 아이디어는 만들지 않는다."""
     settings, inf, dsn = setup
     settings["agent"]["auto_approve"] = True
     SCRIPT[:] = [
-        _tool("propose_idea", {"card": _card("Sequoia led the round for Larridin")}),   # 원문에 없는 인용 → 자동 거절
-        _tool("propose_idea", {"card": _card("measures AI spend and outcomes")}),      # 통과 → 자동 승인
+        _tool("propose_card", {"card": _card("Sequoia led the round for Larridin")}),   # 원문에 없는 인용 → 자동 거절
+        _tool("propose_card", {"card": _card("measures AI spend and outcomes")}),      # 통과 → 자동 승인
         _msg([{"type": "text", "text": json.dumps(_card("measures AI spend and outcomes"), ensure_ascii=False)}]),
     ]
     run_id = Runner(settings, inf).start_explore(1)
@@ -155,24 +195,44 @@ def test_explore_auto_approve(setup):
         acts = c.execute("SELECT kind, status, data->'auto_decision'->>'type' FROM agent_actions "
                          "WHERE run_id = %s ORDER BY id", (run_id,)).fetchall()
         action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
-        ideas = c.execute("SELECT source, active, data->>'candidate', data->>'title' FROM ideas").fetchall()
-        ev = c.execute("SELECT count(*) FROM events WHERE kind = 'validate' AND status = 'pending'").fetchone()[0]
+        n_ideas = c.execute("SELECT count(*) FROM ideas").fetchone()[0]
+        ev = c.execute("SELECT count(*) FROM events WHERE kind = 'validate'").fetchone()[0]
         proposed = c.execute("SELECT count(*) FROM agent_actions WHERE status = 'proposed'").fetchone()[0]
-    assert acts == [("idea", "rejected", "reject"), ("idea", "approved", "approve")]
+    assert acts == [("card", "rejected", "reject"), ("card", "approved", "approve")]
     assert action == "card" and proposed == 0
-    assert ideas == [("agent", True, "false", "AI 비용 대시보드")]   # 바로 내 아이디어가 된다
-    assert ev == 1                                                    # 검증은 한 번만 대기에 들어간다
-    assert "자동 승인되어 내 아이디어로 등록됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
+    assert n_ideas == 0 and ev == 0
+    assert "자동 승인되어 카드가 확정됨" in json.dumps(PAYLOADS[-1]["messages"], ensure_ascii=False)
+
+
+def test_explore_korea_empty_needs_search(setup):
+    """한국에서 비슷한 곳이 비면 이 실행에서 search_korea를 부른 기록이 있어야 한다 (2026-12-13 저녁)."""
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    empty = _card("measures AI spend and outcomes", kr=())
+    empty["novelty"]["note"] = "한국: 찾지 못함 (검색어: AI 지출)"
+    SCRIPT[:] = [
+        _tool("propose_card", {"card": empty}),                                  # 검색 기록 없음 → 자동 거절
+        _tool("search_korea", {"query": "AI 성과 측정"}),
+        _tool("propose_card", {"card": empty}),                                  # 검색했으니 통과
+        _msg([{"type": "text", "text": json.dumps(empty, ensure_ascii=False)}]),
+    ]
+    run_id = Runner(settings, inf).start_explore(1)
+    with psycopg.connect(dsn) as c:
+        acts = c.execute("SELECT status, data->'auto_decision'->>'message' FROM agent_actions WHERE run_id = %s "
+                         "ORDER BY id", (run_id,)).fetchall()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+    assert acts[0][0] == "rejected" and "search_korea" in acts[0][1]
+    assert acts[1][0] == "approved" and action == "card"
 
 
 def test_explore_silent_proposal_is_rejected_and_run_stays_silent(setup):
-    """침묵 판단을 propose_idea로 내면 서버가 거절하고, 실행 결과는 최종 출력(침묵)을 따른다 (2026-12-12 버그)."""
+    """침묵 판단을 propose_card로 내면 서버가 거절하고, 실행 결과는 최종 출력(침묵)을 따른다 (2026-12-12 버그)."""
     settings, inf, dsn = setup
     settings["agent"]["auto_approve"] = True
     silent = {**_card("measures AI spend and outcomes"), "action": "침묵", "card_kind": None,
-              "reason": "관심 없음", "insights": [], "idea_draft": None}
+              "reason": "관심 없음", "insights": []}
     SCRIPT[:] = [
-        _tool("propose_idea", {"card": silent}),
+        _tool("propose_card", {"card": silent}),
         _msg([{"type": "text", "text": json.dumps(silent, ensure_ascii=False)}]),
     ]
     run_id = Runner(settings, inf).start_explore(1)
@@ -398,3 +458,108 @@ def test_chat_model_drops_thinking_bound_to_old_tools():
     m = build.chat_model(config.load(), "validate")
     assert m.thinking["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
     assert build.THINKING_BINDING_BETA in m.betas
+
+
+# ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
+
+TC_FIELDS = {"claim", "claim_evidence", "elements", "verdict", "why", "hardest", "unverified"}
+
+
+def _tc(quote="measures AI spend and outcomes", verdict="가능", web=True):
+    """회사 기술 조사 출력. 주장 인용은 회사 1의 기사(item 10) 원문에 있어야 한다."""
+    ev = [{"kind": "web", "ref_id": "https://example.com/a", "quote": "아무 문장"}] if web else []
+    return {"claim": "AI 지출과 성과를 함께 잰다", "claim_evidence": [{"kind": "ledger", "ref_id": "10", "quote": quote}],
+            "elements": [{"element": "청구서에서 AI 비용 모으기", "state": "공개 청구 API로 모을 수 있다", "evidence": ev}],
+            "verdict": verdict, "why": "비용 집계는 공개 API로 되지만 성과 연결은 회사마다 다르다",
+            "hardest": "성과 지표와 비용을 잇는 것", "unverified": ["회사 내부 기술은 보지 못함"]}
+
+
+def test_techcheck_queued_by_card_then_runs(setup):
+    """카드가 나오면 그 회사에 회사 기술 조사 이벤트가 생기고(회사당 한 번), 에이전트 이벤트 단계가 돌린다.
+    검증 실패(원문에 없는 주장 인용) → 같은 thread에 사유 → 고친 결과 → 자동 승인으로 회사에 저장."""
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    settings.secrets.pop("KIPRIS_SERVICE_KEY", None)
+    from idea_radar import events
+    card = _card("measures AI spend and outcomes")
+    SCRIPT[:] = [_tool("propose_card", {"card": card}),
+                 _msg([{"type": "text", "text": json.dumps(card, ensure_ascii=False)}])]
+    runner = Runner(settings, inf)
+    runner.start_explore(1)
+    with psycopg.connect(dsn, autocommit=True) as c:
+        assert c.execute("SELECT company_id, status, data->>'trigger' FROM events WHERE kind = 'techcheck'"
+                         ).fetchall() == [(1, "pending", "card")]
+        assert events.queue_techcheck(c) == []          # 회사당 한 번 (채우기 단계도 다시 넣지 않는다)
+
+    PAYLOADS.clear()
+    web_msg = _msg([
+        {"type": "thinking", "thinking": "요약", "signature": "sig"},
+        {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "ai spend api"}},
+        {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+         "content": [{"type": "web_search_result", "url": "https://example.com/a", "title": "A",
+                      "encrypted_content": "x", "page_age": None}]},
+        {"type": "tool_use", "id": "toolu_s", "name": "search_startups", "input": {"query": "AI spend"}}], "tool_use")
+    SCRIPT[:] = [web_msg,
+                 _msg([{"type": "text", "text": json.dumps(_tc("Sequoia led the round"), ensure_ascii=False)}]),
+                 _msg([{"type": "text", "text": json.dumps(_tc(), ensure_ascii=False)}])]
+    with psycopg.connect(dsn, autocommit=True) as c:
+        st = events.run_pending(runner, c, kinds=("techcheck",))
+    assert st.done and not st.failed and not SCRIPT
+    with psycopg.connect(dsn) as c:
+        run_id, action, verdict, data = c.execute(
+            "SELECT r.id, r.action, r.verdict, r.data FROM agent_runs r JOIN events e ON e.id = r.event_id "
+            "WHERE e.kind = 'techcheck'").fetchone()
+        acts = c.execute("SELECT kind, status, data->'auto_decision'->>'type' FROM agent_actions WHERE run_id = %s "
+                         "ORDER BY id", (run_id,)).fetchall()
+        saved = c.execute("SELECT data->'techcheck' FROM companies WHERE id = 1").fetchone()[0]
+        status = c.execute("SELECT status FROM events WHERE kind = 'techcheck'").fetchone()[0]
+    assert acts == [("techcheck", "rejected", "reject"), ("techcheck", "approved", "approve")]
+    assert action == "memo" and verdict == "가능" and status == "done"
+    assert saved["verdict"] == "가능" and saved["run_id"] == run_id and saved["hardest"]
+    assert data["judge"]["passed"] and data["judge"]["web_evidence"] == 1
+    assert "서버 검증 실패" in json.dumps(PAYLOADS[2]["messages"][-1], ensure_ascii=False)
+    # 도구: 회사·장부·논문·웹만. 내 아이디어·프로필·승인 도구·계획·반론 없음, 키가 없으면 특허도 없다
+    names = {t.get("name") for t in PAYLOADS[0]["tools"]}
+    assert {"get_company", "search_startups", "search_papers", "get_paper", "web_search"} <= names
+    assert not names & {"get_idea", "get_my_profile", "propose_card", "task", "write_todos", "search_korea",
+                        "get_history", "search_patents", "get_patent"}
+    first = json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
+    assert "회사 기술 조사 이벤트" in first and "[get_company 1]" in first and "source_data" in first
+    assert "KIPRIS 키 없음" in first
+    # 출력 스키마: 칸 7개, 전부 필수 (기술 메모 스키마와 따로)
+    fmt = PAYLOADS[0]["output_config"]["format"]
+    assert fmt["type"] == "json_schema" and set(fmt["schema"]["properties"]) == TC_FIELDS
+    assert set(fmt["schema"].get("required") or []) == TC_FIELDS
+
+
+def test_techcheck_skip_and_human_approval(setup):
+    """건너뜀은 침묵으로 남는다. 사람 승인 모드면 승인 대기로 두고, 승인하면 (에이전트 재개 없이) 저장한다."""
+    settings, inf, dsn = setup                     # 사람 승인 모드
+    skip = {"claim": "AI 지출 대시보드", "claim_evidence": [], "elements": [], "verdict": "건너뜀",
+            "why": "흔한 집계·보고서 웹 앱", "hardest": "", "unverified": []}
+    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(skip, ensure_ascii=False)}])]
+    runner = Runner(settings, inf)
+    run_id = runner.start_techcheck(1)
+    with psycopg.connect(dsn) as c:
+        aid, status = c.execute("SELECT id, status FROM agent_actions WHERE run_id = %s AND kind = 'techcheck'",
+                                (run_id,)).fetchone()
+        action = c.execute("SELECT action FROM agent_runs WHERE id = %s", (run_id,)).fetchone()[0]
+        assert c.execute("SELECT data ? 'techcheck' FROM companies WHERE id = 1").fetchone()[0] is False
+    assert status == "proposed" and action == "proposal"
+    runner.decide(aid, {"type": "approve"})          # 모델을 다시 부르지 않는다 (SCRIPT가 비어 있다)
+    with psycopg.connect(dsn) as c:
+        saved = c.execute("SELECT data->'techcheck'->>'verdict' FROM companies WHERE id = 1").fetchone()[0]
+        action, verdict = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
+    assert saved == "건너뜀" and action == "silent" and verdict == "건너뜀"
+
+
+def test_techcheck_off_does_not_queue(setup):
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    settings["agent"]["techcheck"] = {"on_card": False}
+    card = _card("measures AI spend and outcomes")
+    SCRIPT[:] = [_tool("propose_card", {"card": card}),
+                 _msg([{"type": "text", "text": json.dumps(card, ensure_ascii=False)}])]
+    Runner(settings, inf).start_explore(1)
+    with psycopg.connect(dsn) as c:
+        assert c.execute("SELECT count(*) FROM events WHERE kind = 'techcheck'").fetchone()[0] == 0
