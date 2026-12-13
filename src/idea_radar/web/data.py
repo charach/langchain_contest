@@ -11,20 +11,21 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .. import countries, fmt, judge, ledger
-from .. import analysis as idea_analysis_mod   # 이 모듈의 analysis() 화면 함수와 이름이 겹친다
 
 ACTION_LABEL = {
     "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
     "memo_patch": "메모 변경", "judge_failed": "검증 실패", "error": "오류", None: "진행 중",
 }
-TASK_LABEL = {"explore": "탐색", "validate": "검증", "watch": "감시"}
-ACTION_KIND_LABEL = {"idea": "아이디어 후보", "memo": "검증 메모", "memo_patch": "메모 변경", "memory": "취향 메모"}
+TASK_LABEL = {"explore": "탐색", "validate": "기술 조사", "watch": "감시"}   # watch는 2026-12-13 전 감시 에이전트 실행
+ACTION_KIND_LABEL = {"idea": "아이디어 후보", "memo": "기술 메모", "memo_patch": "메모 변경", "memory": "취향 메모"}
 STATUS_LABEL = {"proposed": "승인 대기", "approved": "승인함", "edited": "고쳐서 승인함", "rejected": "거절함",
                 "done": "반영됨"}
 IDEA_FIELDS = [("title", "제목"), ("problem", "문제"), ("customer", "고객"), ("approach", "방식"),
                ("why_now", "왜 지금"), ("korea_diff", "한국에서의 차별점")]
 QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")   # 카드가 안 된 실행 결과
-VERDICT_CLASS = {"해볼 만함": "go", "조건부": "cond", "접기 권장": "stop"}   # 판정 → CSS 이름
+# 결론 → CSS 이름. 기술 메모(2026-12-13)와 예전 시장 판정(기록에만 남음)
+VERDICT_CLASS = {"3개월 가능": "go", "3개월 어려움": "stop", "건너뜀": "none",
+                 "해볼 만함": "go", "조건부": "cond", "접기 권장": "stop"}
 
 
 def _cur(conn: psycopg.Connection):
@@ -62,7 +63,7 @@ def companies_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
                c.data->>'rec_reason' AS rec_reason, c.data->>'kr_reason' AS kr_reason,
                c.data->'profile'->'product'->>'text' AS product, c.data->'signals' AS signals,
                c.data->'profile'->'business'->>'text' AS business, c.data->>'homepage_url' AS homepage,
-               m.data AS m
+               c.data->'kr_matches' AS kr_matches, m.data AS m
         FROM companies c
         LEFT JOIN LATERAL (
             SELECT data FROM mentions WHERE company_id = c.id AND decision = 'kept' ORDER BY id DESC LIMIT 1
@@ -77,7 +78,7 @@ def companies_by_id(conn: psycopg.Connection, ids) -> dict[int, dict]:
             "one_liner": m.get("one_liner_ko"), "category": m.get("category"), "round": fmt.round_ko(m.get("round")) or None,
             "amount_usd": m.get("amount_usd"), "award": m.get("award_prize"),
             "customer": m.get("target_customer_ko"), "investors": m.get("investors") or [],
-            "signals": r["signals"] or [],
+            "signals": r["signals"] or [], "kr_matches": r["kr_matches"] or [],
         }
     return out
 
@@ -299,7 +300,7 @@ def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str
 
 
 def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, dict]:
-    """카드 후보의 미리 검증 상태: 저장된 메모 → 승인 대기 메모 → 검증 이벤트 상태 순으로 본다."""
+    """카드 후보의 미리 기술 조사 상태: 저장된 메모 → 승인 대기 메모 → 조사 이벤트 상태 순으로 본다."""
     if not idea_ids:
         return {}
     out: dict[int, dict] = {}
@@ -318,6 +319,8 @@ def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, d
             """SELECT DISTINCT ON (idea_id) idea_id, status FROM events
                WHERE kind = 'validate' AND idea_id = ANY(%s) ORDER BY idea_id, id DESC""", (idea_ids,)):
         out[r["idea_id"]]["state"] = r["status"]
+    for v in out.values():
+        v["verdict"] = judge.memo_verdict(v["memo"])
     return out
 
 
@@ -338,9 +341,9 @@ def ideas_list(conn: psycopg.Connection) -> list[dict]:
         d = r["data"] or {}
         r["title"] = d.get("title") or f"아이디어 {r['id']}"
         r["problem"] = d.get("problem")
-        r["verdict"] = (d.get("memo") or {}).get("verdict")
-        r["updates"] = len(d.get("memo_updates") or [])
-        r["candidate"] = bool(d.get("candidate")) and not r["active"]   # 카드 후보 (승인 전 미리 검증)
+        r["verdict"] = judge.memo_verdict(d.get("memo"))
+        r["refs"] = len(d.get("refs") or [])
+        r["candidate"] = bool(d.get("candidate")) and not r["active"]   # 카드 후보 (승인 전 미리 조사)
         r["rejected"] = bool(d.get("rejected"))
     return rows
 
@@ -365,7 +368,7 @@ def idea_detail(conn: psycopg.Connection, idea_id: int) -> dict | None:
         """
         SELECT a.id, a.run_id, a.kind, a.status, a.created_at, a.decided_at, a.data
         FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
-        WHERE e.idea_id = %s AND a.kind IN ('memo', 'memo_patch') ORDER BY a.id DESC
+        WHERE e.idea_id = %s AND a.kind = 'memo' ORDER BY a.id DESC
         """, (idea_id,)).fetchall()
     pending = [p for p in proposals if p["status"] == "proposed"]
     events = _cur(conn).execute(
@@ -377,78 +380,30 @@ def idea_detail(conn: psycopg.Connection, idea_id: int) -> dict | None:
                                   if p["kind"] == "memo"] if m]
     item_ids, comp_ids = set(), set()
     for m in memos:
-        for h in m.get("hypotheses") or []:
-            item_ids |= {e.get("ref_id") for e in h.get("evidence") or [] if e.get("kind") == "ledger"}
-        for ex in m.get("existing") or []:
-            item_ids.add(ex.get("item_id"))
-            comp_ids.add(ex.get("company_id"))
-    for p in pending:
-        match = ((p["data"].get("args") or {}).get("change") or {}).get("match") or {}
-        item_ids.add(match.get("item_id"))
-        comp_ids.add(match.get("company_id"))
-    for u in data.get("memo_updates") or []:
-        comp_ids.add((u.get("match") or {}).get("company_id"))
-        item_ids.add((u.get("match") or {}).get("item_id"))
+        evs = [e for t in m.get("core_tech") or [] for e in t.get("evidence") or []]
+        evs += [e for h in m.get("hypotheses") or [] for e in h.get("evidence") or []]
+        evs += (m.get("unit_cost") or {}).get("evidence") or []
+        item_ids |= {int(e["ref_id"]) for e in evs if e.get("kind") == "ledger" and str(e.get("ref_id")).isdigit()}
+    refs = data.get("refs") or []
+    for r in refs:
+        comp_ids.add(r.get("company_id"))
+        item_ids.add(r.get("item_id"))
 
     from_card = None
     if str(data.get("from_run_id", "")).isdigit():
         from_card = _cur(conn).execute(
             "SELECT r.id AS run_id, e.company_id, c.display_name FROM agent_runs r JOIN events e ON e.id = r.event_id "
             "LEFT JOIN companies c ON c.id = e.company_id WHERE r.id = %s", (int(data["from_run_id"]),)).fetchone()
+        if from_card and from_card["company_id"]:
+            comp_ids.add(from_card["company_id"])
 
     return {
-        "analysis": idea_analysis(conn, data),
-        "idea": idea, "data": data, "memo": memo, "runs": runs, "pending": pending,
+        "idea": idea, "data": data, "memo": memo, "runs": runs, "pending": pending, "refs": refs,
         "proposals": proposals, "events": events, "from_card": from_card,
         "items": items_by_id(conn, {i for i in item_ids if i is not None}),
         "companies": companies_by_id(conn, {c for c in comp_ids if c is not None}),
         "web_titles": web_titles(conn, [r["id"] for r in runs]),
     }
-
-
-# ── 아이디어 분석 (DESIGN §2 ②-1) ──
-
-
-
-def idea_analysis(conn: psycopg.Connection, data: dict) -> dict | None:
-    """분석 줄글을 단락별 조각으로 나눈다. [C숫자]는 각주 번호(처음 나온 순서)로 바꾸고, 각주 회사 표를 만든다.
-    조각: {"text": str} 또는 {"ref": n, "company_id": id}."""
-    a = data.get("analysis")
-    if not a:
-        return None
-    order: list[int] = []
-    sections = []
-    for key, label in idea_analysis_mod.SECTIONS:
-        text = a.get(key) or ""
-        parts: list[dict] = []
-        pos = 0
-        for m in judge.CITE.finditer(text):
-            if m.start() > pos:
-                parts.append({"text": text[pos:m.start()]})
-            cid = int(m.group(1))
-            if cid not in order:
-                order.append(cid)
-            parts.append({"ref": order.index(cid) + 1, "company_id": cid})
-            pos = m.end()
-        if pos < len(text):
-            parts.append({"text": text[pos:]})
-        sections.append({"key": key, "label": label, "parts": parts})
-    rows = {r["id"]: r for r in _cur(conn).execute(
-        """
-        SELECT c.id, c.display_name, t.name AS theme, upper(coalesce(c.country, m.country, '')) AS country,
-               m.data->>'one_liner_ko' AS one_liner, i.url
-        FROM companies c
-        LEFT JOIN LATERAL (SELECT item_id, country, data FROM mentions WHERE company_id = c.id AND decision = 'kept'
-                           ORDER BY id DESC LIMIT 1) m ON true
-        LEFT JOIN items i ON i.id = m.item_id
-        LEFT JOIN themes t ON t.id = c.theme_id
-        WHERE c.id = ANY(%s)
-        """, (order,)).fetchall()} if order else {}
-    refs = []
-    for n, cid in enumerate(order, 1):
-        r = rows.get(cid) or {"id": cid, "display_name": f"회사 {cid}"}
-        refs.append({**r, "n": n, "url": ledger._url(r.get("url")) if r.get("url") else None})
-    return {**a, "sections": sections, "refs": refs, "stale": idea_analysis_mod.is_stale(data)}
 
 
 # ── 승인 대기 ──

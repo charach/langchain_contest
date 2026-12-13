@@ -19,7 +19,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import budget, judge
-from .analysis import make_client
+from .ideafields import make_client
 from .brief import _strict
 from .config import Settings
 from .pipeline import llm

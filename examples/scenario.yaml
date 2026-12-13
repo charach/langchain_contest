@@ -1,11 +1,12 @@
-# 예제 시나리오 (DESIGN §8). 실행 기록에 행동·침묵·보류·승인 거절이 모두 남게 짠다 (CONTEST 제출물).
+# 예제 시나리오 (DESIGN §8). 실행 기록에 행동·침묵·보류·승인 거절과 기술 조사·건너뜀이 모두 남게 짠다 (CONTEST 제출물).
 # company_id는 examples/ledger.json의 id, 프로필은 examples/profile.yaml이다.
 # 제안은 judge를 통과하면 서버가 자동 승인한다 (agent.auto_approve). approval 단계로 사람 승인 모드로 바꾸면
 # approve·reject 단계가 사람 대신 결정한다.
 steps:
-  # E1 행동: 작업 영상 동작 분석(제조 현장, 관심 분야) → 카드 + 내 아이디어 후보 자동 등록 + 사전 검증 대기
+  # E1 행동: 작업 영상 동작 분석(제조 현장, 관심 분야) → 카드 + 내 아이디어 후보 자동 등록 + 기술 조사 대기
   - explore: {company_id: 183}
-  # V1 검증: 그 후보의 사전 검증 → 검증 메모 (judge 통과 시 자동 저장, 감시 검색어 포함)
+  # F1 기술 조사: 그 후보를 혼자 Claude Code로 3개월 안에 만들 수 있나 → 기술 메모 (judge 통과 시 자동 저장,
+  #    핵심이 3개월 안에 되면 작업 지시서, 본문으로 감시 검색어)
   - run-events: {kinds: [validate], limit: 1}
   # E5 침묵 (개인화: 선호): 암호화폐 리서치·거래 Web3 플랫폼. 프로필 "관심 없음: 크립토"
   - explore: {company_id: 122}
@@ -18,7 +19,14 @@ steps:
   # 거절 뒤 에이전트가 취향 메모에 규칙을 더하자고 하면 사람이 승인한다 (개인화: 다음 탐색부터 이 규칙이 들어간다)
   - approve: {kinds: [memory]}
   - approval: {mode: auto}
-  # W1 감시: 메모의 한국어 감시 검색어로 장부를 찾아 겹칠 만한 회사 → 감시 에이전트가 판단한다
-  # (2026-12-12 예제 장부 252곳 기준 후보 1곳: 영상 분석만 맞는 낙상 감지 회사. 겹치지 않으면 침묵, 겹치면 메모 변경 제안)
+  # F2 건너뜀: 직접 등록한 아이디어가 흔한 기술(입력 폼·집계·PDF)뿐이면 조사하지 않고 이유를 남긴다 (침묵)
+  - idea:
+      title: AI 도입 ROI 리포트
+      problem: 중소기업이 쓰는 AI 도구의 월 구독료와 직원별 사용 시간을 엑셀로 모아 손으로 계산한다
+      customer: 직원 50명 이하 회사의 재무 담당자
+      approach: 구독료와 사용 시간을 입력 폼으로 받아 월별 ROI 표와 PDF 리포트를 만든다
+  - run-events: {kinds: [validate], limit: 1}
+  # W1 감시: 아이디어 본문에서 쓴 한국어 감시 검색어로 장부를 찾고 → Haiku 1회로 겹치는지 거른다
+  #    (같음·비슷함이고 서버 검사를 통과하면 아이디어의 참고 회사 목록에 더한다. 무관이면 이유만 남긴다)
   - match-watch: {days: 3650}
-  - run-events: {kinds: [watch], limit: 1}
+  - run-events: {kinds: [watch], limit: 3}

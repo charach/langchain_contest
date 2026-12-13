@@ -6,7 +6,7 @@ from langgraph.store.memory import InMemoryStore
 from psycopg.types.json import Jsonb
 
 from idea_radar import config, db, judge, ledger, prefs
-from test_analysis import FakeClient
+from fakeclient import FakeClient
 
 
 @pytest.fixture

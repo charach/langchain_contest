@@ -1,9 +1,9 @@
 """에이전트 이벤트: 감시 대상 고르기와 대기 이벤트 처리.
 
 - explore 이벤트는 파이프라인이 B단계 뒤에 만든다 (새 추천 회사).
-- validate 이벤트는 화면에서 아이디어를 등록·수정할 때, 그리고 카드 후보가 승인될 때 만든다.
+- validate 이벤트(기술 가능성 조사)는 화면에서 아이디어를 등록·수정할 때, 그리고 카드 후보가 승인될 때 만든다.
 - watch 이벤트는 여기서 만든다: 아이디어의 감시 검색어(watch_terms, 한국어 고객·문제 쪽)로 최근 들어온 회사의
-  한국어 칸을 찾아, 문제·방식 쪽이 맞는 것만 고른다 (LLM 없이 싸게 거르고, 진짜 겹치는지는 감시 에이전트가 판단한다).
+  한국어 칸을 찾아, 문제·방식 쪽이 맞는 것만 고른다 (LLM 없이 싸게 거르고, 진짜 겹치는지는 watch.py가 Haiku 1회로 가린다).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .budget import BudgetExceeded
 
 
 def register_manual_idea(conn: psycopg.Connection, fields: dict, via: str | None = None) -> int:
-    """직접 등록 (웹 [직접 등록]·텔레그램): manual 아이디어 + 검증 대기 이벤트. 분석은 부른 쪽이 돌린다.
+    """직접 등록 (웹 [직접 등록]·텔레그램): manual 아이디어 + 기술 조사 대기 이벤트.
     에이전트 도구가 아니라 사람이 쓰는 경로다."""
     data, reason = dict(fields), {"reason": "manual"}
     if via:
@@ -108,8 +108,9 @@ def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
                 runner.start_explore(company_id, event_id=event_id)
             elif kind == "validate":
                 runner.start_validate(idea_id, event_id=event_id)
-            else:
-                runner.start_watch(company_id, idea_id, event_id=event_id)
+            else:   # 감시: 에이전트가 아니라 Haiku 1회 거르기 (2026-12-13)
+                from . import watch
+                watch.check(conn, runner.s, event_id, runner.brief_client)
             st.done.append(event_id)
         except BudgetExceeded as e:
             st.deferred = str(e)
@@ -123,6 +124,29 @@ def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
                            'retries', coalesce((data->>'retries')::int, 0)
                                       + CASE WHEN coalesce((data->>'retries')::int, 0) < %s THEN 1 ELSE 0 END)
                    WHERE id = %s""", (retries, repr(e)[:500], retries, event_id))
+            st.failed.append((event_id, repr(e)[:200]))
+    return st
+
+
+def run_watch(conn: psycopg.Connection, settings, limit: int | None = None, client=None) -> RunStats:
+    """회차의 "감시 거르기" 단계: 대기 중인 감시 이벤트를 Haiku로 거른다 (에이전트 없음, DESIGN §2 ④).
+    예산이 모자라면 멈추고 남긴다. 실패한 이벤트는 실패로 둔다 (retry-failed로 되돌린다)."""
+    from . import watch
+
+    st = RunStats()
+    n = int(limit if limit is not None else settings["watch"].get("cycle_limit", 20))
+    rows = conn.execute("SELECT id FROM events WHERE status = 'pending' AND kind = 'watch' ORDER BY created_at, id LIMIT %s",
+                        (n,)).fetchall()
+    for (event_id,) in rows:
+        try:
+            watch.check(conn, settings, event_id, client)
+            st.done.append(event_id)
+        except BudgetExceeded as e:
+            st.deferred = str(e)
+            break
+        except Exception as e:  # noqa: BLE001
+            conn.execute("UPDATE events SET status = 'failed', data = data || jsonb_build_object('error', %s::text) "
+                         "WHERE id = %s", (repr(e)[:500], event_id))
             st.failed.append((event_id, repr(e)[:200]))
     return st
 

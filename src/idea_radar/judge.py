@@ -19,7 +19,7 @@ import psycopg
 
 from pydantic import ValidationError
 
-from .schemas import BuildBrief, ExploreOutput, ValidateOutput, WatchOutput
+from .schemas import BuildBrief, ExploreOutput, FeasibilityOutput, WatchCheck
 
 MIN_QUOTE_CHARS = 8
 _QUOTES = str.maketrans({"“": '"', "”": '"', "„": '"', "«": '"', "»": '"', "「": '"', "」": '"', "『": '"',
@@ -323,18 +323,6 @@ def judge_proposal(conn: psycopg.Connection, tool: str, args: dict, *, company_i
         if card.action != "카드":   # 침묵·보류를 제안 도구로 내면 카드로 기록되던 문제 (2026-12-12)
             res.fail(f"propose_idea는 카드일 때만 부른다 ({card.action}이면 최종 출력으로 낸다)")
         return kind, res
-    if tool == "propose_memo_update":
-        kind = "memo_patch"
-        try:
-            change = WatchOutput.model_validate(args.get("change"))
-        except ValidationError as e:
-            return kind, _invalid("변경점", e)
-        res = judge_watch(conn, change, company_id, idea_id)
-        if change.action != "제안":   # 침묵을 제안 도구로 내면 빈 변경이 메모에 붙고 실행이 메모 갱신으로 기록됐다 (2026-12-12 재생)
-            res.fail("propose_memo_update는 제안일 때만 부른다 (침묵이면 도구 없이 최종 출력으로 낸다)")
-        if args.get("idea_id") != idea_id:
-            res.fail(f"이 감시의 아이디어는 idea_id={idea_id}다")
-        return kind, res
     if tool in ("write_file", "edit_file"):
         return "memory", judge_memory(conn, tool, args, run_id)
     res = JudgeResult()
@@ -348,137 +336,153 @@ def _invalid(what: str, e: ValidationError) -> JudgeResult:
     return res
 
 
-# ── 검증 ──
+# ── 기술 가능성 조사 (DESIGN §2 ③, 2026-12-13) ──
 
-def judge_validate(conn: psycopg.Connection, out: ValidateOutput, run_id: int | None) -> JudgeResult:
+HYPOTHESES = ("H5", "H7", "H8")
+REQUIRED_HYPOTHESES = ("H5", "H8")
+NO_PATENT_NOTE = "확인 안 함"
+
+
+def _url_key(url: str) -> str:
+    """링크 비교용: 앞뒤 공백·끝의 / 와 #조각을 뗀다."""
+    return (url or "").strip().split("#")[0].rstrip("/")
+
+
+def link_seen(conn: psycopg.Connection, run_id: int | None, url: str) -> bool:
+    """링크가 이 실행의 웹 검색 결과나 논문·특허 조회 기록에 있는가 (지어낸 링크를 막는다)."""
+    key = _url_key(url)
+    if not key:
+        return False
+    if run_id is not None and conn.execute(
+            "SELECT 1 FROM web_evidence WHERE run_id = %s AND rtrim(split_part(url, '#', 1), '/') = %s LIMIT 1",
+            (run_id, key)).fetchone():
+        return True
+    return conn.execute("SELECT 1 FROM prior_art_cache WHERE data::text LIKE %s LIMIT 1",
+                        (f"%{key}%",)).fetchone() is not None
+
+
+def judge_feasibility(conn: psycopg.Connection, out: FeasibilityOutput, run_id: int | None,
+                      patents: bool = True) -> JudgeResult:
+    """기술 가능성 메모 검사. patents=False면 KIPRIS 키가 없어 특허를 보지 않은 실행이다."""
     res = JudgeResult()
+    if out.action == "건너뜀":
+        if not out.skip_reason.strip():
+            res.fail("건너뜀인데 건너뛴 이유(skip_reason)가 없음")
+        return res
+
+    if not out.core_tech:
+        res.fail("핵심 기술 요소(core_tech)가 없음")
+    for n, t in enumerate(out.core_tech, 1):
+        where = f"기술 요소 {n}({t.element[:20]})"
+        if not t.state.strip():
+            res.fail(f"{where}: 현재 수준이 비어 있음")
+        if not t.evidence:
+            res.fail(f"{where}: 근거가 없음")
+        for k, ev in enumerate(t.evidence, 1):
+            check_evidence(conn, res, f"{where} 근거 {k}", ev.kind, ev.ref_id, ev.quote, run_id)
+
+    for n, r in enumerate(out.reuse, 1):
+        if r.url.strip() and not link_seen(conn, run_id, r.url):
+            res.fail(f"가져다 쓸 것 {n}({r.name[:30]}): 링크 {r.url[:80]}가 이 조사의 검색 결과에 없음 "
+                     "(검색 결과에 나온 URL을 쓰거나 비운다)")
+
+    if out.unit_cost is None or not out.unit_cost.calc.strip():
+        res.fail("원가 추정에 계산식(unit_cost.calc)이 없음")
+    else:
+        for k, ev in enumerate(out.unit_cost.evidence, 1):
+            check_evidence(conn, res, f"원가 근거 {k}", ev.kind, ev.ref_id, ev.quote, run_id)
+        lo, hi = out.unit_cost.usd_low, out.unit_cost.usd_high
+        if lo is not None and hi is not None and lo > hi:
+            res.fail("원가 하한이 상한보다 큼")
+
+    if out.hardest is None or not out.hardest.part.strip() or not out.hardest.why.strip():
+        res.fail("가장 어려운 부분(hardest의 part·why)이 비어 있음")
+    if out.scope_3m is None or not out.scope_3m.why.strip():
+        res.fail("3개월 범위(scope_3m)와 그 이유가 없음")
+
     ids = [h.id for h in out.hypotheses]
     if len(set(ids)) != len(ids):
         res.fail("가설 id가 겹침")
+    for need in REQUIRED_HYPOTHESES:
+        if need not in ids:
+            res.fail(f"가설 {need}가 없음")
     for h in out.hypotheses:
         if h.status != "모름" and not h.evidence:
             res.fail(f"{h.id}: {h.status}인데 근거가 없음")
-        for n, ev in enumerate(h.evidence, 1):
-            check_evidence(conn, res, f"{h.id} 근거 {n}", ev.kind, ev.ref_id, ev.quote, run_id)
+        for k, ev in enumerate(h.evidence, 1):
+            check_evidence(conn, res, f"{h.id} 근거 {k}", ev.kind, ev.ref_id, ev.quote, run_id)
+    if not patents:
+        h7 = next((h for h in out.hypotheses if h.id == "H7"), None)
+        if h7 is not None and h7.status != "모름":
+            res.fail("KIPRIS 키가 없어 특허를 보지 않았으니 H7은 모름이거나 없어야 함")
+        if NO_PATENT_NOTE not in out.patent_note:
+            res.fail('특허 메모(patent_note)에 "특허: 확인 안 함(키 없음)"이 없음')
 
-    comp = _exists(conn, "companies", [e.company_id for e in out.existing])
-    for n, ex in enumerate(out.existing, 1):
-        where = f"이미 있나 {n}"
-        if ex.company_id not in comp:
-            res.fail(f"{where}: company_id {ex.company_id} 없음")
-            continue
-        text = item_text(conn, ex.item_id)
-        if text is None:
-            res.fail(f"{where}: item_id {ex.item_id} 없음")
-        elif not _item_mentions_company(conn, ex.item_id, ex.company_id):
-            res.fail(f"{where}: 기사 {ex.item_id}가 회사 {ex.company_id}의 기사가 아님")
-        elif not quote_in(ex.evidence_quote, text):
-            res.fail(f"{where}: 인용이 기사 {ex.item_id} 원문에 없음")
-
-    if not out.next_experiments:
-        res.fail("다음 실험이 없음")
-    elif len(out.next_experiments) != 3:
-        res.warnings.append(f"다음 실험이 {len(out.next_experiments)}개 (3개 권장)")
-    for e in out.next_experiments:
-        if e.target_hypothesis not in ids:
-            res.fail(f"다음 실험이 없는 가설 {e.target_hypothesis}을 겨냥함")
-    check_verdict(res, out, ids)
+    h5 = next((h for h in out.hypotheses if h.id == "H5"), None)
+    if h5 is not None and out.scope_3m is not None:
+        if h5.status == "반박" and out.scope_3m.core_feasible:
+            res.fail("H5(내가 만들 수 있다)가 반박인데 핵심이 3개월 안에 된다고 함")
+        elif h5.status == "지지" and not out.scope_3m.core_feasible:
+            res.warnings.append("H5가 지지인데 핵심이 3개월 안에 안 된다고 함")
     return res
 
 
-def check_verdict(res: JudgeResult, out: ValidateOutput, ids: list[str]) -> None:
-    """판정이 가설 상태와 기계적으로 모순되지 않는가 (DESIGN §2 ③ 판정 기준). 판정 자체는 에이전트가 정한다."""
-    refuted = [h.id for h in out.hypotheses if h.status == "반박"]
-    if out.verdict == "해볼 만함" and refuted:
-        res.fail(f"반박된 가설({', '.join(refuted)})이 있는데 해볼 만함")
-    elif out.verdict == "접기 권장" and not refuted:
-        res.fail("반박된 가설이 없는데 접기 권장")
-    elif out.verdict == "조건부":
-        if not out.condition.strip():
-            res.fail("조건부인데 조건이 비어 있음")
-        elif not set(re.findall(r"H\d+", out.condition)) & set(ids):
-            res.fail("조건부의 조건에 메모의 가설 번호(H1 등)가 없음")
+def memo_verdict(memo: dict | None) -> str | None:
+    """기술 메모의 한 줄 결론 (실행 기록·화면·텔레그램이 같이 쓴다). 예전 시장 판정은 legacy로 옮겼다."""
+    if not memo:
+        return None
+    if memo.get("action") == "건너뜀":
+        return "건너뜀"
+    scope = memo.get("scope_3m") or {}
+    if "core_feasible" not in scope:
+        return None
+    return "3개월 가능" if scope["core_feasible"] else "3개월 어려움"
 
 
-def check_brief(b: BuildBrief, ids: list[str]) -> JudgeResult:
-    """Claude 작업 지시서 (DESIGN §2 ③, brief.py). 무엇·범위·단계가 있고, 단계가 가리키는 가설이 메모에 있다."""
+def check_brief(b: BuildBrief, memo: dict) -> JudgeResult:
+    """Claude 작업 지시서 (DESIGN §2 ③, brief.py). 무엇·범위·단계가 있고, 단계가 가리키는 가설이 메모에 있고,
+    메모에 가져다 쓸 것이 있으면 그 이름 하나 이상이 구성이나 단계에 나오고, 위험이 비어 있지 않다."""
     res = JudgeResult()
+    ids = [h.get("id") for h in memo.get("hypotheses") or []]
     if not b.product.strip():
         res.fail("작업 지시서에 무엇을 누구에게(product)가 없음")
     if not b.steps:
         res.fail("작업 지시서에 단계가 없음")
     if not b.scope_in:
         res.fail("작업 지시서에 첫 버전 범위(scope_in)가 없음")
+    if not [r for r in b.risks if r.strip()]:
+        res.fail("작업 지시서에 위험(risks)이 없음")
     for n, st in enumerate(b.steps, 1):
         bad = [h for h in st.checks if h not in ids]
         if bad:
             res.fail(f"지시서 단계 {n}이 메모에 없는 가설 {', '.join(bad)}을 가리킴")
+    names = [r.get("name") for r in memo.get("reuse") or [] if (r.get("name") or "").strip()]
+    if names:
+        text = normalize(b.stack + " " + " ".join(f"{s.goal} {s.done_when}" for s in b.steps))
+        # 이름 뒤 괄호 설명("Gemini API (영상 입력)")은 빼고 본 이름만 찾는다 (12-13 재생에서 괄호 때문에 실패)
+        cores = [re.sub(r"\s*[(（\[].*$", "", n).strip() or n for n in names]
+        if not any(normalize(n) in text for n in cores):
+            res.fail("메모의 가져다 쓸 것이 구성(stack)이나 단계에 하나도 없음")
     return res
 
 
-# ── 감시 ──
+# ── 감시 거르기 (DESIGN §2 ④, watch.py) ──
 
-def judge_watch(conn: psycopg.Connection, out: WatchOutput, company_id: int, idea_id: int) -> JudgeResult:
+def check_ref(conn: psycopg.Connection, out: WatchCheck, company_id: int) -> JudgeResult:
+    """같음·비슷함이면 근거 기사가 그 회사의 것이고 인용이 원문에 있어야 참고 목록에 더한다. 무관은 그대로 통과(침묵)."""
     res = JudgeResult()
-    if out.action == "침묵":
+    if out.level == "무관":
         return res
-    m = out.match
-    if m is None:
-        res.fail("제안인데 겹침 근거(match)가 없음")
-        return res
-    if (m.company_id, m.idea_id) != (company_id, idea_id):
-        res.fail("겹침 근거가 이벤트의 회사·아이디어와 다름")
-    if not _exists(conn, "ideas", [idea_id]):
-        res.fail(f"아이디어 {idea_id} 없음")
-    text = item_text(conn, m.item_id)
+    if not out.note.strip():
+        res.fail("겹치는 점(note)이 비어 있음")
+    text = item_text(conn, out.item_id)
     if text is None:
-        res.fail(f"item_id {m.item_id} 없음")
-    elif not _item_mentions_company(conn, m.item_id, company_id):
-        res.fail(f"기사 {m.item_id}가 이 회사 기사가 아님")
-    elif not quote_in(m.evidence_quote, text):
-        res.fail(f"인용이 기사 {m.item_id} 원문에 없음")
-    if not out.affected:
-        res.fail("제안인데 영향받는 가설이 없음")
-    memo = conn.execute("SELECT data->'memo' FROM ideas WHERE id = %s", (idea_id,)).fetchone()
-    hyp_ids = {h.get("id") for h in ((memo[0] or {}).get("hypotheses") or [])} if memo else set()
-    for a in out.affected:
-        if hyp_ids and a.hypothesis_id not in hyp_ids:
-            res.fail(f"메모에 없는 가설 {a.hypothesis_id}")
-    if not out.memo_patch:
-        res.fail("제안인데 메모 변경점이 없음")
-    rejected = conn.execute(
-        """
-        SELECT 1 FROM agent_actions a JOIN agent_runs r ON r.id = a.run_id JOIN events e ON e.id = r.event_id
-        WHERE a.kind = 'memo_patch' AND a.status = 'rejected' AND e.company_id = %s AND e.idea_id = %s
-        """,
-        (company_id, idea_id),
-    ).fetchone()
-    if rejected:
-        res.fail("같은 회사×아이디어 제안을 이미 거절함")
+        res.fail(f"item_id {out.item_id} 없음")
+    elif not _item_mentions_company(conn, out.item_id, company_id):
+        res.fail(f"기사 {out.item_id}가 이 회사 기사가 아님")
+    elif not quote_in(out.evidence_quote, text):
+        res.fail(f"인용이 기사 {out.item_id} 원문에 없음")
     return res
-
-
-# ── 아이디어 분석 (DESIGN §2 ②-1) ──
-
-ANALYSIS_FIELDS = ("similar", "strengths", "recommend")
-CITE = re.compile(r"\[C(\d+)\]")
-
-
-def check_analysis(out: dict, known_ids: set[int]) -> tuple[dict, JudgeResult]:
-    """분석 줄글의 회사 인용 [C숫자]가 입력으로 준 회사 목록에 있는지 본다.
-    없는 id는 글에서 지우고 경고로 남긴다 (글은 살린다). 단락이 비면 실패."""
-    res = JudgeResult()
-    clean: dict = {}
-    for f in ANALYSIS_FIELDS:
-        text = (out.get(f) or "").strip()
-        if not text:
-            res.fail(f"{f} 단락이 비어 있음")
-        unknown = sorted({int(n) for n in CITE.findall(text)} - known_ids)
-        if unknown:
-            res.warnings.append(f"{f}: 장부 목록에 없는 회사 id {unknown}를 지움")
-            text = CITE.sub(lambda m: m.group(0) if int(m.group(1)) in known_ids else "", text)
-        clean[f] = text
-    return clean, res
 
 
 # ══════════════════════════════════════════════════════════════════════════════

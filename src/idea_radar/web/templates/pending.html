@@ -4,7 +4,7 @@
 
 {% macro title_of(a) -%}
   {% if a.kind == 'idea' %}{{ a.data.args.card.idea_draft.title if a.data.args.card and a.data.args.card.idea_draft else '아이디어 후보' }}
-  {% elif a.kind == 'memo' %}판정 {{ (a.data.args.memo or {}).verdict }} · {{ a.idea_title or '아이디어' }}
+  {% elif a.kind == 'memo' %}기술 메모 {{ memo_verdict_text(a.data.args.memo or {}) or '' }} · {{ a.idea_title or '아이디어' }}
   {% elif a.kind == 'memo_patch' %}{{ (a.data.args.change or {}).reason | truncate(60) if (a.data.args.change or {}).reason else (a.idea_title or '아이디어') ~ ' 메모 변경' }}
   {% else %}{{ a.data.args.file_path or '취향 메모' }}{% endif %}
 {%- endmacro %}
@@ -101,8 +101,8 @@
     {% elif a.kind == 'memo' %}
       {% set m = a.data.args.memo or {} %}
       {{ ui.memo_verdict(m, anchor='a' ~ a.id) }}
-      <p class="counts">가설 {{ (m.hypotheses or []) | length }}개 · 반론 {{ (m.red_team or []) | length }}개 ({{ (m.red_team or []) | selectattr('response', 'equalto', '수용') | list | length }}개 수용) · 다음 실험 {{ (m.next_experiments or []) | length }}개 · 웹 근거 {{ a.data.judge.web_evidence or 0 }}건</p>
-      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}?view=memo#action-{{ a.id }}">메모 전체 보기 →</a></p>{% endif %}
+      <p class="counts">기술 요소 {{ (m.core_tech or []) | length }}개 · 가져다 쓸 것 {{ (m.reuse or []) | length }}개 · 가설 {{ (m.hypotheses or []) | length }}개 · 웹 근거 {{ a.data.judge.web_evidence or 0 }}건</p>
+      {% if a.idea_id %}<p><a href="/ideas/{{ a.idea_id }}#action-{{ a.id }}">메모 전체 보기 →</a></p>{% endif %}
     {% elif a.kind == 'memo_patch' %}
       {% set ch = a.data.args.change or {} %}
       {% set mt = ch.match or {} %}

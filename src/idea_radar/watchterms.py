@@ -1,9 +1,10 @@
-"""감시 검색어 (DESIGN §2 ④): 검증 메모가 저장된 뒤 Haiku 1회로 한국어 검색어를 쓴다.
+"""감시 검색어 (DESIGN §2 ④): 아이디어 본문으로 Haiku 1회 한국어 검색어를 쓴다 (2026-12-13: 입력이 메모에서 본문으로).
 
 - 고객 쪽(customer)과 문제·방식 쪽(problem)을 나눈다. events.match_watch가 회사의 한국어 칸
   (한 줄 요약·대상 고객·키워드·산업)에서만 찾고, 문제·방식 쪽이 하나 이상 맞아야 후보로 삼는다.
 - 장부 말투에 맞추려고 최근 회사의 키워드를 예로 같이 준다 (원문은 주지 않는다).
-- 저장: ideas.data.watch_terms (memo_run_id로 어느 메모를 보고 썼는지). 실패하면 watch_terms_error.
+- 저장: ideas.data.watch_terms (fields_hash로 어느 본문을 보고 썼는지). 실패하면 watch_terms_error.
+- 언제: 기술 메모가 저장된 뒤(runner._after_memo) 없거나 낡았으면, 그리고 회차의 "감시 검색어" 단계.
 - 비용: llm_calls(kind='watch_terms'), 호출 전에 budget.require.
 """
 
@@ -17,9 +18,9 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import budget
-from .analysis import IDEA_KEYS, IDEA_LABELS, make_client
 from .brief import _strict
 from .config import Settings
+from .ideafields import fields_hash, idea_text, make_client
 from .pipeline import llm
 from .schemas import WatchTerms
 
@@ -43,17 +44,10 @@ def build_request(conn: psycopg.Connection, settings: Settings, idea_id: int) ->
     if row is None:
         raise ValueError(f"아이디어 {idea_id} 없음")
     data = row[0] or {}
-    memo = data.get("memo") or {}
-    if not memo:
-        raise ValueError(f"아이디어 {idea_id}에 검증 메모가 없음")
+    if not (data.get("title") or data.get("problem")):
+        raise ValueError(f"아이디어 {idea_id}에 본문이 없음")
     p = llm.load_prompt(PROMPT, settings.root / "prompts")
-    hyps = "\n".join(f"- {h.get('id')} [{h.get('status')}] {h.get('claim')}" for h in memo.get("hypotheses") or [])
-    user = llm.fill(p.user, {
-        "idea": "\n".join(f"- {IDEA_LABELS[k]}: {data.get(k)}" for k in IDEA_KEYS if data.get(k)),
-        "hypotheses": hyps or "(없음)",
-        "condition": memo.get("condition") or "(없음)",
-        "style": _style(conn),
-    })
+    user = llm.fill(p.user, {"idea": idea_text(data), "style": _style(conn)})
     params: dict[str, Any] = {
         "model": cfg["model"],
         "max_tokens": int(cfg["max_tokens"]),
@@ -113,7 +107,7 @@ def write(conn: psycopg.Connection, settings: Settings, idea_id: int, client: An
                      (f"{type(e).__name__}: {e}"[:500], idea_id))
         conn.commit()
         raise
-    out = {"customer": customer, "problem": problem, "memo_run_id": (data.get("memo") or {}).get("run_id"),
+    out = {"customer": customer, "problem": problem, "fields_hash": fields_hash(data),
            "model": params["model"], "prompt_ver": prompt_ver, "cost_usd": round(cost, 5),
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     conn.execute("UPDATE ideas SET data = (data - 'watch_terms_error') || jsonb_build_object('watch_terms', %s::jsonb) "
@@ -122,12 +116,19 @@ def write(conn: psycopg.Connection, settings: Settings, idea_id: int, client: An
     return out
 
 
+def _stale(d: dict) -> bool:
+    return (d.get("watch_terms") or {}).get("fields_hash") != fields_hash(d)
+
+
+def is_due(conn: psycopg.Connection, idea_id: int) -> bool:
+    row = conn.execute("SELECT data FROM ideas WHERE id = %s", (idea_id,)).fetchone()
+    return bool(row) and _stale(row[0] or {})
+
+
 def due(conn: psycopg.Connection, limit: int) -> list[int]:
-    """메모가 있고 감시 검색어가 없거나 다른 메모를 보고 쓴 아이디어."""
-    rows = conn.execute("SELECT id, data FROM ideas WHERE active AND data ? 'memo' ORDER BY updated_at DESC").fetchall()
-    out = [i for i, d in rows
-           if (d.get("watch_terms") or {}).get("memo_run_id", "없음") != (d.get("memo") or {}).get("run_id")]
-    return out[:limit]
+    """감시 검색어가 없거나 다른 본문을 보고 쓴 활성 아이디어."""
+    rows = conn.execute("SELECT id, data FROM ideas WHERE active ORDER BY updated_at DESC").fetchall()
+    return [i for i, d in rows if _stale(d or {})][:limit]
 
 
 def run_due(conn: psycopg.Connection, settings: Settings, limit: int | None = None, client: Any = None,

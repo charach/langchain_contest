@@ -18,7 +18,7 @@
 
 {# 탐색 카드 종류: 사업·아이디어는 잉크 테두리, 혁신(참고용)은 점선 #}
 {% macro ctype(k) -%}
-  {% if k %}<span class="b bold {{ 'b-dash' if k == '혁신' else 'b-ink-o' }}" title="{{ {'사업': '새롭지 않아도 작은 팀이 만들어 팔 수 있음', '아이디어': '나에게 신박함', '혁신': '직접은 못 하지만 혁신적 (참고용, 아이디어·검증 없음)'}.get(k, '') }}">{{ k }}</span>{% endif %}
+  {% if k %}<span class="b bold {{ 'b-dash' if k == '혁신' else 'b-ink-o' }}" title="{{ {'사업': '새롭지 않아도 작은 팀이 만들어 팔 수 있음', '아이디어': '나에게 신박함', '혁신': '직접은 못 하지만 혁신적 (참고용, 아이디어·조사 없음)'}.get(k, '') }}">{{ k }}</span>{% endif %}
 {%- endmacro %}
 
 {% macro hstatus(s) -%}
@@ -26,12 +26,18 @@
   <span class="b hs {{ m[0] }}"><span class="g" aria-hidden="true">{{ m[1] }}</span>{{ s or '모름' }}</span>
 {%- endmacro %}
 
-{# 한국 유사 서비스: '없음'만 코발트 채움 #}
+{# 한국 유사 서비스 라벨: 참고용 (2026-12-13: "없음 · 기회"처럼 판단으로 읽히는 말을 뺐다) #}
 {% macro kr(v, big=False) -%}
   {% set v = v or '모름' %}
-  {% set cls = {'없음': 'b-accent', '비슷함': 'b-accent-o', '있음': '', '모름': 'b-dash'}.get(v, 'b-dash') %}
-  {% if big %}<span class="b lg {{ cls }}">{{ '없음 · 기회' if v == '없음' else v }}</span>
-  {% else %}<span class="b {{ cls }}">한국 {{ v }}</span>{% endif %}
+  <span class="b {{ 'lg' if big }} b-line">한국 {{ v }}</span>
+{%- endmacro %}
+
+{# 한국에서 비슷한 곳 (B단계 kr_matches): 이름 + 한 줄 설명. 참고 자료이고 판단 조건이 아니다 #}
+{% macro kr_list(co, empty_text='B단계가 찾은 한국의 비슷한 곳이 없다.') -%}
+  {% set ms = (co.kr_matches or []) if co else [] %}
+  {% if ms %}
+    <ul class="plain kr-list">{% for m in ms %}<li><strong>{{ m.name }}</strong>{% if m.note %} · <span class="small">{{ m.note }}</span>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="muted small">{{ empty_text }}</p>{% endif %}
 {%- endmacro %}
 
 {% macro level(l, prefix='') -%}
@@ -63,13 +69,13 @@
   {% else %}<span class="b b-line ink">{{ {'patent': '특허', 'paper': '논문'}.get(k, k) }}</span>{% endif %}
 {%- endmacro %}
 
-{# 미리 검증 판정 (카드 후보 아이디어의 메모 상태) #}
+{# 미리 기술 조사 결과 (카드 후보 아이디어의 메모 상태) #}
 {% macro pre_badge(pv) -%}
   {% if pv %}
-    {% if pv.memo %}{{ verdict(pv.memo.verdict, prefix='검증 · ') }}
-    {% elif pv.state == 'running' %}<span class="b">검증 중…</span>
-    {% elif pv.state == 'pending' %}<span class="b">검증 대기</span>
-    {% elif pv.state == 'failed' %}<span class="b b-drop-dash">검증 실패</span>{% endif %}
+    {% if pv.verdict %}{{ verdict(pv.verdict, prefix='기술 · ') }}
+    {% elif pv.state == 'running' %}<span class="b">조사 중…</span>
+    {% elif pv.state == 'pending' %}<span class="b">조사 대기</span>
+    {% elif pv.state == 'failed' %}<span class="b b-drop-dash">조사 실패</span>{% endif %}
   {% endif %}
 {%- endmacro %}
 
@@ -99,7 +105,7 @@
   </figure>
 {%- endmacro %}
 
-{# 검증 메모의 근거 1개 (가설 표 안) #}
+{# 기술 메모의 근거 1개 #}
 {% macro evidence(ev, items, web_titles) -%}
   <div class="ev">
     {{ ev_kind(ev.kind) }}
@@ -117,27 +123,89 @@
   </div>
 {%- endmacro %}
 
-{# 판정 한 덩어리: 큰 판정 + 반론 수용 링크 + 조건 #}
+{# 기술 메모의 결론 한 덩어리: 3개월 가능·어려움·건너뜀 + 가장 어려운 부분 #}
 {% macro memo_verdict(m, anchor='memo') -%}
   {% set hyps = m.hypotheses or [] %}
-  {% set accepted = (m.red_team or []) | selectattr('response', 'equalto', '수용') | list %}
+  {% set v = memo_verdict_text(m) %}
   <section class="sec tight">
-    <h3 class="sec-hl">판정</h3>
+    <h3 class="sec-hl">기술 가능성 <span class="muted small">· 혼자 Claude Code로 3개월 안에</span></h3>
     <div class="verdict-row">
-      {{ verdict_big(m.verdict) }}
-      {% if accepted %}<a href="#{{ anchor }}-redteam">반론 {{ accepted | length }}건을 수용해 판정에 반영했다</a>{% endif %}
-      <span class="counts">지지 {{ hyps | selectattr('status', 'equalto', '지지') | list | length }} · 반박 {{ hyps | selectattr('status', 'equalto', '반박') | list | length }} · 모름 {{ hyps | selectattr('status', 'equalto', '모름') | list | length }}</span>
+      {{ verdict_big(v) }}
+      {% if m.action != '건너뜀' %}<span class="counts">{% for h in hyps %}{{ h.id }} {{ h.status }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
     </div>
-    {% if m.condition %}<p class="verdict-cond"><strong>조건</strong> · {{ m.condition }}</p>{% endif %}
+    {% if m.action == '건너뜀' %}<p class="verdict-cond"><strong>건너뛴 이유</strong> · {{ m.skip_reason }}</p>
+    {% elif m.hardest %}<p class="verdict-cond"><strong>가장 어려운 부분</strong> · {{ m.hardest.part }}</p>{% endif %}
   </section>
 {%- endmacro %}
 
-{# 검증 메모 본문: 가설 표 · 반론 · 이미 있는 회사 · 다음 실험 · 선행 특허·논문 · 모르는 것 · 한계 · 자기 점검 #}
+{# 기술 메모 본문: 핵심 기술과 수준 · 가져다 쓸 것 · 원가 · 가장 어려운 부분 · 3개월 범위 · 직접 구할 것 · 확인 못 한 것 · 가설 · 지시서 #}
 {% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None, brief=None, watch=None) -%}
+  {% if m.action == '건너뜀' %}
+  <section class="sec tight"><h3 class="sec-h">기술 조사 건너뜀</h3>
+    <p class="prose">{{ m.skip_reason }}</p>
+    <p class="small muted">기술 미지수가 없는 아이디어다. 작업 지시서는 아이디어 본문만 보고 쓴다.</p></section>
+  {% else %}
+  <section class="sec">
+    <h3 class="sec-h">핵심 기술과 현재 수준</h3>
+    {% for t in m.core_tech or [] %}
+      <div class="rt">
+        <div class="rt-head"><span class="mono">T{{ loop.index }}</span><strong>{{ t.element }}</strong></div>
+        <p>{{ t.state }}</p>
+        {% if t.evidence %}<div class="evs">{% for ev in t.evidence %}{{ evidence(ev, items, web_titles) }}{% endfor %}</div>{% endif %}
+      </div>
+    {% endfor %}
+  </section>
+
+  <section class="sec">
+    <h3 class="sec-h">가져다 쓸 것 <span class="muted">{{ (m.reuse or []) | length }}</span></h3>
+    {% if m.reuse %}
+    <div class="tbl"><table>
+      <thead><tr><th scope="col">이름</th><th scope="col">종류</th><th scope="col">어디에</th><th scope="col">제약</th></tr></thead>
+      <tbody>{% for r in m.reuse %}<tr>
+        <td>{% set u = r.url | safe_url %}{% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer">{{ r.name }} ↗</a>{% else %}{{ r.name }} <span class="xs muted">링크 확인 안 함</span>{% endif %}</td>
+        <td class="small nowrap">{{ r.kind }}</td><td class="small">{{ r.use_for }}</td><td class="small">{{ r.note }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="muted">없음</p>{% endif %}
+  </section>
+
+  {% set uc = m.unit_cost or {} %}
+  {% set h = m.hardest or {} %}
+  {% set sc = m.scope_3m or {} %}
+  <section class="cols wide-gap">
+    <div class="sec tight">
+      <h3 class="sec-h">원가 추정</h3>
+      <p><strong>{{ uc.unit }}</strong>당 {% if uc.usd_low is not none or uc.usd_high is not none %}{{ '$' ~ uc.usd_low if uc.usd_low is not none }}{{ ' ~ ' if uc.usd_low is not none and uc.usd_high is not none }}{{ '$' ~ uc.usd_high if uc.usd_high is not none }}{% else %}모름{% endif %}</p>
+      <p class="small">{{ uc.calc }}</p>
+      {% if uc.evidence %}<div class="evs">{% for ev in uc.evidence %}{{ evidence(ev, items, web_titles) }}{% endfor %}</div>{% endif %}
+    </div>
+    <div class="sec tight" id="{{ anchor }}-hardest">
+      <h3 class="sec-h">가장 어려운 부분</h3>
+      <p><strong>{{ h.part }}</strong></p>
+      {% if h.why %}<p><span class="lbl">왜</span> · {{ h.why }}</p>{% endif %}
+      {% if h.data_needed %}<p><span class="lbl">필요한 데이터</span> · {{ h.data_needed }}</p>{% endif %}
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head"><h3 class="sec-h">3개월 범위</h3>
+      <span>{% if sc.core_feasible %}<span class="b bold b-go">핵심 가능</span>{% else %}<span class="b bold b-drop">핵심 어려움</span>{% endif %}</span></div>
+    {% if sc.why %}<p>{{ sc.why }}</p>{% endif %}
+    <section class="cols">
+      <div><h4 class="sec-hl">되는 것</h4><ul class="plain">{% for x in sc.in_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
+      <div><h4 class="sec-hl">안 되는 것</h4><ul class="plain">{% for x in sc.out_of_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
+    </section>
+  </section>
+
+  <section class="cols wide-gap">
+    <div class="sec tight"><h3 class="sec-h">내가 직접 구할 것</h3>
+      {% if m.needs_from_me %}<ul class="plain">{% for x in m.needs_from_me %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}</div>
+    <div class="sec tight"><h3 class="sec-h">확인하지 못한 것</h3>
+      {% if m.unverified %}<ul class="plain">{% for x in m.unverified %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}</div>
+  </section>
+
   {% set hyps = m.hypotheses or [] %}
   <section class="sec">
-    <div class="sec-head"><h3 class="sec-h">가설별 판단</h3>
-      <span class="muted">지지 {{ hyps | selectattr('status', 'equalto', '지지') | list | length }} · 반박 {{ hyps | selectattr('status', 'equalto', '반박') | list | length }} · 모름 {{ hyps | selectattr('status', 'equalto', '모름') | list | length }}</span></div>
+    <h3 class="sec-h">가설 (H5 만들 수 있음 · H7 특허 · H8 기술 성숙도)</h3>
     <div class="tbl">
     <table class="hyp">
       <thead><tr><th scope="col" style="width: 7%">가설</th><th scope="col" style="width: 31%">주장</th><th scope="col" style="width: 12%">판단</th><th scope="col" style="width: 50%">근거</th></tr></thead>
@@ -154,67 +222,18 @@
       </tbody>
     </table>
     </div>
+    {% if m.patent_note %}<p class="small">{{ ev_kind('patent') }} {{ m.patent_note }}</p>{% endif %}
   </section>
-
-  {% set rts = m.red_team or [] %}
-  <section class="sec" id="{{ anchor }}-redteam">
-    <div class="sec-head"><h3 class="sec-h">반론</h3>
-      <span class="muted">레드팀 서브에이전트 · {{ rts | length }}건 중 {{ rts | selectattr('response', 'equalto', '수용') | list | length }}건 수용</span></div>
-    {% for r in rts if r.response == '수용' %}
-      <div class="rt accepted">
-        <div class="rt-head"><span class="mono">R{{ loop.index }}</span><span class="b bold b-counter-o">수용</span><strong>판정에 반영한 반론</strong></div>
-        <p class="rt-obj">{{ r.objection }}</p>
-        {% if r.evidence %}<p><strong>근거</strong> · {{ r.evidence }}</p>{% endif %}
-        {% if r.note %}<p><strong>대응</strong> · {{ r.note }}</p>{% endif %}
-      </div>
-    {% endfor %}
-    {% set nacc = rts | selectattr('response', 'equalto', '수용') | list | length %}
-    {% for r in rts if r.response != '수용' %}
-      <div class="rt">
-        <div class="rt-head"><span class="mono">R{{ nacc + loop.index }}</span><span class="b bold b-support-o">{{ r.response }}</span><span class="rt-obj">{{ r.objection }}</span></div>
-        {% if r.evidence %}<p><strong>근거</strong> · {{ r.evidence }}</p>{% endif %}
-        {% if r.note %}<p><strong>재반박</strong> · {{ r.note }}</p>{% endif %}
-      </div>
-    {% endfor %}
-    {% if not rts %}<p class="muted">반론 없음</p>{% endif %}
-  </section>
-
-  <section class="sec">
-    <h3 class="sec-h">이미 있는 회사</h3>
-    {% if m.existing %}
-    <div class="excards">
-      {% for ex in m.existing %}
-        {% set co = companies.get(ex.company_id) %}
-        {% set it = items.get(ex.item_id) %}
-        <div class="excard">
-          <div class="excard-head"><strong>{{ co.display_name if co else ('회사 ' ~ ex.company_id) }}</strong>{% if co and co.country %}<span class="muted">{{ co.country | country }}</span>{% endif %}{{ level(ex.level, prefix='겹침 · ') }}</div>
-          <p><span class="lbl">같은 점</span> · {{ ex.same }}</p>
-          <p><span class="lbl">다른 점</span> · {{ ex.diff }}</p>
-          <span class="qline"{{ lang_attr(it) }}>“{{ ex.evidence_quote }}”</span>
-          {% if it %}{% set u = it.url | safe_url %}<span class="small muted">{{ ev_kind('ledger') }} {% if u %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer"{{ lang_attr(it) }}>{{ (it.title or '')[:60] }}</a>{% else %}{{ it.title }}{% endif %} · {{ it.source_id }}</span>{% endif %}
-        </div>
-      {% endfor %}
-    </div>
-    {% else %}<p class="muted">장부에서 같거나 비슷한 회사를 찾지 못했다.</p>{% endif %}
-  </section>
-
-  <section class="sec">
-    <h3 class="sec-h">다음 실험 {{ (m.next_experiments or []) | length }}개</h3>
-    <ol class="checklist">
-      {% for e in m.next_experiments or [] %}
-        <li><span class="box" aria-hidden="true"></span>
-          <div class="ex"><span class="ex-head"><strong>{{ e.method }}</strong><span class="mono">{{ e.target_hypothesis }}</span></span><span>{{ e.detail }}</span></div></li>
-      {% endfor %}
-    </ol>
-  </section>
+  {% endif %}
 
   {% set bb = brief %}
-  {% if bb and bb.product and m.verdict != '접기 권장' %}
+  {% if bb and bb.product %}
   <section class="sec" id="{{ anchor }}-brief">
     <div class="sec-head"><h3 class="sec-h">Claude 작업 지시서</h3>
       <span class="muted">Claude Code에 붙여 넣는다{% if bb.estimate %} · {{ bb.estimate }}{% endif %}</span></div>
     <p><strong>{{ bb.product }}</strong></p>
     {% if bb.first_user %}<p><span class="lbl">첫 사용자</span> · {{ bb.first_user }}</p>{% endif %}
+    {% if bb.stack %}<p><span class="lbl">구성</span> · {{ bb.stack }}</p>{% endif %}
     <ol class="checklist">
       {% for st in bb.steps or [] %}
         <li><span class="box" aria-hidden="true"></span>
@@ -222,42 +241,25 @@
           {% if st.done_when %}<span>끝 기준 · {{ st.done_when }}</span>{% endif %}</div></li>
       {% endfor %}
     </ol>
+    {% if bb.risks %}<p><span class="lbl">먼저 부딪칠 위험</span> · {{ bb.risks | join(' · ') }}</p>{% endif %}
     {% if bb.needs_from_me %}<p><span class="lbl">내가 직접 구할 것</span> · {{ bb.needs_from_me | join(' · ') }}</p>{% endif %}
     <details class="more"><summary>붙여 넣을 지시서 보기</summary>
       <textarea class="brief-md" id="{{ anchor }}-brief-md" readonly rows="16">{{ bb | brief_md(idea) }}</textarea>
     </details>
     <p><button type="button" class="btn" data-copy="{{ anchor }}-brief-md">지시서 복사</button></p>
   </section>
+  {% elif (m.scope_3m or {}).core_feasible == false %}
+  <section class="sec tight"><h3 class="sec-h">Claude 작업 지시서</h3>
+    <p class="muted">핵심이 3개월 안에 안 된다는 메모라 지시서를 쓰지 않았다.</p></section>
   {% endif %}
 
-  {% set pa = m.prior_art or {} %}
-  {% set sc = m.self_check or {} %}
-  <section class="cols wide-gap" id="{{ anchor }}-prior">
-    <div class="sec tight">
-      <h3 class="sec-h">선행 특허·논문</h3>
-      <p><span class="lbl">기술 창업 여부</span> · {{ '그렇다' if pa.tech_startup else '아니다 (서비스형)' }}</p>
-      {% if pa.skipped_reason %}<p><span class="lbl">건너뛴 것</span> · {{ pa.skipped_reason }}</p>{% endif %}
-      {% for x in pa.patents or [] %}<p>{{ ev_kind('patent') }} <span class="mono">{{ x }}</span></p>{% endfor %}
-      {% for x in pa.papers or [] %}<p>{{ ev_kind('paper') }} <span class="mono">{{ x }}</span></p>{% endfor %}
-    </div>
-    <div class="sec tight">
-      <h3 class="sec-h">모르는 것</h3>
-      {% if m.unknowns %}<ul class="plain">{% for u in m.unknowns %}<li>{{ u }}</li>{% endfor %}</ul>{% else %}<p class="muted">없음</p>{% endif %}
-    </div>
-    <div class="sec tight">
-      <h3 class="sec-h">장부의 범위와 한계</h3>
-      <p class="prose ink2">{{ m.coverage_note }}</p>
-    </div>
-    <div class="sec tight">
-      <h3 class="sec-h">자기 점검</h3>
-      <p>{% if sc.passed %}<span class="b bold b-go">통과</span>{% else %}<span class="b bold b-drop">미통과</span>{% endif %} {{ sc.rounds or 0 }}회 점검{% if sc.notes %}. {{ sc.notes }}{% endif %}</p>
-      {% if watch and watch.problem %}
-        <h4 class="sec-hl">감시 검색어</h4>
-        <div class="chips">{% for k in watch.problem %}<span class="chip sm">{{ k }}</span>{% endfor %}{% for k in watch.customer or [] %}<span class="chip sm b-line" title="고객 쪽">{{ k }}</span>{% endfor %}</div>
-        <p class="xs muted">새로 들어온 회사의 한 줄 요약·키워드에서 앞쪽(문제·방식) 말이 1개 이상 맞으면 감시 에이전트가 본다. 뒤쪽(고객)은 순서를 정할 때만 쓴다.</p>
-      {% endif %}
-    </div>
+  {% if watch and watch.problem %}
+  <section class="sec tight">
+    <h4 class="sec-hl">감시 검색어</h4>
+    <div class="chips">{% for k in watch.problem %}<span class="chip sm">{{ k }}</span>{% endfor %}{% for k in watch.customer or [] %}<span class="chip sm b-line" title="고객 쪽">{{ k }}</span>{% endfor %}</div>
+    <p class="xs muted">새로 들어온 회사의 한 줄 요약·키워드에서 앞쪽(문제·방식) 말이 1개 이상 맞으면 Haiku가 겹치는지 가려 참고 목록에 더한다. 뒤쪽(고객)은 순서를 정할 때만 쓴다.</p>
   </section>
+  {% endif %}
 {%- endmacro %}
 
 {# 승인 · 고쳐서 승인 · 거절 (항상 이 순서, 단축키를 버튼 안에). data-decide는 단축키(a/e/r)가 찾는 표시다. #}

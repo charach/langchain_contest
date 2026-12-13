@@ -85,14 +85,14 @@ def test_digest_lists_new_ideas_since_last(conn):
     conn.execute("INSERT INTO ideas (source, data, created_at) VALUES "
                  "('manual', %s, %s), ('agent', %s, %s), ('agent', %s, %s), ('manual', %s, %s)",
                  (Jsonb({"title": "새 직접", "problem": "문제 " * 100, "via": "telegram"}), now - timedelta(days=1),
-                  Jsonb({"title": "새 카드", "memo": {"verdict": "조건부"}}), now - timedelta(days=2),
+                  Jsonb({"title": "새 카드", "memo": {"action": "건너뜀", "skip_reason": "흔한 웹 앱"}}), now - timedelta(days=2),
                   Jsonb({"title": "후보", "candidate": True}), now - timedelta(days=1),
                   Jsonb({"title": "오래된"}), now - timedelta(days=30)))
     d = telegram.digest(conn, _settings(base_url="http://mini:8090/"), now)
     assert len(d["messages"]) == 3                                # 요약 + 아이디어마다 1통
     assert "새 아이디어 2" in d["messages"][0]
-    assert "<b>새 직접</b>" in d["messages"][2] and "[내 아이디어] 검증 대기" in d["messages"][2]
-    assert "[내 아이디어] 조건부" in d["messages"][1] and "http://mini:8090/ideas/" in d["messages"][1]
+    assert "<b>새 직접</b>" in d["messages"][2] and "[내 아이디어] 조사 대기" in d["messages"][2]
+    assert "[내 아이디어] 건너뜀" in d["messages"][1] and "http://mini:8090/ideas/" in d["messages"][1]
     assert "후보" not in d["text"] and "오래된" not in d["text"] and "<b>" not in d["text"]
     assert "문제" not in d["text"]                                # 문제 설명은 보내지 않는다 (핵심만)
     conn.execute("INSERT INTO digests (week, sent_at) VALUES ('2026-01-05', %s)", (now - timedelta(hours=30),))
@@ -120,13 +120,13 @@ def test_digest_one_message_per_company_card(conn):
                   now - timedelta(hours=1), Jsonb({"output": {"action": "카드", "card_kind": "혁신",
                                                               "reason": "혁신: 새 공정"}})))
     conn.execute("INSERT INTO ideas (id, source, data, created_at) VALUES (5, 'agent', %s, %s)",
-                 (Jsonb({"title": "치과 청구 대행", "from_run_id": 1, "memo": {"verdict": "해볼 만함"}}),
+                 (Jsonb({"title": "치과 청구 대행", "from_run_id": 1, "memo": {"action": "조사", "scope_3m": {"core_feasible": True}}}),
                   now - timedelta(hours=2)))
     d = telegram.digest(conn, _settings(), now)
     head, acme, deep = d["messages"]
     assert "카드 2 (사업 1 · 혁신 1) · 새 아이디어 1" in head
     assert "<b>Acme &lt;Labs&gt;</b>" in acme and "시드 $3.5M" in acme and "[사업] 치과 청구 자동화" in acme
-    assert "→ 치과 청구 대행 · 해볼 만함" in acme and "옮길 수 있다" not in acme   # 카드 이유는 보내지 않는다
+    assert "→ 치과 청구 대행 · 3개월 가능" in acme and "옮길 수 있다" not in acme   # 카드 이유는 보내지 않는다
     assert "[혁신]" in deep and "새 공정" not in deep and "→" not in deep
     api = FakeApi()
     telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
@@ -181,18 +181,6 @@ def test_poll_registers_idea_from_my_chat_only(conn, temp_dsn):
     assert conn.execute("SELECT count(*) FROM ideas").fetchone()[0] == 1
 
 
-def test_analysis_text_names_companies(conn):
-    conn.execute("INSERT INTO companies (id, name_key, display_name) VALUES (3, 'acme', 'Acme')")
-    iid = conn.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
-                       (Jsonb({"title": "T", "analysis": {"similar": "비슷한 곳은 [C3]이다.", "strengths": "좋다",
-                                                          "recommend": "[C99]를 보라"}}),)).fetchone()[0]
-    t = telegram.analysis_text(conn, iid, "http://mini:8090")
-    assert "「T」 분석" in t and "(Acme)" in t and "(회사 99)" in t and "■ 좋은 점" in t and t.endswith(f"/ideas/{iid}")
-    bad = conn.execute("INSERT INTO ideas (source, data) VALUES ('manual', %s) RETURNING id",
-                       (Jsonb({"title": "U", "analysis_error": "예산 초과"}),)).fetchone()[0]
-    assert "분석을 못 했다: 예산 초과" in telegram.analysis_text(conn, bad)
-
-
 class FlakyApi(FakeApi):
     """n번째 sendMessage부터 실패한다."""
     def __init__(self, fail_from: int):
@@ -218,7 +206,7 @@ def test_digest_resumes_after_partial_send_without_resending(conn):
     assert len(flaky.sent) == 1 and telegram.digest_due(conn, _settings(), now + timedelta(minutes=1))
     api = FakeApi()
     out = telegram.send_digest(conn, _settings(), _bot(api), CHAT, now + timedelta(minutes=1))
-    assert out["sent"] and [m["text"] for m in api.sent] == ["<b>하나</b>\n[내 아이디어] 검증 대기",
-                                                              "<b>둘</b>\n[내 아이디어] 검증 대기"]
+    assert out["sent"] and [m["text"] for m in api.sent] == ["<b>하나</b>\n[내 아이디어] 조사 대기",
+                                                              "<b>둘</b>\n[내 아이디어] 조사 대기"]
     assert not telegram.digest_due(conn, _settings(), now + timedelta(minutes=2))
     assert not telegram.send_digest(conn, _settings(), _bot(api), CHAT, now + timedelta(minutes=2))["sent"]

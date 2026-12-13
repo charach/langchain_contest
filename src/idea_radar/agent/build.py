@@ -1,7 +1,8 @@
 """에이전트 공장 (DESIGN §6).
 
 에이전트 정의(지시문·도구·스킬·메모리)는 하나이고, build_agent(task)가 작업에 맞춰 그래프를 만든다.
-작업마다 다른 것: 출력 형식, effort, 호출 상한, (검증만) 계획 도구·반론 서브에이전트·웹 검색.
+작업마다 다른 것: 출력 형식, effort, 호출 상한, (기술 조사만) 웹 검색과 설정으로 켜는 계획 도구·반론 서브에이전트.
+작업은 탐색(explore)과 기술 가능성 조사(validate) 둘이다. 감시 에이전트는 2026-12-13에 지웠다 (watch.py가 Haiku로 거른다).
 한 thread는 처음 만든 작업의 그래프로만 재개한다.
 
 확인 기준: deepagents 0.7.46, langchain 1.5.3, langchain-anthropic 1.9.0 (스파이크 노트, 2026-12-10).
@@ -39,13 +40,11 @@ MEMORY_FILE = "/memories/preferences.md"
 FS_TOOLS = ["ls", "read_file", "write_file", "edit_file", "glob", "grep"]   # delete·execute 없음
 PINNED_SKILLS: dict[str, list[str]] = {
     "explore": ["novelty-judgment", "idea-draft"],
-    "validate": ["validation", "prior-art"],
-    "watch": ["overlap-judgment"],
+    "validate": ["feasibility", "prior-art"],
 }
 OUTPUT: dict[str, type[BaseModel]] = {
     "explore": schemas.ExploreOutput,
-    "validate": schemas.ValidateOutput,
-    "watch": schemas.WatchOutput,
+    "validate": schemas.FeasibilityOutput,
 }
 APPROVE_EDIT_REJECT = {"allowed_decisions": ["approve", "edit", "reject"]}
 # thinking.block_binding을 쓰려면 이 베타가 필요하다 (claude-api 문서 preserved thinking, 2026-12-12 확인)
@@ -97,7 +96,7 @@ def infra(settings: Settings, setup: bool = True):
 
 
 def chat_model(settings: Settings, task: str) -> ChatAnthropic:
-    """task: explore/validate/watch/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
+    """task: explore/validate/red_team. 웹 검색을 쓰는 것은 코드 실행 컨테이너를 이어 쓴다."""
     a = settings["agent"]
     return ChatAnthropic(
         model=a["model"],
@@ -118,15 +117,21 @@ def web_search(max_uses: int) -> dict:
     return {"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}
 
 
+def feasibility_flags(settings: Settings) -> dict:
+    """기술 조사에서 켜고 끄는 것 (설정 agent.feasibility, DESIGN §2 ③). 기본은 모두 끔."""
+    f = settings["agent"].get("feasibility") or {}
+    return {k: bool(f.get(k, False)) for k in ("red_team", "todo", "notes")}
+
+
 def red_team_spec(settings: Settings, inf: Infra, backend) -> dict:
-    """반론 서브에이전트 (검증 4단계). 초안만 받아 따로 반대 근거를 찾는다."""
+    """기술 반론 서브에이전트 (설정으로 켤 때만). 초안만 받아 따로 반대 근거(논문·웹)를 찾는다.
+    검색 한 번 → 반론 정리, 모델 호출 2번. 아이디어 본문은 부모가 설명에 넣는다."""
     a = settings["agent"]
-    # 검색 한 번 → 반론 정리, 모델 호출 2번 (2026-12-12). 회사를 열어 보는 차례를 없애려고 get_company를 주지 않는다.
-    # 아이디어 본문은 부모가 설명에 넣으므로 get_idea도 주지 않는다
-    ro = [t for t in read_tools(inf.app_pool, "red_team") if t.name in ("search_startups", "search_korea")]
+    ro = [t for t in read_tools(inf.app_pool, "red_team", settings) if t.name == "search_papers"]
     return {
         "name": "red-team",
-        "description": "검증 초안의 판정을 뒤집을 가장 강한 반대 근거를 따로 찾는다. 아이디어 본문과 판정 초안만 넘긴다.",
+        "description": "기술 가능성 메모 초안의 기술 주장(수치·가져다 쓸 것·원가)을 뒤집을 가장 강한 반대 근거를 따로 찾는다. "
+                       "아이디어 본문과 초안 요약만 넘긴다.",
         "system_prompt": prompts.RED_TEAM,
         "tools": ro + [web_search(a["red_team_web_search_max_uses"])],
         "model": chat_model(settings, "red_team"),
@@ -165,9 +170,13 @@ def build_agent(settings: Settings, task: Task, inf: Infra) -> Any:
     ]
     subagents = []
     if task == "validate":
+        flags = feasibility_flags(settings)
         tools.append(web_search(a["web_search_max_uses"]))
-        middleware += [TodoListMiddleware(), AnthropicPauseTurnMiddleware(), WebEvidenceMiddleware(inf.app_pool)]
-        subagents.append(red_team_spec(settings, inf, backend))
+        middleware += [AnthropicPauseTurnMiddleware(), WebEvidenceMiddleware(inf.app_pool)]
+        if flags["todo"]:
+            middleware.append(TodoListMiddleware())
+        if flags["red_team"]:
+            subagents.append(red_team_spec(settings, inf, backend))
     return create_deep_agent(
         model=chat_model(settings, task),
         tools=tools,

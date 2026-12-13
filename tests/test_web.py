@@ -30,20 +30,24 @@ def _card(reason="관심 분야와 맞음"):
 
 
 def _memo():
-    return {"verdict": "조건부", "condition": "H1이 확인되면",
-            "hypotheses": [{"id": "H1", "status": "모름", "claim": "고객이 분명하다", "evidence": []},
-                           {"id": "H4", "status": "지지", "claim": "한국에 빈자리",
-                            "evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"},
-                                         {"kind": "web", "ref_id": "javascript:alert(1)", "quote": "q"}]}],
-            "existing": [], "red_team": [{"response": "수용", "objection": "o", "evidence": "e"}],
-            "prior_art": {"tech_startup": False, "skipped_reason": "운영 중심"}, "unknowns": ["H1"],
-            "next_experiments": [{"target_hypothesis": "H1", "method": "인터뷰", "detail": "d"}] * 3,
-            "coverage_note": "c", "self_check": {"passed": True, "rounds": 1}}
+    """기술 가능성 메모 (2026-12-13: 시장 검증 메모를 바꿨다). 웹 근거 링크에 javascript: 가 섞여도 링크가 되지 않아야 한다."""
+    ev = {"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"}
+    return {"action": "조사", "skip_reason": "",
+            "core_tech": [{"element": "청구서에서 AI 비용 항목 뽑기", "state": "표 추출 정확도 95% (영수증 데이터셋)",
+                           "evidence": [ev, {"kind": "web", "ref_id": "javascript:alert(1)", "quote": "q"}]}],
+            "reuse": [{"name": "OpenCost", "kind": "오픈소스", "url": "", "use_for": "비용 집계", "note": "링크 확인 안 함"}],
+            "unit_cost": {"unit": "청구서 1장", "usd_low": 0.001, "usd_high": 0.01, "calc": "Haiku 1회 × 장당", "evidence": []},
+            "hardest": {"part": "회사마다 다른 청구서 형식", "why": "형식이 수십 종", "data_needed": "청구서 표본 50장"},
+            "scope_3m": {"core_feasible": True, "in_scope": ["비용 수집"], "out_of_scope": ["성과 측정"], "why": "추출은 기존 모델로 된다"},
+            "needs_from_me": ["청구서 표본"], "unverified": ["성과 지표 자동 측정"],
+            "hypotheses": [{"id": "H5", "status": "지지", "claim": "혼자 3개월에 핵심이 된다", "evidence": [ev]},
+                           {"id": "H8", "status": "모름", "claim": "추출 수준이 논문으로 확인된다", "evidence": []}],
+            "patent_note": "특허: 확인 안 함(키 없음)"}
 
 
 BRIEF = {"product": "AI 비용 대시보드를 중소기업 CFO에게", "first_user": "CFO가 월 AI 비용을 본다",
          "scope_in": ["비용 수집"], "scope_out": [], "risks": [], "stack": "Python",
-         "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H1"]}],
+         "steps": [{"goal": "데모 화면", "done_when": "CFO 3명이 봄", "checks": ["H5"]}],
          "needs_from_me": ["CFO 인터뷰"], "estimate": "3개월", "memo_run_id": 3}
 
 
@@ -113,7 +117,8 @@ def test_pages_render_and_escape(web):
     home = client.get("/").text
     assert "&lt;script&gt;" in home and "AI 비용 대시보드" in home and "침묵·보류" in home
     idea = client.get("/ideas/5?view=memo").text
-    assert "새 검증 메모 제안" in idea and "웹 근거" in idea and "조건부" in idea
+    assert "새 기술 메모 제안" in idea and "웹 근거" in idea and "3개월 가능" in idea
+    assert "회사마다 다른 청구서 형식" in idea                  # 가장 어려운 부분은 늘 보인다
     assert "Claude 작업 지시서" not in idea                     # 제안 중인 메모에는 지시서가 없다
     with psycopg.connect(web[2]) as c:
         c.execute("INSERT INTO ideas (id, source, data) VALUES (9, 'manual', %s)",
@@ -337,31 +342,9 @@ def test_memo_tab_skips_checkpoint_history(web, monkeypatch):
     assert client.get("/ideas/5?view=trace").status_code == 200 and calls == ["validate-3"]
 
 
-def test_idea_analysis_tab_archive_and_auto_mode(web, monkeypatch):
-    """분석 탭: 줄글의 [C숫자]가 각주가 되고 회사 표에 링크(http만)로 나온다. 보관 토글. 자동 승인 모드 메뉴."""
-    from idea_radar import analysis as an
+def test_idea_archive_and_restore(web):
+    """보관 ↔ 되살리기 (2026-12-13: 분석 탭은 기능과 함께 지웠다)."""
     client, app, dsn, _ = web
-    with psycopg.connect(dsn) as c:
-        data = c.execute("SELECT data FROM ideas WHERE id = 5").fetchone()[0]
-        a = {"similar": f"Larridin[C1]은 비슷하다 {EVIL}.", "strengths": "좋다[C1].", "recommend": "볼 것: Other[C2].",
-             "fields_hash": an.fields_hash(data), "model": "claude-sonnet-5-5", "companies": 2, "cost_usd": 0.05,
-             "warnings": [], "at": "2026-12-11T00:00:00+00:00"}
-        c.execute("UPDATE ideas SET data = data || jsonb_build_object('analysis', %s::jsonb) WHERE id = 5", (Jsonb(a),))
-    page = client.get("/ideas/5").text                       # 기본 탭 = 분석
-    assert "이미 있거나 비슷한 서비스" in page and EVIL not in page and "&lt;script&gt;" in page
-    assert 'href="#an-ref-1"' in page and 'href="#an-ref-2"' in page and "[C1]" not in page
-    assert page.count('id="an-ref-') == 2                    # 같은 회사는 각주 하나
-    assert 'href="javascript:' not in page                   # 기사 링크는 http만
-    # 고치면 낡음 표시 (분석 실행은 막아 둔다)
-    called: list = []
-    monkeypatch.setattr(an, "analyze", lambda conn, settings, idea_id, **k: called.append(idea_id))
-    client.post("/ideas/5", data={"title": "고친 제목"})
-    for _ in range(100):                                    # 백그라운드 분석이 분석 모듈을 부른다
-        if called:
-            break
-        time.sleep(0.02)
-    assert called == [5]
-    assert "낡음" in client.get("/ideas/5").text
     # 보관 ↔ 되살리기. 보관하면 대기 중인 검증이 끝난다
     with psycopg.connect(dsn) as c:
         c.execute("INSERT INTO events (id, kind, idea_id, status) VALUES (8, 'validate', 5, 'pending')")

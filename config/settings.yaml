@@ -74,29 +74,25 @@ agent:
   model: claude-sonnet-5-5
   langsmith_project: idea-radar
   user_id: me                # /memories/ 구분용 (사용자 1명)
-  pre_validate: true         # 카드가 후보 초안을 달고 나가면 승인 전에 미리 검증한다 (PLAN 12-10 결정)
+  pre_validate: true         # 카드가 후보 초안을 달고 나가면 승인 전에 미리 기술 조사를 한다 (PLAN 12-10 결정)
   auto_approve: true         # judge를 통과한 제안을 서버가 사람 대신 승인한다 (PLAN 12-11 결정). false면 승인 대기 화면에서 사람이 결정
   event_retries: 1           # 오류로 실패한 이벤트를 다음 회차에 다시 돌리는 횟수 (새 thread). 예산 부족은 실패가 아니라 미룸
-  effort: {explore: medium, validate: high, watch: medium, red_team: medium}
+  effort: {explore: medium, validate: high, red_team: medium}   # validate = 기술 가능성 조사
   max_tokens: 16000
-  model_call_limit: {explore: 12, validate: 40, watch: 10, red_team: 4}    # thread당 모델 호출 상한. 반론은 지시가 2번(검색 → 정리)이고 4는 안전 여유
+  model_call_limit: {explore: 12, validate: 40, red_team: 4}    # thread당 모델 호출 상한. 반론은 지시가 2번(검색 → 정리)이고 4는 안전 여유
   # 웹 검색 상한. API의 max_uses는 요청(모델 호출) 1번마다의 상한이라 실행 전체를 막지 못한다 (5였을 때 검증 1회에 10번 썼다).
   # 실행 전체 횟수는 과제 문장(web_search_total)으로 정한다. 도중에 도구를 빼면 캐시가 통째로 깨져 더 비싸다 (2026-12-12)
-  web_search_max_uses: 2     # 검증 메인, 요청 1번당
-  web_search_total: 4        # 검증 메인, 실행 전체 (지시)
+  web_search_max_uses: 2     # 기술 조사 메인, 요청 1번당
+  web_search_total: 4        # 기술 조사 메인, 실행 전체 (지시)
   red_team_web_search_max_uses: 2
-  estimate_usd: {explore: 0.5, validate: 4.0, watch: 0.5}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치
+  estimate_usd: {explore: 0.5, validate: 1.0}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치. 기술 조사 실측 $0.22 (12-13, 반론 끔)의 약 4.5배: judge 재시도 2회·반론 켬 여유
+  # 기술 조사에서 켜고 끄는 것 (DESIGN §2 ③, 2026-12-13). 예제 한 건으로 켜고 끈 비교를 본 뒤 정한다 (PLAN §2)
+  feasibility:
+    red_team: false          # 기술 반론 서브에이전트 (논문·웹으로 반대 근거)
+    todo: false              # 계획 도구 write_todos
+    notes: false             # 가상 파일 노트 /work/evidence.md
 
-# 아이디어 분석 (DESIGN §2 ②-1): 내 DB만 보고 쓰는 줄글. Messages API 1회
-analysis:
-  model: claude-sonnet-5-5
-  effort: medium
-  max_tokens: 8000
-  max_companies: 600         # 판정 통과 회사, 최근 순
-  estimate_usd: 0.15         # 예산 장치가 호출 전에 남은 예산과 비교하는 1회 추정치
-  cycle_limit: 10            # 회차마다 채우는 최대 건수
-
-# 감시 검색어 (DESIGN §2 ④): 메모 저장 뒤 Haiku 1회. 매칭(events.match_watch)은 LLM 없이 watch 설정으로
+# 감시 검색어 (DESIGN §2 ④): 아이디어 본문으로 Haiku 1회. 매칭(events.match_watch)은 LLM 없이 watch 설정으로
 watch_terms:
   model: claude-haiku-5-5
   effort: low
@@ -107,8 +103,16 @@ watch:
   since_days: 14             # 이 기간 안에 처음 들어온 회사만 본다
   min_hits: 1                # 맞은 검색어 수 (문제·방식 쪽 1개 이상은 늘 필요). 해외 회사는 한국 고객 쪽 말이 거의 안 맞아 1로 둔다
   max_per_idea: 3            # 한 번에 아이디어 하나당 감시 이벤트 상한
+  # 감시 거르기 (watch.py, 2026-12-13): 이벤트마다 Haiku 1회로 같음·비슷함·무관을 가려 참고 목록에 더한다.
+  # false면 LLM 없이 걸린 회사를 바로 더한다 (사용자 기본안)
+  filter: true
+  model: claude-haiku-5-5
+  effort: low
+  max_tokens: 1500
+  estimate_usd: 0.005
+  cycle_limit: 20
 
-# Claude 작업 지시서 (DESIGN §2 ③): 검증 메모가 저장된 뒤 Sonnet 1회. 도구·웹 검색 없음
+# Claude 작업 지시서 (DESIGN §2 ③): 기술 메모가 저장된 뒤 Sonnet 1회. 도구·웹 검색 없음
 brief:
   model: claude-sonnet-5-5
   effort: medium

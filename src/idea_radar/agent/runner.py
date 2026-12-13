@@ -1,6 +1,6 @@
 """에이전트 실행과 승인 재개 (서버 쪽).
 
-- start_explore: 예산 확인 → 이벤트·실행 기록 → invoke → settle.
+- start_explore / start_validate(기술 가능성 조사): 예산 확인 → 이벤트·실행 기록 → invoke → settle.
 - settle: interrupt가 오면 승인 도구 인자를 judge로 검사한다.
   실패한 제안은 서버가 사유를 담아 reject로 바로 재개한다 (고쳐서 다시 제안하게 한다).
   통과한 제안·취향 메모 쓰기는 agent_actions에 승인 대기로 남기고 멈춘다.
@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 from .. import budget, judge, ledger
 from ..config import Settings
 from . import prompts
-from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent
+from .build import OUTPUT, PINNED_SKILLS, Infra, build_agent, feasibility_flags
 from .tools import apply_memo
 from .context import Ctx, Task
 from .middleware import UNTRUSTED_HEAD, UNTRUSTED_TAIL, UsageCallback
@@ -31,12 +31,11 @@ from .middleware import UNTRUSTED_HEAD, UNTRUSTED_TAIL, UsageCallback
 log = logging.getLogger(__name__)
 
 ACTION_OF = {"카드": "card", "침묵": "silent", "보류": "held", "제안": "proposal"}
-PROPOSAL_KINDS = ("idea", "memo", "memo_patch")
+PROPOSAL_KINDS = ("idea", "memo")   # memo_patch(감시 에이전트의 메모 변경)는 2026-12-13에 지웠다
 MAX_AUTO_REJECTS = 2          # 서버 검증 실패로 자동 거절하는 횟수 (한 실행)
 # 자동 거절이 상한에 닿았을 때 덧붙이는 지시 (제안 종류별)
 LAST_REJECT_TAIL = {
     "idea": " — 다시 제안하지 말고 최종 출력을 보류로 내라.",
-    "memo_patch": " — 다시 제안하지 말고 침묵으로 끝내라.",
     "memory": " — 메모는 고치지 말고 하던 작업을 끝내라.",
 }
 DECISION_STATUS = {"approve": "approved", "edit": "edited", "reject": "rejected"}
@@ -61,7 +60,7 @@ class Runner:
         self.model = settings["agent"]["model"]
         self.user_id = settings["agent"]["user_id"]
         self._graphs: dict[str, Any] = {}
-        self.brief_client: Any = None   # 메모 뒤 호출(지시서·감시 검색어)의 클라이언트. 테스트가 가짜를 넣는다
+        self.brief_client: Any = None   # Messages API 1회 호출(지시서·감시 검색어·감시 거르기)의 클라이언트. 테스트가 가짜를 넣는다
 
     def graph(self, task: Task):
         if task not in self._graphs:
@@ -118,13 +117,18 @@ class Runner:
                                                       web_searches=self.s["agent"]["web_search_total"])
         if not self.s.secret("KIPRIS_SERVICE_KEY"):
             msg += prompts.NO_PATENT_TOOLS
+        flags = feasibility_flags(self.s)
+        msg += (prompts.TODO_NOTE if flags["todo"] else "") + (prompts.NOTES_NOTE if flags["notes"] else "") \
+            + (prompts.RED_TEAM_NOTE if flags["red_team"] else "")
+        _q(self.inf, "UPDATE agent_runs SET data = data || jsonb_build_object('feasibility_flags', %s::jsonb) WHERE id = %s",
+           (Jsonb(flags), run_id))
         msg += self._validate_context(idea_id)
         inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["validate"]}
         self._invoke("validate", inp, event_id, run_id, thread_id)
         return run_id
 
     def _validate_context(self, idea_id: int) -> str:
-        """검증이 늘 처음에 읽는 것(아이디어, 프로필, 출처 카드의 회사)을 첫 메시지에 넣는다 (2026-12-12).
+        """조사가 늘 처음에 읽는 것(아이디어, 프로필, 출처 카드의 회사)을 첫 메시지에 넣는다 (2026-12-12).
         모델 호출 1번(읽기만 하는 차례)과 그 결과를 다시 보내는 토큰을 아낀다. 기사가 섞인 것은 원문 격리 표시로 감싼다."""
         with self.inf.app_pool.connection() as c:
             idea = ledger.get_idea(c, idea_id)
@@ -137,29 +141,6 @@ class Runner:
         if company:
             parts.append(f"\n[get_company {src}] (출처 카드의 회사)\n" + UNTRUSTED_HEAD + dump(company) + UNTRUSTED_TAIL)
         return "".join(parts)
-
-    def start_watch(self, company_id: int, idea_id: int, event_id: int | None = None) -> int | None:
-        """같은 회사×아이디어는 한 번만 본다 (events_watch_once). 이미 있으면 None."""
-        self._require_budget("watch")
-        comp = _q(self.inf, "SELECT display_name FROM companies WHERE id = %s", (company_id,))
-        idea = _q(self.inf, "SELECT data->>'title' FROM ideas WHERE id = %s AND active", (idea_id,))
-        if not comp or not idea:
-            raise ValueError(f"company {company_id} 또는 idea {idea_id} 없음")
-        if event_id is None:
-            row = _q(self.inf, "INSERT INTO events (kind, company_id, idea_id, status) VALUES "
-                               "('watch', %s, %s, 'running') ON CONFLICT DO NOTHING RETURNING id",
-                     (company_id, idea_id))
-            if not row:
-                return None
-            event_id = row[0][0]
-        else:
-            _q(self.inf, "UPDATE events SET status = 'running' WHERE id = %s", (event_id,))
-        run_id, thread_id = self._new_run("watch", event_id)
-        msg = prompts.TASK_MESSAGE["watch"].format(event_id=event_id, company_id=company_id, name=comp[0][0],
-                                                   idea_id=idea_id, title=idea[0][0])
-        inp = {"messages": [{"role": "user", "content": msg}], "pinned_skills": PINNED_SKILLS["watch"]}
-        self._invoke("watch", inp, event_id, run_id, thread_id)
-        return run_id
 
     # ── 실행 한 번 + 정리 ──
     def _invoke(self, task: Task, inp: Any, event_id: int, run_id: int, thread_id: str, auto_rejects: int = 0):
@@ -288,21 +269,15 @@ class Runner:
             self._on_memo(out, event_id, run_id, thread_id, auto_rejects, idea_id)
             return
         # 서버가 자동 거절하지 않은 제안(자동 승인 포함)이 있었는가
-        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind IN ('idea', 'memo', 'memo_patch') "
+        had_proposal = bool(_q(self.inf, "SELECT 1 FROM agent_actions WHERE run_id = %s AND kind IN ('idea', 'memo') "
                                          "AND (data->>'auto_decision' IS NULL OR data->'auto_decision'->>'type' = 'approve')", (run_id,)))
         with self.inf.app_pool.connection() as c:
-            if task == "explore":
-                res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
-                judge.check_card_final(res, out, had_proposal)
-                # 결과는 최종 출력을 따른다 (제안이 승인됐어도 최종이 침묵이면 침묵)
-                action = ACTION_OF[out.action]
-            else:
-                res = judge.judge_watch(c, out, company_id, idea_id)
-                action = "memo_patch" if had_proposal else ACTION_OF[out.action]
+            res = judge.judge_explore(c, out, company_id, exclude_run_id=run_id)
+            judge.check_card_final(res, out, had_proposal)
+        # 결과는 최종 출력을 따른다 (제안이 승인됐어도 최종이 침묵이면 침묵)
+        action = ACTION_OF[out.action]
         if not res.passed and not had_proposal:
             action = "judge_failed"
-        verdict = getattr(out, "verdict", None)
-        _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (verdict, run_id))
         self._finish(run_id, event_id, action, {
             "output": out.model_dump(),
             "judge": {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
@@ -310,12 +285,12 @@ class Runner:
         })
 
     def _on_memo(self, out, event_id: int, run_id: int, thread_id: str, auto_rejects: int, idea_id: int) -> None:
-        """검증 메모 = 검증의 최종 출력 (2026-12-12: save_memo 승인 도구를 없앴다).
-        메모를 도구 인자로 한 번, 승인 뒤 최종 출력으로 또 한 번 쓰던 중복과, 승인 뒤 재개 단계(thinking 서명 오류가 나던 곳)를 없앤다.
+        """기술 가능성 메모 = 조사의 최종 출력 (2026-12-12: save_memo 승인 도구를 없앴다, 2026-12-13: 기술 메모로 바꿈).
         승인 관문은 그대로다: 서버가 judge로 검사해 통과하면 자동 승인해 저장하고(사람 승인 모드면 승인 대기),
-        실패하면 같은 thread에 사유를 보내 고치게 한다 (최대 MAX_AUTO_REJECTS회)."""
+        실패하면 같은 thread에 사유를 보내 고치게 한다 (최대 MAX_AUTO_REJECTS회).
+        건너뜀(기술 미지수 없음)도 메모로 저장하되 실행 결과는 침묵(silent)으로 남긴다."""
         with self.inf.app_pool.connection() as c:
-            res = judge.judge_validate(c, out, run_id)
+            res = judge.judge_feasibility(c, out, run_id, patents=self._patents())
         judged = {"passed": res.passed, "errors": res.errors, "warnings": res.warnings,
                   "update_of": res.update_of, "web_evidence": res.web_evidence}
         entry: dict[str, Any] = {"index": 0, "tool": "save_memo", "kind": "memo", "judge": judged,
@@ -329,7 +304,7 @@ class Runner:
             if not last:
                 msg = ("서버 검증 실패로 메모를 저장하지 않았다: " + res.summary() +
                        "\n지적된 부분만 도구 결과에서 다시 확인해 고친 메모를 최종 출력으로 다시 내라. "
-                       "고칠 수 없는 근거는 빼고 그 가설을 모름으로 바꾼다.")
+                       "고칠 수 없는 근거는 빼고 그 가설을 모름으로, 확인 못 한 링크는 비운다.")
                 self._invoke("validate", {"messages": [{"role": "user", "content": msg}]},
                              event_id, run_id, thread_id, auto_rejects + 1)
                 return
@@ -345,18 +320,21 @@ class Runner:
                 with self.inf.app_pool.connection() as c:
                     apply_memo(c, idea_id, out.model_dump(), run_id)
                 self._after_memo(idea_id)
-            action = "memo" if auto_approve else "proposal"
-        _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (out.verdict, run_id))
+            action = ("silent" if out.action == "건너뜀" else "memo") if auto_approve else "proposal"
+        _q(self.inf, "UPDATE agent_runs SET verdict = %s WHERE id = %s", (judge.memo_verdict(out.model_dump()), run_id))
         self._finish(run_id, event_id, action, {"output": out.model_dump(), "judge": judged})
 
+    def _patents(self) -> bool:
+        return bool(self.s.secret("KIPRIS_SERVICE_KEY"))
+
     def _decide_memo(self, action_id: int, run_id: int, data: dict, decision: dict) -> None:
-        """사람 승인 모드의 검증 메모 결정. 재개할 에이전트가 없다 (메모가 이미 최종 출력이다)."""
+        """사람 승인 모드의 기술 메모 결정. 재개할 에이전트가 없다 (메모가 이미 최종 출력이다)."""
         kind = decision["type"]
         args = decision["args"] if kind == "edit" else data["args"]
         if kind != "reject":
             memo = OUTPUT["validate"].model_validate(args["memo"])
             with self.inf.app_pool.connection() as c:
-                res = judge.judge_validate(c, memo, run_id)
+                res = judge.judge_feasibility(c, memo, run_id, patents=self._patents())
                 if not res.passed:
                     raise ValueError("고친 메모가 서버 검사를 통과하지 못함: " + res.summary())
                 apply_memo(c, int(data["args"]["idea_id"]), memo.model_dump(), run_id)
@@ -367,17 +345,20 @@ class Runner:
                      "data = data || jsonb_build_object('decision', %s::jsonb) WHERE id = %s",
            (DECISION_STATUS[kind], Jsonb(final), action_id))
         if kind != "reject":   # 거절이면 실행 결과는 제안(proposal)으로 남고, 거절은 agent_actions에 남는다
-            _q(self.inf, "UPDATE agent_runs SET action = 'memo' WHERE id = %s", (run_id,))
+            skipped = (args.get("memo") or {}).get("action") == "건너뜀"
+            _q(self.inf, "UPDATE agent_runs SET action = %s WHERE id = %s", ("silent" if skipped else "memo", run_id))
 
     def _after_memo(self, idea_id: int) -> None:
-        """메모가 저장되면 감시 검색어(watchterms.py, Haiku 1회)와 Claude 작업 지시서(brief.py, Sonnet 1회)를 쓴다.
-        실패해도 검증은 성공으로 둔다 (*_error가 남고, 회차의 run_due가 다시 채운다)."""
+        """메모가 저장되면 Claude 작업 지시서(brief.py, Sonnet 1회)를 쓰고, 감시 검색어(watchterms.py, Haiku 1회)가
+        없거나 아이디어 본문이 바뀌었으면 쓴다. 실패해도 조사는 성공으로 둔다 (*_error가 남고, 회차의 run_due가 다시 채운다)."""
         from .. import brief, watchterms
         for name, mod in (("감시 검색어", watchterms), ("지시서", brief)):
             try:
                 with self.inf.app_pool.connection() as c:
+                    if mod is watchterms and not watchterms.is_due(c, idea_id):
+                        continue
                     mod.write(c, self.s, idea_id, self.brief_client)
-            except ValueError as e:      # 접기 권장·메모 없음
+            except ValueError as e:      # 3개월 안에 핵심이 안 됨·메모 없음
                 log.info("아이디어 %s %s 건너뜀: %s", idea_id, name, e)
             except Exception:  # noqa: BLE001
                 log.exception("아이디어 %s %s 실패", idea_id, name)

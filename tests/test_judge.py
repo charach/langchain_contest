@@ -3,9 +3,9 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from idea_radar import db, judge
-from idea_radar.schemas import (Evidence, Existing, Experiment, ExploreOutput, Hypothesis, IdeaDraft, Insight,
-                                Match, Novelty, PriorArt, SelfCheck, ValidateOutput, WatchOutput, Affected,
-                                BuildBrief, BuildStep)
+from idea_radar.schemas import (BuildBrief, BuildStep, Evidence, ExploreOutput, FeasibilityOutput, Hardest,
+                                Hypothesis, IdeaDraft, Insight, Novelty, Reuse, Scope3m, TechElement, UnitCost,
+                                WatchCheck)
 
 BODY = "Larridin は現地時間2日、Pelion Ventures が主導するシリーズ A ラウンドで3,000万ドルを調達したと発表した。 It measures “AI spend” and outcomes."
 
@@ -72,70 +72,82 @@ def test_explore_existing_card_is_update_and_skip_blocks(conn):
     assert not judge.judge_explore(conn, _card(), 1).passed
 
 
-def _memo(ev_quote="3,000万ドルを調達", target="H2"):
-    return ValidateOutput(
-        verdict="조건부", condition="H2가 확인되면",
-        hypotheses=[Hypothesis(id="H1", status="모름", claim="c"),
-                    Hypothesis(id="H2", status="지지", claim="c",
-                               evidence=[Evidence(kind="ledger", ref_id="10", quote=ev_quote)])],
-        existing=[Existing(company_id=1, level="비슷함", same="s", diff="d", item_id=10,
-                           evidence_quote="Pelion Ventures が主導する")],
-        prior_art=PriorArt(tech_startup=False, skipped_reason="운영형"),
-        next_experiments=[Experiment(target_hypothesis=target, method="m", detail="d")],
-        coverage_note="c", self_check=SelfCheck(passed=True, rounds=1))
+def _feas(ev_quote="3,000万ドルを調達", url="", h5="지지", core=True, h7=None, note=""):
+    ev = [Evidence(kind="ledger", ref_id="10", quote=ev_quote)]
+    hyps = [Hypothesis(id="H5", status=h5, claim="c", evidence=ev), Hypothesis(id="H8", status="모름", claim="c")]
+    if h7:
+        hyps.append(Hypothesis(id="H7", status=h7, claim="c", evidence=ev if h7 != "모름" else []))
+    return FeasibilityOutput(
+        action="조사", core_tech=[TechElement(element="AI 지출 측정", state="s", evidence=ev)],
+        reuse=[Reuse(name="OpenTelemetry", kind="오픈소스", url=url, use_for="u")],
+        unit_cost=UnitCost(unit="기업 1곳·월", usd_low=1, usd_high=3, calc="호출 수 × 단가"),
+        hardest=Hardest(part="p", why="w", data_needed="d"),
+        scope_3m=Scope3m(core_feasible=core, in_scope=["a"], out_of_scope=["b"], why="y"),
+        hypotheses=hyps, patent_note=note)
 
 
-def _brief(checks=("H2",)):
+def _brief(checks=("H2",), risks=()):
     return BuildBrief(product="p", first_user="u", scope_in=["a"], scope_out=[], stack="Python",
                       steps=[BuildStep(goal="데모", done_when="고객이 써 봄", checks=list(checks))],
-                      needs_from_me=["고객 인터뷰"], risks=[], estimate="3개월")
+                      needs_from_me=["고객 인터뷰"], risks=list(risks), estimate="3개월")
 
 
-def test_validate(conn):
-    r = judge.judge_validate(conn, _memo(), run_id=None)
-    assert r.passed and r.warnings           # 다음 실험 1개라 경고만
-    assert not judge.judge_validate(conn, _memo(ev_quote="1億円を調達した"), None).passed
-    assert not judge.judge_validate(conn, _memo(target="H9"), None).passed
+def test_feasibility(conn):
+    assert judge.judge_feasibility(conn, _feas(), run_id=None).passed
+    assert not judge.judge_feasibility(conn, _feas(ev_quote="1億円を調達した"), None).passed   # 원문에 없는 인용
+    m = _feas(); m.hardest = Hardest(part=" ", why="", data_needed="")
+    assert "가장 어려운 부분" in judge.judge_feasibility(conn, m, None).summary()
+    m = _feas(); m.hardest = None
+    assert not judge.judge_feasibility(conn, m, None).passed
+    m = _feas(); m.unit_cost = UnitCost(unit="u", calc=" ")
+    assert "계산식" in judge.judge_feasibility(conn, m, None).summary()
+    m = _feas(); m.hypotheses = m.hypotheses[:1]
+    assert "H8" in judge.judge_feasibility(conn, m, None).summary()                         # H8이 없음
+    m = _feas(); m.core_tech[0].evidence = []
+    assert "근거가 없음" in judge.judge_feasibility(conn, m, None).summary()
+    assert not judge.judge_feasibility(conn, _feas(h5="반박", core=True), None).passed       # H5 반박인데 3개월 가능
+    assert judge.judge_feasibility(conn, _feas(h5="지지", core=False), None).warnings
 
 
-def test_validate_verdict_consistency(conn):
-    def with_verdict(verdict, condition="", h1="모름"):
-        m = _memo()
-        m.verdict, m.condition = verdict, condition
-        m.hypotheses[0] = Hypothesis(id="H1", status=h1, claim="c",
-                                     evidence=[] if h1 == "모름" else
-                                     [Evidence(kind="ledger", ref_id="10", quote="3,000万ドルを調達")])
-        return judge.judge_validate(conn, m, None)
-
-    assert with_verdict("해볼 만함").passed
-    assert not with_verdict("해볼 만함", h1="반박").passed        # 반박이 있는데 해볼 만함
-    assert with_verdict("접기 권장", h1="반박").passed
-    assert not with_verdict("접기 권장").passed                    # 반박이 없는데 접기 권장
-    assert not with_verdict("조건부", "고객 인터뷰에서 확인되면").passed   # 가설 번호 없음
-    assert not with_verdict("조건부", "H9가 확인되면").passed       # 메모에 없는 가설
-    assert with_verdict("조건부", "H1이 확인되면 해볼 만함, 아니면 접기").passed
+def test_feasibility_skip():
+    ok = FeasibilityOutput(action="건너뜀", skip_reason="흔한 집계 웹 앱")
+    assert judge.judge_feasibility(None, ok, None).passed
+    assert not judge.judge_feasibility(None, FeasibilityOutput(action="건너뜀"), None).passed
+    assert judge.memo_verdict(ok.model_dump()) == "건너뜀"
 
 
-def test_validate_web_evidence_counted(conn):
+def test_feasibility_links_must_come_from_search(conn):
     conn.execute("INSERT INTO events (id, kind, idea_id) VALUES (2, 'validate', 5)")
     conn.execute("INSERT INTO agent_runs (id, event_id) VALUES (8, 2)")
-    conn.execute("INSERT INTO web_evidence (run_id, url, data) VALUES (8, 'https://ex.com/a', %s)",
-                 (Jsonb({"title": "Market", "quote": "The market grew 40% in 2026 according to the survey."}),))
-    m = _memo()
-    m.hypotheses[0] = Hypothesis(id="H1", status="지지", claim="c",
-                                 evidence=[Evidence(kind="web", ref_id="https://ex.com/a", quote="market grew 40% in 2026")])
-    r = judge.judge_validate(conn, m, run_id=8)
-    assert r.passed and r.web_evidence == 1
-    assert not judge.judge_validate(conn, m, run_id=None).passed
+    conn.execute("INSERT INTO web_evidence (run_id, url, data) VALUES (8, 'https://github.com/open-telemetry/x', %s)",
+                 (Jsonb({"title": "OTel"}),))
+    assert judge.judge_feasibility(conn, _feas(url="https://github.com/open-telemetry/x/"), run_id=8).passed
+    r = judge.judge_feasibility(conn, _feas(url="https://made-up.example/repo"), run_id=8)
+    assert not r.passed and "검색 결과에 없음" in r.summary()
+    assert not judge.judge_feasibility(conn, _feas(url="https://github.com/open-telemetry/x"), run_id=None).passed
 
 
-def test_watch(conn):
-    ok = WatchOutput(action="제안", reason="r", match=Match(company_id=1, idea_id=5, item_id=10,
-                     evidence_quote="Pelion Ventures が主導する"),
-                     affected=[Affected(hypothesis_id="H4", change="반박 추가")], memo_patch="p")
-    assert judge.judge_watch(conn, ok, 1, 5).passed
-    assert not judge.judge_watch(conn, ok, 2, 5).passed
-    assert judge.judge_watch(conn, WatchOutput(action="침묵", reason="키워드만 같음"), 1, 5).passed
+def test_feasibility_without_patent_key(conn):
+    assert not judge.judge_feasibility(conn, _feas(), None, patents=False).passed             # 확인 안 함이 없음
+    assert judge.judge_feasibility(conn, _feas(note="특허: 확인 안 함(키 없음)"), None, patents=False).passed
+    assert judge.judge_feasibility(conn, _feas(h7="모름", note="특허: 확인 안 함(키 없음)"), None, patents=False).passed
+    r = judge.judge_feasibility(conn, _feas(h7="지지", note="특허: 확인 안 함(키 없음)"), None, patents=False)
+    assert not r.passed and "H7" in r.summary()
+    assert judge.judge_feasibility(conn, _feas(h7="지지"), None, patents=True).passed
+
+
+def test_memo_verdict():
+    assert judge.memo_verdict(_feas().model_dump()) == "3개월 가능"
+    assert judge.memo_verdict(_feas(core=False, h5="모름").model_dump()) == "3개월 어려움"
+    assert judge.memo_verdict({"verdict": "조건부"}) is None and judge.memo_verdict(None) is None
+
+
+def test_check_ref(conn):
+    ok = WatchCheck(level="비슷함", note="같은 AI 지출 측정", item_id=10, evidence_quote="Pelion Ventures が主導する")
+    assert judge.check_ref(conn, ok, 1).passed
+    assert not judge.check_ref(conn, ok, 2).passed                                             # 다른 회사 기사
+    assert not judge.check_ref(conn, ok.model_copy(update={"evidence_quote": "없는 문장입니다만"}), 1).passed
+    assert judge.check_ref(conn, WatchCheck(level="무관", note="말만 겹침", item_id=0, evidence_quote=""), 1).passed
 
 
 def test_proposal_checks_live_in_judge(conn):
@@ -150,10 +162,6 @@ def test_proposal_checks_live_in_judge(conn):
                                               idea_id=None, run_id=999)[1].summary()
     kind, r = judge.judge_proposal(conn, "delete_file", {}, company_id=1, idea_id=None, run_id=999)
     assert kind == "memory" and not r.passed
-    # 감시 침묵을 메모 변경 도구로 내면 거절한다 (빈 변경이 메모에 붙던 문제, 2026-12-12 재생)
-    kind, r = judge.judge_proposal(conn, "propose_memo_update", {"idea_id": 1, "change": {"action": "침묵", "reason": "무관"}},
-                                   company_id=1, idea_id=1, run_id=999)
-    assert kind == "memo_patch" and "제안일 때만" in r.summary()
 
 
 def test_card_final_needs_approved_proposal(conn):
@@ -186,12 +194,23 @@ def test_memory_write_is_one_rule_line(conn):
 
 
 def test_check_brief():
-    assert judge.check_brief(_brief(), ["H1", "H2"]).passed
-    assert not judge.check_brief(_brief(checks=("H9",)), ["H1", "H2"]).passed     # 메모에 없는 가설
-    b = _brief(); b.steps = []
-    assert not judge.check_brief(b, ["H2"]).passed
-    b = _brief(); b.product = " "
-    assert "product" in judge.check_brief(b, ["H2"]).summary()
+    memo = _feas().model_dump()
+    ok = _brief(checks=("H5",), risks=("가장 어려운 부분",))
+    ok.stack = "Python, OpenTelemetry"
+    assert judge.check_brief(ok, memo).passed
+    bad = ok.model_copy(deep=True); bad.steps[0].checks = ["H2"]
+    assert not judge.check_brief(bad, memo).passed                         # 메모에 없는 가설 (예전 시장 가설)
+    bad = ok.model_copy(deep=True); bad.stack = "Python"
+    assert "가져다 쓸 것" in judge.check_brief(bad, memo).summary()        # 가져다 쓸 것이 구성·단계에 없음
+    assert "risks" in judge.check_brief(_brief(checks=()), memo).summary()
+    bad = ok.model_copy(deep=True); bad.steps = []
+    assert not judge.check_brief(bad, memo).passed
+    bad = ok.model_copy(deep=True); bad.product = " "
+    assert "product" in judge.check_brief(bad, memo).summary()
+    assert judge.check_brief(_brief(checks=(), risks=("r",)), {"action": "건너뜀"}).passed
+    # 이름 뒤 괄호 설명은 빼고 찾는다 (12-13 재생: "Gemini API (영상 입력)"이 stack의 "Gemini API"와 안 맞아 실패)
+    paren = {**memo, "reuse": [{**memo["reuse"][0], "name": "OpenTelemetry (계측 표준, 가정)"}]}
+    assert judge.check_brief(ok, paren).passed
 
 
 def test_brief_markdown():

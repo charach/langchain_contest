@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-Task = Literal["explore", "validate", "watch"]
+Task = Literal["explore", "validate"]   # validate = 기술 가능성 조사 (내부 이름은 그대로, 2026-12-13)
 
 
 @dataclass

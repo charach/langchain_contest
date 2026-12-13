@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import analysis, countries, events, fmt, judge
+from . import countries, events, fmt, judge
 from .config import Settings
 from .egress import Egress, EgressError, HTTPError
 
@@ -165,7 +165,7 @@ def _plain(msg: str) -> str:
 
 
 def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> str:
-    """카드 1장 = 회사 1곳 = 메시지 1통. 핵심만: 회사·나라·투자, 종류·한 줄 소개, 나온 아이디어와 판정, 링크.
+    """카드 1장 = 회사 1곳 = 메시지 1통. 핵심만: 회사·나라·투자, 종류·한 줄 소개, 나온 아이디어와 기술 조사 결과, 링크.
     card는 웹 카드함과 같은 것(web.data.explore_cards), company는 web.data.companies_by_id의 한 줄."""
     kind = (card["card"] or {}).get("card_kind")
     money = " ".join(x for x in (company.get("round") or "", fmt.amount(company.get("amount_usd"))) if x)
@@ -176,7 +176,7 @@ def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> st
     if kind or one:
         lines.append(" ".join(x for x in (f"[{_e(kind)}]" if kind else "", one) if x))
     if idea:
-        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(idea['verdict'] or '검증 대기')}")
+        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(idea['verdict'] or '조사 대기')}")
     if base:
         lines.append(f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}")
     return "\n".join(lines)
@@ -185,7 +185,7 @@ def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> st
 def _idea_message(idea: dict, base: str) -> str:
     """카드 없이 들어온 아이디어 (직접 등록·텔레그램) 1개 = 메시지 1통."""
     lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 60))}</b>",
-             f"[내 아이디어] {_e(idea['verdict'] or '검증 대기')}"]
+             f"[내 아이디어] {_e(idea['verdict'] or '조사 대기')}"]
     if base:
         lines.append(f"{base}/ideas/{idea['id']}")
     return "\n".join(lines)
@@ -202,15 +202,19 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     base = (settings.raw.get("telegram", {}).get("base_url") or "").rstrip("/")
     cols = ("id", "source", "title", "verdict", "via", "run_id")
     idea_sql = f"""
-        SELECT i.id, i.source, i.data->>'title', i.data->'memo'->>'verdict', i.data->>'via', i.data->>'from_run_id'
+        SELECT i.id, i.source, i.data->>'title', i.data->'memo', i.data->>'via', i.data->>'from_run_id'
         FROM ideas i WHERE {ACTIVE_IDEA} AND """
-    new_ideas = [dict(zip(cols, r)) for r in conn.execute(
+
+    def row(r) -> dict:   # verdict = 기술 메모의 한 줄 결론 (3개월 가능·3개월 어려움·건너뜀)
+        d = dict(zip(cols, r))
+        return {**d, "verdict": judge.memo_verdict(d["verdict"])}
+    new_ideas = [row(r) for r in conn.execute(
         idea_sql + "i.created_at > %s AND i.created_at <= %s ORDER BY i.created_at", (since, now)).fetchall()]
     cards = sorted((c for c in webdata.explore_cards(conn)["cards"]
                     if c["ended_at"] and since < c["ended_at"] <= now), key=lambda c: c["ended_at"])
     companies = webdata.companies_by_id(conn, [c["company_id"] for c in cards])
     idea_ids = [c["idea_id"] for c in cards if c["idea_id"]]
-    ideas = {i["id"]: i for i in (dict(zip(cols, r)) for r in conn.execute(
+    ideas = {i["id"]: i for i in (row(r) for r in conn.execute(
         idea_sql + "i.id = ANY(%s)", (idea_ids,)).fetchall())} if idea_ids else {}
     run_ids = {str(c["run_id"]) for c in cards}
 
@@ -271,11 +275,12 @@ def idea_fields(text: str) -> dict:
 
 
 def register_idea(conn: psycopg.Connection, text: str) -> int:
-    """웹 [직접 등록]과 같다: manual 아이디어 + 검증 대기 이벤트. 분석은 부른 쪽이 돌린다."""
+    """웹 [직접 등록]과 같다: manual 아이디어 + 기술 조사 대기 이벤트."""
     return events.register_manual_idea(conn, idea_fields(text), via="telegram")
 
 
-def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int) -> tuple[int | None, str | None]:
+def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int,
+                  base_url: str = "") -> tuple[int | None, str | None]:
     """업데이트 1건을 처리한다. (등록한 idea_id, 답장 글). 이미 처리했거나 다른 채팅이면 (None, None)."""
     msg = upd.get("message") or {}
     from_chat = (msg.get("chat") or {}).get("id")
@@ -296,7 +301,10 @@ def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int) -> tuple[in
         note, reply = "짧은 글", "아이디어로 보기엔 짧아서 등록하지 않았다.\n\n" + HELP
     else:
         idea_id = register_idea(conn, text)
-        reply = f"등록함: {idea_fields(text)['title']}\n내 DB로 분석하는 중이다 (1분 안팎). 끝나면 보낸다."
+        # 등록 확인 + 링크만 보낸다 (2026-12-13: 분석 줄글 답장을 지웠다). 기술 조사는 다음 회차에 돈다
+        reply = f"등록함: {idea_fields(text)['title']}\n기술 조사 대기에 넣었다. 결과는 웹에서 본다."
+        if base_url:
+            reply += f"\n{base_url.rstrip('/')}/ideas/{idea_id}"
     conn.execute("UPDATE telegram_updates SET idea_id = %s, data = %s WHERE update_id = %s",
                  (idea_id, Jsonb({"note": note} if note else {}), upd["update_id"]))
     return idea_id, reply
@@ -307,30 +315,8 @@ def next_offset(conn: psycopg.Connection) -> int | None:
     return last + 1 if last is not None else None
 
 
-def analysis_text(conn: psycopg.Connection, idea_id: int, base_url: str = "") -> str:
-    """분석 줄글을 텔레그램용 평문으로: [C id]는 회사 이름으로 바꾼다."""
-    row = conn.execute("SELECT data FROM ideas WHERE id = %s", (idea_id,)).fetchone()
-    data = row[0] if row else {}
-    a = data.get("analysis")
-    title = data.get("title") or f"아이디어 {idea_id}"
-    if not a:
-        err = data.get("analysis_error")
-        return f"「{title}」 분석을 못 했다" + (f": {err[:300]}" if err else "") + ". 웹에서 [다시 분석]을 누른다."
-    ids = {int(m) for k, _ in analysis.SECTIONS for m in judge.CITE.findall(a.get(k) or "")}
-    names = dict(conn.execute("SELECT id, display_name FROM companies WHERE id = ANY(%s)", (list(ids),)).fetchall()) \
-        if ids else {}
-    parts = [f"「{title}」 분석"]
-    for key, label in analysis.SECTIONS:
-        body = judge.CITE.sub(lambda m: f"({names.get(int(m.group(1)), '회사 ' + m.group(1))})", a.get(key) or "")
-        if body.strip():
-            parts += ["", f"■ {label}", body.strip()]
-    if base_url:
-        parts += ["", f"{base_url.rstrip('/')}/ideas/{idea_id}"]
-    return "\n".join(parts)
-
-
 def poll_once(connect: Callable[[], Any], bot: Bot, chat_id: int, timeout: int,
-              on_idea: Callable[[int], None]) -> int:
+              on_idea: Callable[[int], None], base_url: str = "") -> int:
     """getUpdates 1번 → 처리 → 답장. 처리한 업데이트 수. 롱 폴링 동안은 DB 연결을 잡지 않는다.
     connect(): DB 연결을 주는 컨텍스트 매니저 (풀의 connection)."""
     with connect() as conn:
@@ -338,7 +324,7 @@ def poll_once(connect: Callable[[], Any], bot: Bot, chat_id: int, timeout: int,
     ups = bot.updates(offset, timeout)
     for u in sorted(ups, key=lambda x: x["update_id"]):
         with connect() as conn:
-            idea_id, reply = handle_update(conn, u, chat_id)
+            idea_id, reply = handle_update(conn, u, chat_id, base_url)
         if reply:
             try:
                 bot.send(chat_id, reply)

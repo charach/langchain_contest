@@ -136,9 +136,9 @@
         {% endif %}
       </div>
       <div class="sec tight">
-        <h3 class="sec-h">한국 유사 서비스</h3>
-        <div class="kr-big">{{ ui.kr(nv.kr_exists, big=True) }}</div>
-        {% if nv.note %}<p class="prose">{{ nv.note }}</p>{% endif %}
+        <h3 class="sec-h">한국에서 비슷한 곳 <span class="muted small">· 참고</span></h3>
+        {{ ui.kr_list(co) }}
+        {% if nv.note %}<p class="prose small">{{ nv.note }}</p>{% endif %}
       </div>
     </section>
 
@@ -165,21 +165,22 @@
 
     {% set pv = run.pre %}
     {% if pv %}
-      {% set vk = VERDICT_CLASS.get(pv.memo.verdict) if pv.memo else None %}
+      {% set vk = VERDICT_CLASS.get(pv.verdict) if pv.verdict else None %}
       <section class="prebox{{ ' v-' ~ vk if vk }}">
         <div class="pb-main">
-          <div class="pb-head"><span class="pb-label">{{ '검증 결과' if pv.active or not manual_approval else '미리 검증 결과' }}</span>
-            {% if pv.memo %}<span class="pb-verdict v-{{ vk }}"><span class="vdot" aria-hidden="true"></span>{{ pv.memo.verdict }}</span>
+          <div class="pb-head"><span class="pb-label">{{ '기술 조사' if pv.active or not manual_approval else '미리 기술 조사' }}</span>
+            {% if pv.verdict %}<span class="pb-verdict v-{{ vk }}"><span class="vdot" aria-hidden="true"></span>{{ pv.verdict }}</span>
               {% if pv.memo_pending %}<span class="b b-accent">메모 승인 대기</span>{% endif %}
-            {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>검증 중…</span>
-            {% elif pv.state == 'pending' %}<span class="b b-solid-bg">검증 대기</span>
-            {% elif pv.state == 'failed' %}<span class="b b-drop-dash">검증 실패</span>
+            {% elif pv.state == 'running' %}<span class="busy-note"><span class="spinner" aria-hidden="true"></span>조사 중…</span>
+            {% elif pv.state == 'pending' %}<span class="b b-solid-bg">조사 대기</span>
+            {% elif pv.state == 'failed' %}<span class="b b-drop-dash">조사 실패</span>
             {% else %}<span class="muted">아직 없음</span>{% endif %}
           </div>
-          {% if pv.memo and pv.memo.condition %}<span class="pb-text">{{ pv.memo.condition }}</span>
+          {% if pv.memo and pv.memo.hardest %}<span class="pb-text">가장 어려운 부분 · {{ pv.memo.hardest.part }}</span>
+          {% elif pv.memo and pv.memo.skip_reason %}<span class="pb-text">{{ pv.memo.skip_reason }}</span>
           {% elif pv.state == 'pending' and not pv.memo %}<span class="pb-text small">다음 회차에 주간 예산 안에서 돈다.</span>{% endif %}
         </div>
-        <a class="btn" href="/ideas/{{ pv.idea_id }}?view=memo">메모 보기 →</a>
+        <a class="btn" href="/ideas/{{ pv.idea_id }}">메모 보기 →</a>
       </section>
     {% endif %}
 

@@ -17,7 +17,7 @@
     <span class="chips">
       {{ ui.ctype(card_type(r)) }}
       {% for k in card_kinds(r) %}{{ ui.kind(k) }}{% endfor %}
-      {% if c.novelty %}{{ ui.kr(c.novelty.kr_exists) }}{% endif %}
+      {% if co and co.kr_matches %}<span class="b b-line" title="B단계가 찾은 한국의 비슷한 곳 (참고)">한국 비슷한 곳 {{ co.kr_matches | length }}</span>{% endif %}
       {{ ui.pre_badge(r.pre) }}
       {% if r.update_of %}<span class="b b-line ink">갱신됨</span>{% endif %}
       {{ ui.card_state(st) }}

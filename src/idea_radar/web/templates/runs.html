@@ -102,7 +102,7 @@
         <h3 class="sec-hl">남긴 것</h3>
         <div class="linklist">
           {% if run.task == 'explore' %}<a href="/?run={{ run.id }}"><span>카드함에서 보기</span></a>
-          {% elif run.idea_id %}<a href="/ideas/{{ run.idea_id }}"><span>내 아이디어 · 검증 메모</span></a>{% endif %}
+          {% elif run.idea_id %}<a href="/ideas/{{ run.idea_id }}"><span>내 아이디어 · 기술 메모</span></a>{% endif %}
           {% if d.output %}<a href="/runs/{{ run.id }}#output"><span>최종 구조화 출력</span></a>{% endif %}
           <a href="/runs/{{ run.id }}#steps"><span>판단 단계 · 도구 호출 {{ (d.tool_calls or []) | length }}</span></a>
           <a href="/runs/{{ run.id }}#notes"><span>작업 노트 <span class="mono muted">/work/*.md</span></span></a>
