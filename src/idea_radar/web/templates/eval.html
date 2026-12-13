@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}탐색 라벨 · 아이디어 레이더{% endblock %}
+{% block content %}
+<header class="ph ruled">
+  <div class="ph-text">
+    <h1>탐색 라벨</h1>
+    <p class="sub"><strong>{{ done }}</strong> / {{ items | length }} 붙임.
+      회사마다 "나에게 카드로 보여 줘야 했나"를 고른다. 에이전트가 낸 결과와 추천 판정은 일부러 숨겼다 (내 판단을 재는 것이라).
+      누르면 바로 <span class="mono small">{{ path }}</span>에 저장되고 다음 회사로 넘어간다.</p>
+  </div>
+</header>
+
+{% if not items %}
+<section class="panel pad"><div class="empty"><b>라벨 파일이 없다</b><span><code>idea-radar eval-export explore --n 40</code>으로 만든다</span></div></section>
+{% else %}
+<section class="panel pad co-list">
+  {% for it in items %}{% set r = it.co %}{% set nxt = loop.nextitem.company_id if loop.nextitem else '' %}
+  <article class="co-row eval-row{% if it.label %} labeled{% endif %}" id="c{{ it.company_id }}" style="display:block;padding:14px 0;border-bottom:1px solid var(--line, #ddd)">
+    <div class="co-name" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap">
+      <span class="mono small muted">{{ loop.index }}</span>
+      <b>{{ r.display_name if r else it.name }}</b>
+      {% if it.label == 'card' %}<span class="b b-accent">카드</span>{% elif it.label == 'silent' %}<span class="b b-line">침묵</span>{% endif %}
+      {% if r %}<span class="co-meta mono small">{{ r.category }}{% if r.country %} · {{ r.country | country }}{% endif %}{% if r.round %} · {{ r.round }}{% endif %}{% if r.amount_usd %} · {{ r.amount_usd | amount }}{% endif %}</span>{% endif %}
+    </div>
+    <p class="co-line" style="margin:6px 0">{{ (r.one_liner if r else it.one_liner) or '—' }}</p>
+    {% if r %}
+    <dl class="co-dl">
+      {% if r.customer %}<dt>고객</dt><dd>{{ r.customer }}</dd>{% endif %}
+      {% if r.product %}<dt>제품</dt><dd>{{ r.product }}</dd>{% endif %}
+      {% if r.business %}<dt>사업</dt><dd>{{ r.business }}</dd>{% endif %}
+      {% if r.keywords %}<dt>키워드</dt><dd>{% for k in r.keywords %}<span class="chip sm">{{ k }}</span> {% endfor %}</dd>{% endif %}
+      {% set hp = r.homepage | safe_url %}{% if hp %}<dt>홈페이지</dt><dd><a href="{{ hp }}" target="_blank" rel="noopener">{{ hp | host }} ↗</a></dd>{% endif %}
+    </dl>
+    {% if r.articles %}
+    <details><summary class="small muted">기사 {{ r.articles | length }}</summary>
+      <ul class="co-arts">
+        {% for a in r.articles %}{% set u = a.url | safe_url %}
+          <li><span class="mono xs muted">{{ a.source }}{% if a.at %} · {{ a.at[:10] }}{% endif %}</span> {% if u %}<a href="{{ u }}" target="_blank" rel="noopener">{{ a.title or u }} ↗</a>{% else %}{{ a.title }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% else %}<p class="small muted">장부에 이 회사가 없다 (CSV의 한 줄 소개만 보인다).</p>{% endif %}
+    <form method="post" action="/eval/explore/{{ it.company_id }}" style="display:flex;gap:8px;margin-top:8px">
+      <input type="hidden" name="next" value="{{ nxt }}">
+      <button class="btn sm{% if it.label == 'card' %} primary{% endif %}" name="label" value="card">카드로 보여 줘야 함</button>
+      <button class="btn sm{% if it.label == 'silent' %} primary{% endif %}" name="label" value="silent">침묵이 맞음</button>
+      {% if it.label %}<button class="btn sm ghost" name="label" value="">지우기</button>{% endif %}
+    </form>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

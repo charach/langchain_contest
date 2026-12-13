@@ -69,6 +69,38 @@ def export(settings: config.Settings, kind: str, n: int = 40) -> Path:
     return path
 
 
+EXPLORE_LABELS = ("card", "silent")
+
+
+def label_rows(kind: str) -> list[dict]:
+    """라벨 파일의 모든 줄 (빈 라벨 포함). 파일이 없으면 빈 목록. 웹 라벨 화면(/eval)이 쓴다."""
+    path = EVAL_DIR / f"{kind}.csv"
+    if not path.exists():
+        return []
+    return list(csv.DictReader(path.open(encoding="utf-8")))
+
+
+def save_label(kind: str, company_id: int, label: str) -> None:
+    """탐색 라벨 한 줄을 고쳐 쓴다 (빈 문자열이면 지움). 임시 파일에 쓰고 바꿔 끼운다."""
+    if kind != "explore" or label not in (*EXPLORE_LABELS, ""):
+        raise ValueError(f"라벨은 {EXPLORE_LABELS} 중 하나: {label!r}")
+    path = EVAL_DIR / f"{kind}.csv"
+    with path.open(encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        header, rows = list(reader.fieldnames or []), list(reader)
+    hit = [r for r in rows if str(r.get("company_id")) == str(company_id)]
+    if not hit:
+        raise KeyError(company_id)
+    for r in hit:
+        r["label"] = label
+    tmp = path.with_suffix(".csv.tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=header)
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(path)
+
+
 def load_labels(kind: str) -> list[dict]:
     path = EVAL_DIR / f"{kind}.csv"
     rows = list(csv.DictReader(path.open(encoding="utf-8")))

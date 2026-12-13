@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .. import budget, config, countries, events, fmt, judge, prefs, profile, telegram
+from .. import budget, config, countries, evals, events, fmt, judge, prefs, profile, telegram
 from ..egress import Egress
 from ..schemas import ExploreOutput, FeasibilityOutput
 from . import agentstate, data
@@ -736,6 +736,34 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
             "shown": total, "f": {**params, "sort": sort}, "RECS": data.COMPANY_RECS,
             "PERIODS": data.COMPANY_PERIODS, "SORTS": data.COMPANY_SORTS, "MARKS": data.COMPANY_MARKS,
             "qs": lambda **over: "/companies" + _qs(params, **over)})
+
+    # ── 평가 라벨 (2026-12-13 사용자 요청: CSV로 붙이기 힘들다) ──
+
+    @app.get("/eval", response_class=HTMLResponse)
+    def eval_page(request: Request):
+        """탐색 라벨 붙이기: data/eval/explore.csv의 회사를 소개·기사와 함께 보여 주고 카드/침묵을 고르게 한다.
+        내 판단을 재는 것이라 에이전트 결과(카드 여부·탐색 기록)와 C단계 추천은 보여 주지 않는다."""
+        rows = evals.label_rows("explore")
+        with conn() as c:
+            by_id = {r["id"]: r for r in data.companies_ledger(c, "", "", "", "", "", "", "new")["companies"]}
+        items = [{"company_id": int(r["company_id"]), "label": (r.get("label") or "").strip(),
+                  "co": by_id.get(int(r["company_id"])), "name": r.get("name"), "one_liner": r.get("one_liner")}
+                 for r in rows]
+        done = sum(1 for i in items if i["label"])
+        return render(request, "eval.html", {"items": items, "done": done,
+                                             "path": str(evals.EVAL_DIR / "explore.csv")})
+
+    @app.post("/eval/explore/{company_id}")
+    async def eval_label(company_id: int, request: Request):
+        check_origin(request)
+        form = await read_form(request)
+        label = form.get("label") or ""
+        try:
+            await run_in_threadpool(evals.save_label, "explore", company_id, label)
+        except (ValueError, KeyError, FileNotFoundError) as e:
+            raise HTTPException(400, f"라벨 저장 실패: {e}") from e
+        nxt = form.get("next") or ""
+        return RedirectResponse(f"/eval#c{nxt or company_id}", status_code=303)
 
     # ── 프로필 ──
 

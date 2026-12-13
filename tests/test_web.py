@@ -483,3 +483,25 @@ def test_force_respects_budget(web, monkeypatch):
     monkeypatch.setattr(budget, "spent_last_7_days", lambda conn: 10_000.0)
     r = client.post("/runs/2/force", data={"next": "/"}, follow_redirects=False)
     assert r.status_code == 303 and "err=" in r.headers["location"]
+
+
+def test_eval_label_page(web, monkeypatch, tmp_path):
+    """탐색 라벨 화면 (2026-12-13): CSV 줄을 회사 소개와 함께 보여 주고, 누르면 CSV에 저장한다.
+    에이전트 결과(카드 여부)는 숨긴다. 라벨은 card·silent·빈 값만."""
+    from idea_radar import evals
+    client, _, _, _ = web
+    monkeypatch.setattr(evals, "EVAL_DIR", tmp_path)
+    assert "라벨 파일이 없다" in client.get("/eval").text
+    (tmp_path / "explore.csv").write_text(
+        "company_id,name,country,rec,one_liner,label\n1,Larridin,,추천,AI 비용 측정,\n2,Other,,보류,x,\n", encoding="utf-8")
+    page = client.get("/eval").text
+    assert "0</strong> / 2" in page and "AI 비용 측정" in page and 'id="c1"' in page
+    assert "탐색 기록" not in page and "카드 보기" not in page        # 에이전트 결과를 보여 주지 않는다
+    r = client.post("/eval/explore/1", data={"label": "card", "next": "2"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/eval#c2"
+    assert [x["label"] for x in evals.label_rows("explore")] == ["card", ""]
+    assert "1</strong> / 2" in client.get("/eval").text
+    assert client.post("/eval/explore/1", data={"label": "bogus"}).status_code == 400
+    assert client.post("/eval/explore/99", data={"label": "card"}).status_code == 400
+    client.post("/eval/explore/1", data={"label": ""})
+    assert [x["label"] for x in evals.label_rows("explore")] == ["", ""]
