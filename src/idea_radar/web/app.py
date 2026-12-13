@@ -139,6 +139,7 @@ def make_templates() -> Jinja2Templates:
                        elapsed=_elapsed, kfmt=_kfmt)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL, QUIET_ACTIONS=data.QUIET_ACTIONS,
                        VERDICT_CLASS=data.VERDICT_CLASS, memo_verdict_text=judge.memo_verdict,
+                       memo_core_feasible=judge.core_feasible,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,
                        CARD_STATUS=data.CARD_STATUS, KR_VALUES=data.KR_VALUES, INSIGHT_KINDS=data.INSIGHT_KINDS, CARD_TYPES=data.CARD_TYPES,

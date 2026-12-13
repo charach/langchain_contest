@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .. import ledger
-from ..schemas import ExploreOutput
+from ..schemas import CardProposal
 from .context import Ctx
 
 # 기사 원문·요약이 섞여 나오는 도구 (원문 격리 대상)
@@ -149,8 +149,9 @@ def approval_tools(pool: ConnectionPool, task: str) -> list[BaseTool]:
     기본은 서버가 judge로 검사해 자동 승인한다 (agent.auto_approve). false면 사람이 결정한다."""
 
     @tool
-    def propose_idea(card: ExploreOutput, runtime: ToolRuntime[Ctx]) -> str:
+    def propose_idea(card: CardProposal, runtime: ToolRuntime[Ctx]) -> str:
         """인사이트 카드와 "내 아이디어 후보" 초안을 사용자에게 제안한다 (사업·아이디어 카드일 때만. 혁신 카드는 부르지 않는다).
+        침묵·보류로 정했으면 이 도구를 부르지 않는다: 도구 없이 최종 출력으로 낸다.
         승인되면(기본은 서버 검사를 통과하면 자동 승인, 설정에 따라 사용자 승인) 내 아이디어로 등록된다. 거절되면 그 사유를 읽고 따른다."""
         if card.card_kind == "혁신":
             return "등록하지 않음: 혁신 카드는 참고용이라 제안하지 않는다. propose_idea 없이 최종 출력으로 카드를 내라"

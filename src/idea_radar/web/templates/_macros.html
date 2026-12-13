@@ -72,7 +72,7 @@
 {# 미리 기술 조사 결과 (카드 후보 아이디어의 메모 상태) #}
 {% macro pre_badge(pv) -%}
   {% if pv %}
-    {% if pv.verdict %}{{ verdict(pv.verdict, prefix='기술 · ') }}
+    {% if pv.verdict %}{{ verdict(pv.verdict, prefix=('기술 · ' if pv.verdict in ('3개월 가능', '3개월 어려움', '건너뜀') else '기간 · ')) }}
     {% elif pv.state == 'running' %}<span class="b">조사 중…</span>
     {% elif pv.state == 'pending' %}<span class="b">조사 대기</span>
     {% elif pv.state == 'failed' %}<span class="b b-drop-dash">조사 실패</span>{% endif %}
@@ -123,27 +123,30 @@
   </div>
 {%- endmacro %}
 
-{# 기술 메모의 결론 한 덩어리: 3개월 가능·어려움·건너뜀 + 가장 어려운 부분 #}
+{# 기술 메모의 결론 한 덩어리: 기간 등급(2026-12-13 오후, 예전 메모는 3개월 가능·어려움)·건너뜀 + 기간을 좌우하는 것 + 가장 어려운 부분 #}
 {% macro memo_verdict(m, anchor='memo') -%}
   {% set hyps = m.hypotheses or [] %}
   {% set v = memo_verdict_text(m) %}
+  {% set p = m.period or {} %}
   <section class="sec tight">
-    <h3 class="sec-hl">기술 가능성 <span class="muted small">· 혼자 Claude Code로 3개월 안에</span></h3>
+    {% if p.grade %}<h3 class="sec-hl">기간 등급 <span class="muted small">· 혼자 사이드로 Claude Code, 핵심 기능이 실제 입력에서 돌 때까지 (거친 등급, 근거는 아래 메모)</span></h3>
+    {% else %}<h3 class="sec-hl">기술 가능성 <span class="muted small">· 혼자 Claude Code로 3개월 안에 (예전 메모)</span></h3>{% endif %}
     <div class="verdict-row">
       {{ verdict_big(v) }}
       {% if m.action != '건너뜀' %}<span class="counts">{% for h in hyps %}{{ h.id }} {{ h.status }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
     </div>
+    {% if p.grade %}<p class="verdict-cond"><strong>기간을 좌우하는 것</strong> · {{ p.driver }} — {{ p.why }}</p>{% endif %}
     {% if m.action == '건너뜀' %}<p class="verdict-cond"><strong>건너뛴 이유</strong> · {{ m.skip_reason }}</p>
     {% elif m.hardest %}<p class="verdict-cond"><strong>가장 어려운 부분</strong> · {{ m.hardest.part }}</p>{% endif %}
   </section>
 {%- endmacro %}
 
-{# 기술 메모 본문: 핵심 기술과 수준 · 가져다 쓸 것 · 원가 · 가장 어려운 부분 · 3개월 범위 · 직접 구할 것 · 확인 못 한 것 · 가설 · 지시서 #}
+{# 기술 메모 본문: 핵심 기술과 수준 · 가져다 쓸 것 · 원가 · 가장 어려운 부분 · 먼저 만들 범위(예전 메모는 3개월 범위) · 직접 구할 것 · 확인 못 한 것 · 가설 · 지시서 #}
 {% macro memo_body(m, items, companies, web_titles, anchor='memo', idea=None, brief=None, watch=None) -%}
   {% if m.action == '건너뜀' %}
   <section class="sec tight"><h3 class="sec-h">기술 조사 건너뜀</h3>
     <p class="prose">{{ m.skip_reason }}</p>
-    <p class="small muted">기술 미지수가 없는 아이디어다. 작업 지시서는 아이디어 본문만 보고 쓴다.</p></section>
+    <p class="small muted">기술 미지수가 없는 아이디어다. 작업 지시서는 (기간 등급이 3개월 이하면) 아이디어 본문과 등급만 보고 쓴다.</p></section>
   {% else %}
   <section class="sec">
     <h3 class="sec-h">핵심 기술과 현재 수준</h3>
@@ -187,6 +190,14 @@
   </section>
 
   <section class="sec">
+    {% if m.period %}
+    <div class="sec-head"><h3 class="sec-h">먼저 만들 범위</h3>
+      <span class="muted small">범위를 좁힌 첫 판. 기간 등급은 이 판이 아니라 핵심 기능 기준이다</span></div>
+    <section class="cols">
+      <div><h4 class="sec-hl">먼저 만들 것</h4><ul class="plain">{% for x in sc.in_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
+      <div><h4 class="sec-hl">첫 판에서 빠지는 것</h4><ul class="plain">{% for x in sc.out_of_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
+    </section>
+    {% else %}
     <div class="sec-head"><h3 class="sec-h">3개월 범위</h3>
       <span>{% if sc.core_feasible %}<span class="b bold b-go">핵심 가능</span>{% else %}<span class="b bold b-drop">핵심 어려움</span>{% endif %}</span></div>
     {% if sc.why %}<p>{{ sc.why }}</p>{% endif %}
@@ -194,6 +205,7 @@
       <div><h4 class="sec-hl">되는 것</h4><ul class="plain">{% for x in sc.in_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
       <div><h4 class="sec-hl">안 되는 것</h4><ul class="plain">{% for x in sc.out_of_scope or [] %}<li>{{ x }}</li>{% endfor %}</ul></div>
     </section>
+    {% endif %}
   </section>
 
   <section class="cols wide-gap">
@@ -248,9 +260,9 @@
     </details>
     <p><button type="button" class="btn" data-copy="{{ anchor }}-brief-md">지시서 복사</button></p>
   </section>
-  {% elif (m.scope_3m or {}).core_feasible == false %}
+  {% elif memo_core_feasible(m) == false %}
   <section class="sec tight"><h3 class="sec-h">Claude 작업 지시서</h3>
-    <p class="muted">핵심이 3개월 안에 안 된다는 메모라 지시서를 쓰지 않았다.</p></section>
+    <p class="muted">{% if m.period %}기간 등급이 {{ m.period.grade }}이라 지시서를 쓰지 않았다 (3개월 이하 등급에만 쓴다).{% else %}핵심이 3개월 안에 안 된다는 메모라 지시서를 쓰지 않았다.{% endif %}</p></section>
   {% endif %}
 
   {% if watch and watch.problem %}

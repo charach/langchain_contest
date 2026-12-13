@@ -110,6 +110,13 @@ def test_explore_judge_retry_then_approve(setup):
     assert not names & {"delete", "execute", "task", "write_todos"}
     assert PAYLOADS[0]["output_config"]["format"]["type"] == "json_schema"
     assert "tool_choice" not in PAYLOADS[0]
+    # propose_idea의 인자는 카드만 받는다 (보류 실행에서 propose_idea(보류)가 나온 것, 2026-12-13)
+    schema = next(t for t in PAYLOADS[0]["tools"] if t.get("name") == "propose_idea")["input_schema"]
+    card = schema["properties"]["card"]
+    card = schema.get("$defs", {}).get(card["$ref"].rsplit("/", 1)[-1], card) if "$ref" in card else card
+    action = card["properties"]["action"]
+    assert action.get("enum", [action.get("const")]) == ["카드"]
+    assert "침묵·보류·혁신 카드는 도구를 부르지 않고" in json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
     # 미리 검증: 승인 전에 비활성 후보와 검증 이벤트가 생긴다
     with psycopg.connect(dsn) as c:
         cand = c.execute("SELECT id, active, data->>'candidate' FROM ideas").fetchall()
@@ -186,7 +193,8 @@ def _memo(url="https://example.com/a"):
             "reuse": [{"name": "OpenCost", "kind": "오픈소스", "url": url, "use_for": "비용 집계", "note": ""}],
             "unit_cost": {"unit": "기업 1곳·월", "usd_low": 1.0, "usd_high": 3.0, "calc": "API 호출 1만 번 × 단가", "evidence": []},
             "hardest": {"part": "성과 지표와 비용 연결", "why": "회사마다 성과 정의가 다름", "data_needed": "고객사 KPI 표"},
-            "scope_3m": {"core_feasible": True, "in_scope": ["비용 집계"], "out_of_scope": ["ERP 연동"], "why": "공개 API 조립"},
+            "scope_3m": {"in_scope": ["비용 집계"], "out_of_scope": ["ERP 연동"]},
+            "period": {"grade": "1개월", "driver": "코드", "why": "공개 API 조립"},      # core_feasible은 서버가 등급에서 만든다
             "needs_from_me": ["고객사 KPI 표"], "unverified": ["웹 근거는 원문 대조 못 함"],
             "hypotheses": [{"id": "H5", "status": "지지", "claim": "만들 수 있다", "evidence": ev},
                            {"id": "H8", "status": "모름", "claim": "성숙", "evidence": []}],
@@ -250,7 +258,7 @@ def test_feasibility_red_team_todo_and_memo(setup):
         hardest = c.execute("SELECT data->'memo'->'hardest'->>'part' FROM ideas WHERE id = 1").fetchone()[0]
         action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
         status = c.execute("SELECT status FROM agent_actions WHERE id = %s", (acts[1][0],)).fetchone()[0]
-    assert hardest == "성과 지표와 비용 연결" and action == "memo" and v == "3개월 가능" and status == "approved"
+    assert hardest == "성과 지표와 비용 연결" and action == "memo" and v == "1개월" and status == "approved"
 
 
 def test_feasibility_default_flags_auto_approve_and_brief(setup):
@@ -276,7 +284,8 @@ def test_feasibility_default_flags_auto_approve_and_brief(setup):
         assert c.execute("SELECT data->'build_brief'->>'product' FROM ideas WHERE id = 1").fetchone()[0] == "p"
         action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
         acts = c.execute("SELECT status FROM agent_actions WHERE run_id = %s", (run_id,)).fetchall()
-    assert action == "memo" and v == "3개월 가능" and acts == [("approved",)]
+    assert action == "memo" and v == "1개월" and acts == [("approved",)]
+    assert "기간 등급 (핵심 기능 기준" in json.dumps(runner.brief_client.messages.calls, ensure_ascii=False)   # 지시서 입력에 등급
 
 
 def test_feasibility_skip_is_silent_and_brief_from_body(setup):
@@ -286,7 +295,8 @@ def test_feasibility_skip_is_silent_and_brief_from_body(setup):
         c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'manual', %s)",
                   (Jsonb({"title": "AI 도입 ROI 리포트", "problem": "도입 효과를 모른다"}),))
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(
-        {"action": "건너뜀", "skip_reason": "흔한 집계·보고서 웹 앱"}, ensure_ascii=False)}])]
+        {"action": "건너뜀", "skip_reason": "흔한 집계·보고서 웹 앱",
+         "period": {"grade": "2주 이내", "driver": "코드", "why": "입력 폼과 표뿐"}}, ensure_ascii=False)}])]
     from fakeclient import FakeClient
     fake = FakeClient({"product": "p", "first_user": "u", "scope_in": ["a"], "scope_out": [], "stack": "Python",
                        "steps": [{"goal": "g", "done_when": "d", "checks": []}], "needs_from_me": [], "risks": ["r"],
@@ -298,8 +308,34 @@ def test_feasibility_skip_is_silent_and_brief_from_body(setup):
         memo = c.execute("SELECT data->'memo' FROM ideas WHERE id = 1").fetchone()[0]
         action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
         has_brief = c.execute("SELECT data ? 'build_brief' FROM ideas WHERE id = 1").fetchone()[0]
-    assert memo["action"] == "건너뜀" and memo["skip_reason"] and action == "silent" and v == "건너뜀"
-    assert has_brief and "기술 조사 건너뜀" in json.dumps(fake.messages.calls, ensure_ascii=False)
+    assert memo["action"] == "건너뜀" and memo["skip_reason"] and action == "silent" and v == "건너뜀 · 2주 이내"
+    sent = json.dumps(fake.messages.calls, ensure_ascii=False)
+    assert has_brief and "기술 조사 건너뜀" in sent and "2주 이내" in sent
+
+
+def test_feasibility_long_grade_saves_memo_without_brief(setup):
+    """기간 등급이 3개월보다 길면 메모는 저장하되 작업 지시서는 쓰지 않는다 (2026-12-13 기간 등급)."""
+    settings, inf, dsn = setup
+    settings["agent"]["auto_approve"] = True
+    settings.secrets.pop("KIPRIS_SERVICE_KEY", None)
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (1, 'agent', %s)", (Jsonb({"title": "AI 비용"}),))
+    memo = _memo()
+    memo["core_tech"][0]["evidence"] = memo["core_tech"][0]["evidence"][:1]
+    memo["reuse"][0]["url"] = ""
+    memo["period"] = {"grade": "6개월 이상", "driver": "데이터 확보", "why": "고객사 KPI 표를 모아 맞추는 데 오래 걸림"}
+    memo["hypotheses"][0]["status"] = "반박"
+    SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(memo, ensure_ascii=False)}])]
+    from fakeclient import FakeClient
+    runner = Runner(settings, inf)
+    runner.brief_client = FakeClient({})
+    run_id = runner.start_validate(1)
+    with psycopg.connect(dsn) as c:
+        saved, has_brief = c.execute("SELECT data->'memo'->'period'->>'grade', data ? 'build_brief' FROM ideas WHERE id = 1").fetchone()
+        action, v = c.execute("SELECT action, verdict FROM agent_runs WHERE id = %s", (run_id,)).fetchone()
+    assert saved == "6개월 이상" and action == "memo" and v == "6개월 이상"
+    assert not has_brief    # 지시서 호출 없음 (감시 검색어 호출은 같은 가짜 클라이언트를 쓸 수 있다)
+    assert not any("작업 지시서" in json.dumps(c, ensure_ascii=False) for c in runner.brief_client.messages.calls)
 
 
 def test_watch_match_and_haiku_filter(setup):

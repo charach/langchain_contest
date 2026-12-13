@@ -191,7 +191,8 @@
     <h1>내 아이디어</h1>
     <p class="sub">아이디어 <strong>{{ ideas | length }}</strong>
       {% if manual_approval %}· 승인 대기 <strong>{{ ideas | sum(attribute='pending') }}</strong>{% endif %}
-      · 조사 대기·중 <strong>{{ ideas | selectattr('validate_status', 'in', ['pending', 'running']) | list | length }}</strong></p>
+      · 조사 대기·중 <strong>{{ ideas | selectattr('validate_status', 'in', ['pending', 'running']) | list | length }}</strong>
+      · 기간 등급별로 묶음</p>
   </div>
   <label class="search">
     <span>검색</span>
@@ -212,6 +213,7 @@
     {% if ideas %}
     <div class="list">
       {% for i in ideas %}
+        {% if loop.changed(i.group) %}<div class="list-group" title="{{ '기간 등급: 혼자 사이드로 Claude Code, 핵심 기능이 실제 입력에서 돌 때까지 (거친 등급)' if i.grade else '' }}"><span>{{ i.group }}</span><span class="mono">{{ i.group_n }}</span></div>{% endif %}
         <a class="row compact{{ ' dim' if not i.active }}" href="/ideas/{{ i.id }}" data-item data-text="{{ i.title }} {{ i.problem }}"{% if i.id == sel_id %} aria-current="true"{% endif %}>
           <span class="row-title">{{ i.title }}</span>
           {% if i.problem %}<span class="row-line sm">{{ i.problem | truncate(80) }}</span>{% endif %}

@@ -3,10 +3,12 @@
 - 왜 따로 부르나: 메모 스키마에 지시서를 넣으면 구조화 출력의 문법이 커진다 (2026-12-12 실측 400
   "compiled grammar is too large"). 따로 쓰면 judge를 통과한 메모를 보고 쓰므로 메모와 어긋나지 않는다.
 - 입력: 내 프로필(기술·만드는 방식), 아이디어 본문, 기술 메모(핵심 기술과 수준·가져다 쓸 것·원가·가장 어려운 부분·
-  3개월 범위·직접 구할 것). 조사를 건너뛴 아이디어는 본문과 건너뛴 이유만. 도구·웹 검색 없음.
+  기간 등급·먼저 만들 범위·직접 구할 것). 조사를 건너뛴 아이디어는 본문과 건너뛴 이유·기간 등급만. 도구·웹 검색 없음.
+  기간 등급을 넣어 지시서의 예상 기간이 등급과 어긋나지 않게 한다 (2026-12-13).
 - 검사: judge.check_brief (단계·범위·위험이 있고, 가리키는 가설이 메모에 있고, 가져다 쓸 것이 구성·단계에 나온다).
 - 저장: ideas.data.build_brief (memo_run_id로 어느 메모를 보고 썼는지 남긴다). 실패하면 build_brief_error.
-- 비용: llm_calls(kind='brief'), 호출 전에 budget.require. 핵심이 3개월 안에 안 되면(core_feasible false) 쓰지 않는다.
+- 비용: llm_calls(kind='brief'), 호출 전에 budget.require. 기간 등급이 3개월보다 길면 쓰지 않는다
+  (judge.core_feasible: 서버가 등급에서 만든다. 등급 없는 예전 메모는 저장된 core_feasible).
 """
 
 from __future__ import annotations
@@ -56,10 +58,19 @@ def _ev(evs: list[dict] | None) -> str:
     return f" (근거 {', '.join(refs)})" if refs else ""
 
 
+def _period_text(memo: dict) -> str | None:
+    p = memo.get("period") or {}
+    if not judge.memo_grade(memo):
+        return None
+    return (f"기간 등급 (핵심 기능 기준, 혼자 사이드로 Claude Code): {p.get('grade')} — 기간을 좌우하는 것: "
+            f"{p.get('driver')} — 이유: {p.get('why')}")
+
+
 def _memo_text(memo: dict) -> str:
     """지시서에 필요한 메모 부분만."""
+    period = _period_text(memo)
     if memo.get("action") == "건너뜀":
-        return f"기술 조사 건너뜀 (기술 미지수 없음): {memo.get('skip_reason')}"
+        return "\n".join([f"기술 조사 건너뜀 (기술 미지수 없음): {memo.get('skip_reason')}"] + ([period] if period else []))
     lines = ["핵심 기술과 현재 수준:"]
     lines += [f"- {t.get('element')}: {t.get('state')}{_ev(t.get('evidence'))}" for t in memo.get("core_tech") or []]
     if memo.get("reuse"):
@@ -73,9 +84,15 @@ def _memo_text(memo: dict) -> str:
     h = memo.get("hardest") or {}
     if h:
         lines.append(f"가장 어려운 부분: {h.get('part')} — 이유: {h.get('why')} — 필요한 데이터: {h.get('data_needed')}")
+    if period:
+        lines.append(period)
     sc = memo.get("scope_3m") or {}
-    if sc:
-        lines.append(f"3개월 범위: 핵심 {'가능' if sc.get('core_feasible') else '어려움'} — {sc.get('why')}")
+    if sc and period:
+        lines.append("먼저 만들 범위 (범위를 좁힌 첫 판):")
+        lines += [f"- 먼저 만들 것: {x}" for x in sc.get("in_scope") or []]
+        lines += [f"- 첫 판에서 빠짐: {x}" for x in sc.get("out_of_scope") or []]
+    elif sc:   # 등급 없는 예전 메모
+        lines.append(f"3개월 범위: 핵심 {'가능' if judge.core_feasible(memo) else '어려움'} — {sc.get('why')}")
         lines += [f"- 됨: {x}" for x in sc.get("in_scope") or []] + [f"- 안 됨: {x}" for x in sc.get("out_of_scope") or []]
     if memo.get("needs_from_me"):
         lines.append("직접 구할 것: " + " · ".join(memo["needs_from_me"]))
@@ -87,16 +104,15 @@ def _memo_text(memo: dict) -> str:
 
 
 def writable(memo: dict) -> bool:
-    """지시서를 쓸 메모인가: 조사했으면 핵심이 3개월 안에 되어야 한다. 건너뜀은 본문만 보고 쓴다."""
+    """지시서를 쓸 메모인가: 기간 등급이 3개월 이하여야 한다 (judge.core_feasible). 건너뜀도 등급을 따른다
+    (등급 없는 예전 건너뜀 메모는 쓴다). 건너뜀은 본문만 보고 쓴다."""
     if not memo or "action" not in memo:   # 메모 없음 (예전 시장 메모는 legacy로 옮겼다)
         return False
-    if memo["action"] == "건너뜀":
-        return True
-    return bool((memo.get("scope_3m") or {}).get("core_feasible"))
+    return bool(judge.core_feasible(memo))
 
 
 def build_request(conn: psycopg.Connection, settings: Settings, idea_id: int) -> tuple[dict, dict]:
-    """Messages API 인자와 아이디어 data. 메모가 없거나 핵심이 3개월 안에 안 되면 ValueError."""
+    """Messages API 인자와 아이디어 data. 메모가 없거나 기간 등급이 3개월보다 길면 ValueError."""
     cfg = settings["brief"]
     row = conn.execute("SELECT data FROM ideas WHERE id = %s", (idea_id,)).fetchone()
     if row is None:
@@ -106,7 +122,7 @@ def build_request(conn: psycopg.Connection, settings: Settings, idea_id: int) ->
     if not memo or "action" not in memo:
         raise ValueError(f"아이디어 {idea_id}에 기술 메모가 없음")
     if not writable(memo):
-        raise ValueError("핵심이 3개월 안에 안 된다는 메모라 지시서를 쓰지 않음")
+        raise ValueError(f"기간 등급이 3개월보다 긴 메모라 지시서를 쓰지 않음 ({judge.memo_verdict(memo) or '핵심이 3개월 안에 안 됨'})")
     prof = (conn.execute("SELECT data FROM profile WHERE id = 1").fetchone() or [{}])[0] or {}
     p = llm.load_prompt(PROMPT, settings.root / "prompts")
     user = llm.fill(p.user, {
@@ -166,7 +182,7 @@ def write(conn: psycopg.Connection, settings: Settings, idea_id: int, client: An
 
 
 def due(conn: psycopg.Connection, limit: int) -> list[int]:
-    """기술 메모가 있고(핵심이 3개월 안에 안 되는 것 제외) 지시서가 없거나 다른 메모를 보고 쓴 아이디어."""
+    """기술 메모가 있고(기간 등급이 3개월보다 긴 것 제외) 지시서가 없거나 다른 메모를 보고 쓴 아이디어."""
     rows = conn.execute("SELECT id, data FROM ideas WHERE active AND data ? 'memo' ORDER BY updated_at DESC").fetchall()
     out = []
     for i, d in rows:

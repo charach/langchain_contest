@@ -358,7 +358,7 @@ class Runner:
                     if mod is watchterms and not watchterms.is_due(c, idea_id):
                         continue
                     mod.write(c, self.s, idea_id, self.brief_client)
-            except ValueError as e:      # 3개월 안에 핵심이 안 됨·메모 없음
+            except ValueError as e:      # 기간 등급이 3개월보다 김·메모 없음
                 log.info("아이디어 %s %s 건너뜀: %s", idea_id, name, e)
             except Exception:  # noqa: BLE001
                 log.exception("아이디어 %s %s 실패", idea_id, name)

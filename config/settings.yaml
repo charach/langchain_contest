@@ -80,7 +80,7 @@ agent:
   web_search_max_uses: 2     # 기술 조사 메인, 요청 1번당
   web_search_total: 4        # 기술 조사 메인, 실행 전체 (지시)
   red_team_web_search_max_uses: 2
-  estimate_usd: {explore: 0.5, validate: 1.0}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치. 기술 조사 실측 $0.22 (12-13, 반론 끔)의 약 4.5배: judge 재시도 2회·반론 켬 여유
+  estimate_usd: {explore: 0.2, validate: 1.0}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치. 탐색 실측 최대 $0.08 (12-13 재생)의 약 2.5배, 기술 조사 실측 $0.27의 약 4배: judge 재시도 2회·반론 켬 여유
   # 기술 조사에서 켜고 끄는 것 (DESIGN §2 ③, 2026-12-13). 예제 한 건으로 켜고 끈 비교를 본 뒤 정한다 (PLAN §2)
   feasibility:
     red_team: false          # 기술 반론 서브에이전트 (논문·웹으로 반대 근거)

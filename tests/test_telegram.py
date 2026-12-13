@@ -102,6 +102,24 @@ def test_digest_lists_new_ideas_since_last(conn):
     assert "새 카드·아이디어 없음" in telegram.digest(conn, _settings(), now + timedelta(seconds=1))["text"]
 
 
+def test_grade_verdict_text():
+    """기간 등급 (2026-12-13): "기간 1개월"처럼, 혼자서는 어려움·예전 결론은 그대로."""
+    assert telegram._verdict("1개월") == "기간 1개월"
+    assert telegram._verdict("건너뜀 · 2주 이내") == "건너뜀 · 기간 2주 이내"
+    assert telegram._verdict("혼자서는 어려움") == "혼자서는 어려움"
+    assert telegram._verdict("3개월 가능") == "3개월 가능" and telegram._verdict(None) == "조사 대기"
+
+
+def test_digest_shows_grade(conn):
+    now = datetime.now(timezone.utc)
+    conn.execute("INSERT INTO ideas (source, data, created_at) VALUES ('manual', %s, %s)",
+                 (Jsonb({"title": "센서 키트", "memo": {"action": "조사", "scope_3m": {"in_scope": []},
+                                                    "period": {"grade": "6개월 이상", "driver": "하드웨어·연동", "why": "w"}}}),
+                  now - timedelta(days=1)))
+    d = telegram.digest(conn, _settings(), now)
+    assert "[내 아이디어] 기간 6개월 이상" in d["messages"][1]
+
+
 def test_digest_one_message_per_company_card(conn):
     # 카드 1장 = 회사 1곳 = 메시지 1통. 카드에서 나온 아이디어는 그 회사 메시지에 붙고 따로 보내지 않는다
     now = datetime.now(timezone.utc)

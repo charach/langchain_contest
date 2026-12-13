@@ -23,9 +23,13 @@ STATUS_LABEL = {"proposed": "승인 대기", "approved": "승인함", "edited": 
 IDEA_FIELDS = [("title", "제목"), ("problem", "문제"), ("customer", "고객"), ("approach", "방식"),
                ("why_now", "왜 지금"), ("korea_diff", "한국에서의 차별점")]
 QUIET_ACTIONS = ("silent", "held", "judge_failed", "error")   # 카드가 안 된 실행 결과
-# 결론 → CSS 이름. 기술 메모(2026-12-13)와 예전 시장 판정(기록에만 남음)
-VERDICT_CLASS = {"3개월 가능": "go", "3개월 어려움": "stop", "건너뜀": "none",
+# 결론 → CSS 이름. 기간 등급(2026-12-13 오후, 건너뛰면 "건너뜀 · 등급"), 등급 없는 예전 기술 메모, 예전 시장 판정(기록에만 남음)
+GRADE_CLASS = {"2주 이내": "go", "1개월": "go", "3개월": "cond", "6개월 이상": "stop", "혼자서는 어려움": "stop"}
+VERDICT_CLASS = {**GRADE_CLASS, **{judge.SKIP_PREFIX + g: k for g, k in GRADE_CLASS.items()},
+                 "3개월 가능": "go", "3개월 어려움": "stop", "건너뜀": "none",
                  "해볼 만함": "go", "조건부": "cond", "접기 권장": "stop"}
+# 내 아이디어 목록의 묶음 (기간 등급 순, 그다음 등급 없는 예전 메모·조사 전, 보관한 것은 맨 아래)
+IDEA_GROUPS = (*judge.GRADES, "예전 메모 (등급 없음)", "조사 전", "보관·카드 후보")
 
 
 def _cur(conn: psycopg.Connection):
@@ -342,9 +346,17 @@ def ideas_list(conn: psycopg.Connection) -> list[dict]:
         r["title"] = d.get("title") or f"아이디어 {r['id']}"
         r["problem"] = d.get("problem")
         r["verdict"] = judge.memo_verdict(d.get("memo"))
+        r["grade"] = judge.memo_grade(d.get("memo"))
+        r["group"] = ("보관·카드 후보" if not r["active"] else r["grade"] or
+                      ("예전 메모 (등급 없음)" if r["verdict"] else "조사 전"))
         r["refs"] = len(d.get("refs") or [])
         r["candidate"] = bool(d.get("candidate")) and not r["active"]   # 카드 후보 (승인 전 미리 조사)
         r["rejected"] = bool(d.get("rejected"))
+    # 기간 등급별로 묶는다 (2026-12-13). 묶음 안에서는 SQL 순서(최근에 바뀐 순)를 그대로 둔다
+    rows.sort(key=lambda r: IDEA_GROUPS.index(r["group"]))
+    sizes = {g: sum(r["group"] == g for r in rows) for g in IDEA_GROUPS}
+    for r in rows:
+        r["group_n"] = sizes[r["group"]]
     return rows
 
 

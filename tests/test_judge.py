@@ -4,8 +4,8 @@ from psycopg.types.json import Jsonb
 
 from idea_radar import db, judge
 from idea_radar.schemas import (BuildBrief, BuildStep, Evidence, ExploreOutput, FeasibilityOutput, Hardest,
-                                Hypothesis, IdeaDraft, Insight, Novelty, Reuse, Scope3m, TechElement, UnitCost,
-                                WatchCheck)
+                                Hypothesis, IdeaDraft, Insight, Novelty, Period, Reuse, Scope3m, TechElement,
+                                UnitCost, WatchCheck)
 
 BODY = "Larridin は現地時間2日、Pelion Ventures が主導するシリーズ A ラウンドで3,000万ドルを調達したと発表した。 It measures “AI spend” and outcomes."
 
@@ -72,7 +72,7 @@ def test_explore_existing_card_is_update_and_skip_blocks(conn):
     assert not judge.judge_explore(conn, _card(), 1).passed
 
 
-def _feas(ev_quote="3,000万ドルを調達", url="", h5="지지", core=True, h7=None, note=""):
+def _feas(ev_quote="3,000万ドルを調達", url="", h5="지지", grade="1개월", h7=None, note=""):
     ev = [Evidence(kind="ledger", ref_id="10", quote=ev_quote)]
     hyps = [Hypothesis(id="H5", status=h5, claim="c", evidence=ev), Hypothesis(id="H8", status="모름", claim="c")]
     if h7:
@@ -82,7 +82,8 @@ def _feas(ev_quote="3,000万ドルを調達", url="", h5="지지", core=True, h7
         reuse=[Reuse(name="OpenTelemetry", kind="오픈소스", url=url, use_for="u")],
         unit_cost=UnitCost(unit="기업 1곳·월", usd_low=1, usd_high=3, calc="호출 수 × 단가"),
         hardest=Hardest(part="p", why="w", data_needed="d"),
-        scope_3m=Scope3m(core_feasible=core, in_scope=["a"], out_of_scope=["b"], why="y"),
+        scope_3m=Scope3m(in_scope=["a"], out_of_scope=["b"]),
+        period=Period(grade=grade, driver="코드", why="y"),
         hypotheses=hyps, patent_note=note)
 
 
@@ -105,15 +106,29 @@ def test_feasibility(conn):
     assert "H8" in judge.judge_feasibility(conn, m, None).summary()                         # H8이 없음
     m = _feas(); m.core_tech[0].evidence = []
     assert "근거가 없음" in judge.judge_feasibility(conn, m, None).summary()
-    assert not judge.judge_feasibility(conn, _feas(h5="반박", core=True), None).passed       # H5 반박인데 3개월 가능
-    assert judge.judge_feasibility(conn, _feas(h5="지지", core=False), None).warnings
+    # 기간 등급 (2026-12-13): 있어야 하고, 이유가 비지 않아야 하고, H5 반박이면 3개월보다 길어야 한다
+    assert not judge.judge_feasibility(conn, _feas(h5="반박", grade="3개월"), None).passed     # H5 반박인데 3개월 이하
+    assert judge.judge_feasibility(conn, _feas(h5="반박", grade="6개월 이상"), None).passed
+    assert judge.judge_feasibility(conn, _feas(h5="반박", grade="혼자서는 어려움"), None).passed
+    r = judge.judge_feasibility(conn, _feas(h5="지지", grade="6개월 이상"), None)
+    assert r.passed and r.warnings                                                         # 지지인데 길면 경고만
+    m = _feas(); m.period = None
+    assert "기간 등급" in judge.judge_feasibility(conn, m, None).summary()
+    m = _feas(); m.period = Period(grade="1개월", driver="코드", why=" ")
+    assert "period.why" in judge.judge_feasibility(conn, m, None).summary()
+    m = _feas(); m.scope_3m = None
+    assert "먼저 만들 범위" in judge.judge_feasibility(conn, m, None).summary()
 
 
 def test_feasibility_skip():
-    ok = FeasibilityOutput(action="건너뜀", skip_reason="흔한 집계 웹 앱")
+    period = Period(grade="2주 이내", driver="코드", why="입력 폼과 표뿐")
+    ok = FeasibilityOutput(action="건너뜀", skip_reason="흔한 집계 웹 앱", period=period)
     assert judge.judge_feasibility(None, ok, None).passed
-    assert not judge.judge_feasibility(None, FeasibilityOutput(action="건너뜀"), None).passed
-    assert judge.memo_verdict(ok.model_dump()) == "건너뜀"
+    assert not judge.judge_feasibility(None, FeasibilityOutput(action="건너뜀", period=period), None).passed
+    # 건너뛰어도 등급을 받는다 (2026-12-13)
+    r = judge.judge_feasibility(None, FeasibilityOutput(action="건너뜀", skip_reason="흔한 집계 웹 앱"), None)
+    assert not r.passed and "기간 등급" in r.summary()
+    assert judge.memo_verdict(ok.model_dump()) == "건너뜀 · 2주 이내"
 
 
 def test_feasibility_links_must_come_from_search(conn):
@@ -137,9 +152,24 @@ def test_feasibility_without_patent_key(conn):
 
 
 def test_memo_verdict():
-    assert judge.memo_verdict(_feas().model_dump()) == "3개월 가능"
-    assert judge.memo_verdict(_feas(core=False, h5="모름").model_dump()) == "3개월 어려움"
+    assert judge.memo_verdict(_feas().model_dump()) == "1개월"
+    assert judge.memo_verdict(_feas(grade="혼자서는 어려움", h5="모름").model_dump()) == "혼자서는 어려움"
+    # 등급이 없는 예전 메모는 저장된 core_feasible로 읽는다
+    assert judge.memo_verdict({"action": "조사", "scope_3m": {"core_feasible": True, "why": "y"}}) == "3개월 가능"
+    assert judge.memo_verdict({"action": "조사", "scope_3m": {"core_feasible": False}}) == "3개월 어려움"
+    assert judge.memo_verdict({"action": "건너뜀", "skip_reason": "s"}) == "건너뜀"
     assert judge.memo_verdict({"verdict": "조건부"}) is None and judge.memo_verdict(None) is None
+
+
+def test_core_feasible_comes_from_grade():
+    """core_feasible은 모델에게 묻지 않고 등급에서 만든다 (3개월 이하면 참). 예전 메모는 저장된 값 (2026-12-13)."""
+    for g, want in (("2주 이내", True), ("1개월", True), ("3개월", True), ("6개월 이상", False), ("혼자서는 어려움", False)):
+        assert judge.core_feasible(_feas(grade=g, h5="모름").model_dump()) is want
+        assert judge.core_feasible({"action": "건너뜀", "period": {"grade": g}}) is want
+    assert "core_feasible" not in FeasibilityOutput.model_json_schema()["$defs"]["Scope3m"]["properties"]
+    assert judge.core_feasible({"action": "조사", "scope_3m": {"core_feasible": False}}) is False
+    assert judge.core_feasible({"action": "건너뜀"}) is True        # 등급 없는 예전 건너뜀
+    assert judge.core_feasible({"action": "조사"}) is None and judge.core_feasible(None) is None
 
 
 def test_check_ref(conn):

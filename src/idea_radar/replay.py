@@ -4,10 +4,13 @@
 examples/scenario.yaml의 단계를 차례로 실제 API로 돈다 (ANTHROPIC_API_KEY 필요, 비용은 주간 예산에 넣는다).
 
 단계: explore {company_id} · validate {idea_id} · idea {title, problem, ...} (직접 등록 + 기술 조사 대기) ·
-approval {mode} · approve/reject {kinds} · match-watch {days} · run-events {kinds, limit}.
+approval {mode} · approve/reject {kinds} · prefs {force?} (취향 정리 1회, 2026-12-13) · match-watch {days} ·
+run-events {kinds, limit}.
 
 승인은 기본이 judge 통과 시 자동이다. 시나리오의 approval 단계({mode: human|auto})로 그 뒤 실행의 승인 방식을 바꾼다.
 사람 승인 모드에서는 approve·reject 단계가 사람 대신 결정한다 (실행 기록에 "사용자 거절"을 남기려고 쓴다).
+prefs 단계는 회차의 "취향 정리"(prefs.run)와 같다: 정리하지 않은 넘기기·보관·거절 이유가 prefs.min_new건 이상일 때만
+Sonnet 1회로 규칙을 만들고, 그 시점의 승인 방식을 따른다 (자동이면 취향 메모에 바로 더한다).
 """
 
 from __future__ import annotations
@@ -51,7 +54,8 @@ def prepare(settings: config.Settings) -> dict:
 
 
 def _estimate(settings: config.Settings, steps: list[dict]) -> float:
-    """시나리오 추정 비용: 에이전트 단계는 agent.estimate_usd, run-events는 종류별 추정 × limit, 감시 거르기는 watch."""
+    """시나리오 추정 비용: 에이전트 단계는 agent.estimate_usd, run-events는 종류별 추정 × limit, 감시 거르기는 watch,
+    취향 정리는 prefs.estimate_usd."""
     est_agent = settings["agent"]["estimate_usd"]
     total = 0.0
     for step in steps:
@@ -59,6 +63,8 @@ def _estimate(settings: config.Settings, steps: list[dict]) -> float:
         arg = arg or {}
         if name in est_agent:
             total += float(est_agent[name])
+        elif name == "prefs":
+            total += float(settings["prefs"]["estimate_usd"])
         elif name == "run-events":
             kinds = arg.get("kinds", ("explore", "validate", "watch"))
             per = max(float(settings["watch"]["estimate_usd"]) if k == "watch" else float(est_agent.get(k, 0))
@@ -79,7 +85,7 @@ def _pending_of_last_run(inf, kinds: list[str] | None = None) -> list[int]:
 def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[str], Any] = print,
         here: bool = False) -> list[dict]:
     """here=True면 새 DB를 만들지 않고 지금 DB에 넣는다 (비어 있어야 한다. docker에서 웹 화면이 같은 DB를 본다)."""
-    from . import events
+    from . import events, prefs
     from .agent.build import infra
     from .agent.runner import Runner
 
@@ -141,6 +147,11 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
                     if not ids:
                         break
                 res = {"approved" if name == "approve" else "rejected": decided}
+            elif name == "prefs":
+                # 회차의 취향 정리와 같다 (cli.cmd_prefs). 승인 방식은 앞 approval 단계를 따른다 (runner.s)
+                out_p = prefs.run(conn, runner.s, inf.store, force=bool(arg.get("force", False)))
+                res = ({"skipped": out_p["skipped"]} if "skipped" in out_p else
+                       {k: out_p[k] for k in ("added", "pending", "dropped", "cost_usd")})
             elif name == "match-watch":
                 res = {"events": events.match_watch(conn, since_days=int(arg.get("days", 3650)))}
             elif name == "run-events":

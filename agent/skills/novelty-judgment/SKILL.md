@@ -49,7 +49,7 @@ description: 탐색 작업에서 새로 들어온 회사를 이 사용자에게 
 
 ## 출력
 
-- 침묵·보류: 바로 최종 출력(`action`, `reason`, `novelty`)을 낸다. `card_kind`·`insights`·`idea_draft`는 비운다.
+- 침묵·보류: `propose_idea`를 부르지 않는다. 도구 없이 바로 최종 출력(`action`, `reason`, `novelty`)을 낸다. `card_kind`·`insights`·`idea_draft`는 비운다.
 - 사업·아이디어 카드: idea-draft 스킬로 초안을 만든 뒤 `propose_idea(card)`로 제안한다. 결과를 보고 최종 출력을 낸다.
 - 혁신 카드: 초안을 쓰지 않고 `propose_idea`도 부르지 않는다. `idea_draft`를 비운 카드(`card_kind`=혁신, `insights` 채움)를 바로 최종 출력으로 낸다. `reason`에 무엇이 혁신적인지, 왜 사용자가 직접 하기 어려운지 적는다.
 - `reason`의 첫머리에 카드 종류와 그 이유를 쓴다 (예: "사업: 한국 중소 병원 대상으로 그대로 옮길 수 있고 …").

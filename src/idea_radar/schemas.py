@@ -6,9 +6,9 @@ id 칸은 반드시 도구 결과에 나온 id를 쓴다. 서버(judge)가 실�
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer, model_validator
 
 KrExists = Literal["있음", "비슷함", "없음", "모름"]
 
@@ -54,6 +54,12 @@ class ExploreOutput(BaseModel):
     idea_draft: IdeaDraft | None = Field(default=None, description="사업·아이디어 카드일 때만 (혁신 카드는 비운다)")
 
 
+class CardProposal(ExploreOutput):
+    """propose_idea의 인자 (2026-12-13). 출력 스키마(ExploreOutput)를 그대로 쓰면 인자에서 침묵·보류를 고를 수 있어
+    보류 실행에서 propose_idea(보류)가 나왔다 (재생 실행 4). 카드만 받게 좁힌다. 검사는 judge_proposal이 그대로 한다."""
+    action: Literal["카드"] = Field(description="제안은 카드일 때만. 침묵·보류는 이 도구를 부르지 않고 최종 출력으로 낸다")
+
+
 # ── 기술 가능성 조사 (내부 이름 validate, 2026-12-13) ──
 
 class Evidence(BaseModel):
@@ -86,16 +92,32 @@ class UnitCost(BaseModel):
 
 
 class Hardest(BaseModel):
-    part: str = Field(description="3개월 안에 가장 막히기 쉬운 곳 하나")
+    part: str = Field(description="핵심 기능을 만들 때 가장 막히기 쉬운 곳 하나")
     why: str = Field(description="왜 막히나 (수치·조건)")
     data_needed: str = Field(description="그것을 넘는 데 필요한 데이터")
 
 
 class Scope3m(BaseModel):
-    core_feasible: bool = Field(description="핵심 기능이 혼자 Claude Code로 3개월 안에 되는가")
-    in_scope: list[str] = Field(description="3개월 안에 되는 것")
-    out_of_scope: list[str] = Field(description="3개월 안에 안 되는 것")
-    why: str = Field(description="핵심이 되는지(안 되는지)의 이유")
+    """먼저 만들 범위 (칸 이름 scope_3m은 예전 메모와 같게 둔다). 범위를 좁힌 첫 판이다. 기간 등급은 여기가 아니라
+    아이디어에 적힌 핵심 기능 기준으로 period에 매긴다. 예전 메모에는 core_feasible·why가 있다 (judge.core_feasible이 읽는다)."""
+    in_scope: list[str] = Field(description="범위를 좁혀 먼저 만들 수 있는 것 (첫 판)")
+    out_of_scope: list[str] = Field(description="첫 판에서 빠지는 것 (핵심 기능 중 먼저 만들 수 없는 것 포함)")
+
+
+Grade = Literal["2주 이내", "1개월", "3개월", "6개월 이상", "혼자서는 어려움"]
+GRADES: tuple[str, ...] = ("2주 이내", "1개월", "3개월", "6개월 이상", "혼자서는 어려움")
+Driver = Literal["코드", "데이터 확보", "하드웨어·연동", "정확도 검증"]
+
+
+class Period(BaseModel):
+    """기간 등급 (DESIGN §2 ③ "기간 등급", 2026-12-13). 거친 등급이고 근거는 메모의 다른 칸에 있다.
+    핵심이 3개월 안에 되는지(core_feasible)는 묻지 않는다. 서버가 등급에서 만든다 (judge.core_feasible)."""
+    grade: Grade = Field(description=(
+        "혼자, 회사 일과 병행하며 Claude Code로 만들 때 아이디어에 적힌 핵심 기능이 실제 입력에서 쓸 만하게 돌 때까지 "
+        "걸리는 기간. 고객 확보 기간은 빼고, 직접 구해야 하는 데이터·장비·연동에 드는 시간은 넣는다. "
+        "범위를 좁힌 판이 아니라 핵심 기능 기준"))
+    driver: Driver = Field(description="기간을 좌우하는 것 하나")
+    why: str = Field(description="그것이 왜 그만큼 걸리나 (가장 어려운 부분과 이어지게, 수치·조건으로)")
 
 
 class Hypothesis(BaseModel):
@@ -106,22 +128,68 @@ class Hypothesis(BaseModel):
 
 
 class FeasibilityOutput(BaseModel):
-    """기술 가능성 메모 (DESIGN §2 ③). 질문: 혼자 Claude Code로 3개월 안에 만들 수 있나, 어디서 막히나."""
+    """기술 가능성 메모 (DESIGN §2 ③). 질문: 혼자 Claude Code로 핵심 기능을 만드는 데 얼마나 걸리나(기간 등급), 어디서 막히나."""
     action: Literal["조사", "건너뜀"] = Field(description="기술 미지수가 없으면 건너뜀")
     skip_reason: str = Field(default="", description="건너뜀일 때: 무엇이 왜 흔한 기술인지 한두 문장")
     core_tech: list[TechElement] = Field(default_factory=list, description="핵심 기술 요소 2~4개와 현재 수준")
     reuse: list[Reuse] = Field(default_factory=list, description="가져다 쓸 것")
     unit_cost: UnitCost | None = None
     hardest: Hardest | None = Field(default=None, description="가장 어려운 부분. 조사했으면 비울 수 없다")
-    scope_3m: Scope3m | None = None
+    scope_3m: Scope3m | None = Field(default=None, description="먼저 만들 범위 (범위를 좁힌 첫 판). 조사했을 때만")
     needs_from_me: list[str] = Field(default_factory=list, description="내가 직접 구해야 하는 것 (데이터·허가·계정·하드웨어)")
     unverified: list[str] = Field(default_factory=list, description="확인하지 못한 것")
     hypotheses: list[Hypothesis] = Field(default_factory=list, description="H5·H8은 꼭, H7은 특허를 봤을 때")
     patent_note: str = Field(default="", description="특허 확인 결과 한 줄. 키가 없으면 \"특허: 확인 안 함(키 없음)\"")
+    # 기간 등급은 모델에게 펼친 칸 셋으로, 맨 뒤에 받는다. Period 객체로 받으면 도구 스키마와 합친 구조화 출력 문법이
+    # 한도를 넘고(2026-12-13 실측 400 "compiled grammar is too large"), 펼쳐도 scope_3m 바로 뒤에 두면 400
+    # "Schema is too complex"였다. 맨 뒤에 두어야 통과했다. 여유는 문자열 칸 두 개 미만: 칸을 더하면 실제 요청으로 다시 잰다.
+    # 저장·화면·judge는 period {grade, driver, why}로 본다 (아래 _nest·_flatten·period).
+    grade: Grade = Field(default=None, description=(  # type: ignore[assignment]  # 기본값 None은 "안 냄" (judge가 실패로 본다)
+        "기간 등급 (꼭 낸다, 조사했어도 건너뛰었어도). 혼자, 회사 일과 병행하며 Claude Code로 만들 때 아이디어에 적힌 "
+        "핵심 기능이 실제 입력에서 쓸 만하게 돌 때까지 걸리는 기간. 고객 확보 기간은 빼고, 직접 구해야 하는 "
+        "데이터·장비·연동에 드는 시간은 넣는다. 범위를 좁힌 판이 아니라 핵심 기능 기준"))
+    grade_driver: Driver = Field(default=None, description="기간을 좌우하는 것 하나")  # type: ignore[assignment]
+    grade_why: str = Field(default="", description="그것이 왜 그만큼 걸리나 (가장 어려운 부분과 이어지게, 수치·조건으로)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten(cls, v: Any) -> Any:
+        """저장된 메모(period {grade, driver, why})도 받는다."""
+        if isinstance(v, dict) and "period" in v:
+            v = dict(v)
+            p = v.pop("period")
+            if isinstance(p, BaseModel):
+                p = p.model_dump()
+            if isinstance(p, dict):
+                v.setdefault("grade", p.get("grade"))
+                v.setdefault("grade_driver", p.get("driver"))
+                v.setdefault("grade_why", p.get("why") or "")
+        return v
+
+    @model_serializer(mode="wrap")
+    def _nest(self, handler: Any) -> dict:
+        """저장할 때는 period {grade, driver, why}로 묶는다 (등급을 안 냈으면 period 없음)."""
+        d = handler(self)
+        g, dr, why = d.pop("grade", None), d.pop("grade_driver", None), d.pop("grade_why", "")
+        if g is not None:
+            d["period"] = {"grade": g, "driver": dr, "why": why}
+        return d
+
+    @property
+    def period(self) -> Period | None:
+        if self.grade is None:
+            return None
+        return Period.model_construct(grade=self.grade, driver=self.grade_driver, why=self.grade_why)
+
+    @period.setter
+    def period(self, p: Period | None) -> None:
+        self.grade = p.grade if p else None
+        self.grade_driver = p.driver if p else None
+        self.grade_why = p.why if p else ""
 
 
 class Objection(BaseModel):
-    strength: Literal["강", "중", "약"] = Field(description="이 반론이 3개월 판단·가장 어려운 부분·원가를 바꿀 만한 정도")
+    strength: Literal["강", "중", "약"] = Field(description="이 반론이 기간 등급·가장 어려운 부분·원가를 바꿀 만한 정도")
     target: str = Field(description="반박하는 주장 (기술 요소 이름, 가져다 쓸 것 이름, 원가, H5·H8)")
     objection: str = Field(description="반론 한두 문장 (한국어)")
     evidence_kind: Literal["paper", "web", "none"]
@@ -168,7 +236,7 @@ class BuildBrief(BaseModel):
     needs_from_me: list[str] = Field(description=(
         "Claude가 못 해서 내가 직접 구해야 하는 것 (고객 인터뷰·현장 데이터·계정·계약·면허·하드웨어)"))
     risks: list[str] = Field(description="만들면서 먼저 부딪칠 기술 위험 (메모의 가장 어려운 부분 포함)")
-    estimate: str = Field(description="프로필의 만드는 방식 기준 첫 버전까지 기간 추정과 그 이유")
+    estimate: str = Field(description="프로필의 만드는 방식 기준 첫 버전까지 기간 추정과 그 이유. 메모의 기간 등급(핵심 기능 기준)과 어긋나지 않게: 핵심 기능까지는 등급을 따르고, 더 짧은 첫 판이면 무엇이 빠지는지 적는다")
 
 
 # ── 감시 거르기 (watch.py, 2026-12-13) ──

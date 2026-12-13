@@ -87,6 +87,26 @@ def test_write_rejects_unknown_hypothesis_and_fold(conn):
         brief.write(conn, s, 5, FakeClient(OUT))
 
 
+def test_grade_decides_brief_and_goes_into_input(conn):
+    """기간 등급 메모 (2026-12-13): 3개월 이하만 지시서를 쓰고, 입력에 등급과 먼저 만들 범위가 들어간다."""
+    graded = {**MEMO, "run_id": 11, "scope_3m": {"in_scope": ["구간 표시"], "out_of_scope": ["MES 연동"]},
+              "period": {"grade": "3개월", "driver": "정확도 검증", "why": "현장 영상으로 정확도를 재야 함"}}
+    long = {**graded, "run_id": 12, "period": {**graded["period"], "grade": "6개월 이상"}}
+    long_skip = {**SKIP, "run_id": 13, "period": {"grade": "혼자서는 어려움", "driver": "하드웨어·연동", "why": "w"}}
+    conn.execute("INSERT INTO ideas (id, source, data) VALUES (6, 'manual', %s), (7, 'manual', %s), (8, 'manual', %s)",
+                 (Jsonb({"title": "등급 3개월", "memo": graded}), Jsonb({"title": "등급 6개월 이상", "memo": long}),
+                  Jsonb({"title": "건너뜀인데 긺", "memo": long_skip})))
+    assert sorted(brief.due(conn, 10)) == [1, 4, 6]
+    assert brief.writable(graded) and not brief.writable(long) and not brief.writable(long_skip)
+    with pytest.raises(ValueError, match="6개월 이상"):
+        brief.write(conn, config.load(), 7, FakeClient(OUT))
+    fake = FakeClient(OUT)
+    brief.write(conn, config.load(), 6, fake)
+    user = fake.messages.calls[0]["messages"][0]["content"]
+    assert "기간 등급 (핵심 기능 기준" in user and "3개월 — 기간을 좌우하는 것: 정확도 검증" in user
+    assert "먼저 만들 것: 구간 표시" in user and "3개월 범위: 핵심" not in user
+
+
 def test_schema_is_strict():
     def objs(o):
         if isinstance(o, dict):

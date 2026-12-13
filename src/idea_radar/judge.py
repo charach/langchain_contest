@@ -19,6 +19,7 @@ import psycopg
 
 from pydantic import ValidationError
 
+from . import schemas
 from .schemas import BuildBrief, ExploreOutput, FeasibilityOutput, WatchCheck
 
 MIN_QUOTE_CHARS = 8
@@ -341,6 +342,30 @@ def _invalid(what: str, e: ValidationError) -> JudgeResult:
 HYPOTHESES = ("H5", "H7", "H8")
 REQUIRED_HYPOTHESES = ("H5", "H8")
 NO_PATENT_NOTE = "확인 안 함"
+# 기간 등급 (DESIGN §2 ③ "기간 등급", 2026-12-13). 3개월 이하면 핵심이 3개월 안에 된다(core_feasible)고 본다
+GRADES = schemas.GRADES
+FEASIBLE_GRADES = GRADES[:3]       # 2주 이내 · 1개월 · 3개월
+SKIP_PREFIX = "건너뜀 · "
+
+
+def memo_grade(memo: dict | None) -> str | None:
+    """메모의 기간 등급. 등급이 없는 예전 메모·메모 없음이면 None."""
+    g = ((memo or {}).get("period") or {}).get("grade")
+    return g if g in GRADES else None
+
+
+def core_feasible(memo: dict | None) -> bool | None:
+    """핵심 기능이 3개월 안에 되나. 모델에게 묻지 않고 등급에서 만든다 (3개월 이하면 참).
+    등급이 없는 예전 메모는 저장된 scope_3m.core_feasible을 읽고, 예전 건너뜀 메모는 참으로 본다. 모르면 None."""
+    if not memo:
+        return None
+    g = memo_grade(memo)
+    if g is not None:
+        return g in FEASIBLE_GRADES
+    if memo.get("action") == "건너뜀":
+        return True
+    scope = memo.get("scope_3m") or {}
+    return bool(scope["core_feasible"]) if "core_feasible" in scope else None
 
 
 def _url_key(url: str) -> str:
@@ -365,6 +390,7 @@ def judge_feasibility(conn: psycopg.Connection, out: FeasibilityOutput, run_id: 
                       patents: bool = True) -> JudgeResult:
     """기술 가능성 메모 검사. patents=False면 KIPRIS 키가 없어 특허를 보지 않은 실행이다."""
     res = JudgeResult()
+    _check_period(res, out)
     if out.action == "건너뜀":
         if not out.skip_reason.strip():
             res.fail("건너뜀인데 건너뛴 이유(skip_reason)가 없음")
@@ -397,8 +423,8 @@ def judge_feasibility(conn: psycopg.Connection, out: FeasibilityOutput, run_id: 
 
     if out.hardest is None or not out.hardest.part.strip() or not out.hardest.why.strip():
         res.fail("가장 어려운 부분(hardest의 part·why)이 비어 있음")
-    if out.scope_3m is None or not out.scope_3m.why.strip():
-        res.fail("3개월 범위(scope_3m)와 그 이유가 없음")
+    if out.scope_3m is None:
+        res.fail("먼저 만들 범위(scope_3m)가 없음")
 
     ids = [h.id for h in out.hypotheses]
     if len(set(ids)) != len(ids):
@@ -419,19 +445,34 @@ def judge_feasibility(conn: psycopg.Connection, out: FeasibilityOutput, run_id: 
             res.fail('특허 메모(patent_note)에 "특허: 확인 안 함(키 없음)"이 없음')
 
     h5 = next((h for h in out.hypotheses if h.id == "H5"), None)
-    if h5 is not None and out.scope_3m is not None:
-        if h5.status == "반박" and out.scope_3m.core_feasible:
-            res.fail("H5(내가 만들 수 있다)가 반박인데 핵심이 3개월 안에 된다고 함")
-        elif h5.status == "지지" and not out.scope_3m.core_feasible:
-            res.warnings.append("H5가 지지인데 핵심이 3개월 안에 안 된다고 함")
+    if h5 is not None and out.period is not None:
+        feasible = out.period.grade in FEASIBLE_GRADES
+        if h5.status == "반박" and feasible:
+            res.fail(f"H5(내가 만들 수 있다)가 반박인데 기간 등급이 {out.period.grade}임 "
+                     "(반박이면 6개월 이상이나 혼자서는 어려움)")
+        elif h5.status == "지지" and not feasible:
+            res.warnings.append(f"H5가 지지인데 기간 등급이 {out.period.grade}임")
     return res
 
 
+def _check_period(res: JudgeResult, out: FeasibilityOutput) -> None:
+    """기간 등급: 조사했어도 건너뛰었어도 있어야 하고, 이유가 비지 않아야 한다 (등급 값은 스키마가 정한다)."""
+    if out.period is None:
+        res.fail("기간 등급(period)이 없음")
+    elif not out.period.why.strip():
+        res.fail("기간 등급의 이유(period.why)가 비어 있음")
+
+
 def memo_verdict(memo: dict | None) -> str | None:
-    """기술 메모의 한 줄 결론 (실행 기록·화면·텔레그램이 같이 쓴다). 예전 시장 판정은 legacy로 옮겼다."""
+    """기술 메모의 한 줄 결론 (실행 기록·화면·텔레그램이 같이 쓴다). 예전 시장 판정은 legacy로 옮겼다.
+    기간 등급이 있으면 등급(건너뛰었으면 "건너뜀 · 등급"), 등급 없는 예전 메모는 3개월 가능·3개월 어려움·건너뜀."""
     if not memo:
         return None
-    if memo.get("action") == "건너뜀":
+    g = memo_grade(memo)
+    skipped = memo.get("action") == "건너뜀"
+    if g is not None:
+        return SKIP_PREFIX + g if skipped else g
+    if skipped:
         return "건너뜀"
     scope = memo.get("scope_3m") or {}
     if "core_feasible" not in scope:

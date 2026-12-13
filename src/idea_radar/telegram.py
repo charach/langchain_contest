@@ -164,6 +164,16 @@ def _plain(msg: str) -> str:
     return html.unescape(re.sub(r"</?[a-z]+>", "", msg))
 
 
+def _verdict(v: str | None) -> str:
+    """아이디어 줄의 기술 조사 결과. 기간 등급은 "기간 1개월"처럼 (혼자서는 어려움은 그대로), 예전 결론은 그대로."""
+    if not v:
+        return "조사 대기"
+    g = v.removeprefix(judge.SKIP_PREFIX)
+    if g in judge.GRADES and g != "혼자서는 어려움":
+        return v[: len(v) - len(g)] + f"기간 {g}"
+    return v
+
+
 def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> str:
     """카드 1장 = 회사 1곳 = 메시지 1통. 핵심만: 회사·나라·투자, 종류·한 줄 소개, 나온 아이디어와 기술 조사 결과, 링크.
     card는 웹 카드함과 같은 것(web.data.explore_cards), company는 web.data.companies_by_id의 한 줄."""
@@ -176,7 +186,7 @@ def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> st
     if kind or one:
         lines.append(" ".join(x for x in (f"[{_e(kind)}]" if kind else "", one) if x))
     if idea:
-        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(idea['verdict'] or '조사 대기')}")
+        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(_verdict(idea['verdict']))}")
     if base:
         lines.append(f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}")
     return "\n".join(lines)
@@ -185,7 +195,7 @@ def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> st
 def _idea_message(idea: dict, base: str) -> str:
     """카드 없이 들어온 아이디어 (직접 등록·텔레그램) 1개 = 메시지 1통."""
     lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 60))}</b>",
-             f"[내 아이디어] {_e(idea['verdict'] or '조사 대기')}"]
+             f"[내 아이디어] {_e(_verdict(idea['verdict']))}"]
     if base:
         lines.append(f"{base}/ideas/{idea['id']}")
     return "\n".join(lines)
@@ -205,7 +215,7 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
         SELECT i.id, i.source, i.data->>'title', i.data->'memo', i.data->>'via', i.data->>'from_run_id'
         FROM ideas i WHERE {ACTIVE_IDEA} AND """
 
-    def row(r) -> dict:   # verdict = 기술 메모의 한 줄 결론 (3개월 가능·3개월 어려움·건너뜀)
+    def row(r) -> dict:   # verdict = 기술 메모의 한 줄 결론 (기간 등급, 건너뛰면 "건너뜀 · 등급", 예전 메모는 3개월 가능·어려움·건너뜀)
         d = dict(zip(cols, r))
         return {**d, "verdict": judge.memo_verdict(d["verdict"])}
     new_ideas = [row(r) for r in conn.execute(

@@ -129,6 +129,29 @@ def test_pages_render_and_escape(web):
     assert client.get("/ideas/999").status_code == 404
 
 
+def test_ideas_grouped_by_grade(web):
+    """기간 등급 (2026-12-13): 목록은 등급별로 묶이고, 메모 결론 줄에 등급·좌우하는 것, 6개월 이상이면 지시서 없음."""
+    client, _, dsn, _ = web
+    def graded(grade, driver="데이터 확보"):
+        m = {**_memo(), "run_id": 3, "scope_3m": {"in_scope": ["비용 수집"], "out_of_scope": ["성과 측정"]},
+             "period": {"grade": grade, "driver": driver, "why": f"{grade} 이유"}}
+        return Jsonb({"title": f"등급 {grade}", "memo": m})
+    with psycopg.connect(dsn) as c:
+        c.execute("INSERT INTO ideas (id, source, data) VALUES (21, 'manual', %s), (22, 'manual', %s), (23, 'manual', %s)",
+                  (graded("6개월 이상"), graded("1개월", "코드"),
+                   Jsonb({"title": "건너뛴 것", "memo": {"action": "건너뜀", "skip_reason": "흔한 웹 앱",
+                                                         "period": {"grade": "2주 이내", "driver": "코드", "why": "폼뿐"}}})))
+    page = client.get("/ideas").text
+    heads = [page.index(f"<span>{g}</span>") for g in ("2주 이내", "1개월", "6개월 이상", "조사 전")]
+    assert heads == sorted(heads)                       # 짧은 등급부터, 조사 전은 그 뒤
+    assert "건너뜀 · 2주 이내" in page
+    long = client.get("/ideas/21?view=memo").text
+    assert "기간을 좌우하는 것" in long and "6개월 이상 이유" in long and "먼저 만들 범위" in long
+    assert "지시서를 쓰지 않았다" in long and "3개월 범위" not in long
+    short = client.get("/ideas/22?view=memo").text
+    assert "지시서를 쓰지 않았다" not in short
+
+
 def test_card_filters_and_selection(web):
     client, _, _, _ = web
     for path in ["/?status=pending", "/?status=approved", "/?status=skipped", "/?kind=옮기기&kr=없음&bm=1",
