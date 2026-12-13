@@ -26,7 +26,7 @@ from ..config import Settings
 from . import schemas
 from .llm import Req, Result, annual_system, fill, load_prompt
 
-STAGE_A_SIGNALS = ("funding_news", "pitch_winner", "hackathon_winner")
+STAGE_A_SIGNALS = ("funding_news", "pitch_winner")
 ARTICLES = 3              # C·B단계에 넣는 최근 보존 기사 수
 ARTICLE_CHARS = 1500      # 기사 한 건 본문 최대 글자 (C·B)
 A_TEXT_CHARS = 20000      # A단계 원문 최대 글자
@@ -213,9 +213,6 @@ def apply_a(conn: psycopg.Connection, settings: Settings, batch_id: str, target:
         usd = judge.to_usd(m.get("amount"), m.get("currency"))
         if usd is not None:
             m["amount_usd"] = usd
-        is_project = bool(d.get("is_project"))
-        if is_project:
-            m["is_project"] = True
         m.update(source="llm", backend="anthropic", model=model, prompt_ver=target.get("prompt_ver"),
                  batch_id=batch_id)
         decision, reason = judge.judge_mention(m, signal=it["signal"], title=it["title"], text=text,
@@ -224,7 +221,7 @@ def apply_a(conn: psycopg.Connection, settings: Settings, batch_id: str, target:
         if decision != judge.DISCARDED:
             company_id = companies.upsert(
                 conn, display_name=m.get("company_name") or "", website=m.get("website"), country=m.get("country"),
-                is_project=is_project, project_url=it["url"], signal_line=signal_line(it, m), seen_at=seen)
+                signal_line=signal_line(it, m), seen_at=seen)
         mid = conn.execute(
             """INSERT INTO mentions (item_id, idx, company_id, decision, discard_reason, country, data)
                VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (item_id, idx) DO NOTHING RETURNING id""",

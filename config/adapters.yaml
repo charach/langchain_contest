@@ -165,12 +165,6 @@ ivs-launchpad:   # IVS LaunchPad (tier 2)
   pages:
     "2026": "https://prtimes.jp/main/html/rd/p/000000230.000059319.html"
 
-mashup-awards:   # Mashup Awards (tier 3)
-  frequency: monthly
-  event: "Mashup Awards"
-  # 2026-11-05 조사: 2026-11-05 공식 도메인이 주차 상태 → sources.csv에서 끔
-  pages: {}
-
 # ── news_sitemap (범용): RSS가 없는 언론사의 Google 뉴스 사이트맵. 제목·게시일·URL만 있다 ──
 unicornfactory:   # 유니콘팩토리 (KR, tier 2 — 한국 비교 인덱스)
   url: "https://www.unicornfactory.co.kr/sitemap/news/daily.xml"   # 날짜별 하위 사이트맵 색인
@@ -188,25 +182,6 @@ yc-companies:   # Y Combinator Companies (adapter: yc_companies, tier 1)
   {}
 
 yc-launches:   # Y Combinator Launches (adapter: yc_launches, tier 1)
-  {}
-
-# 임계값은 settings.yaml hackathon.*
-devpost:   # Devpost (winners) (adapter: devpost, tier 1)
-  {}
-
-devfolio:   # Devfolio (winners, tier 2) — 2026-11-05 스파이크: 공개 GraphQL. 수상작만 서버가 걸러 준다. 임계값은 settings.yaml hackathon.*
-  {}
-
-ethglobal-showcase:   # ETHGlobal (finalists, tier 2) — 2026-11-05 스파이크: 결선 필터가 없어 쇼케이스를 넘기며 ETHGlobal 결선 상(조직 xdat5)만 고른다
-  prize_filter: finalist_only
-  finalist_org: xdat5
-  max_pages: 40   # 이벤트당 쇼케이스 쪽 수 상한 (쪽당 33개)
-
-lablab-ai:   # lablab (winners, tier 2) — 2026-11-05 스파이크: lablab.build로 이사. /apps/recent-winners의 eventPosition으로 수상작만
-  positions: [WINNERS, TOP_2, TOP_3]   # FINALISTS는 수상이 아니라 뺀다
-  winners_url: "https://lablab.build/apps/recent-winners"   # 이벤트 목록은 sources.csv의 url
-
-dorahacks:   # DoraHacks (winners) (adapter: dorahacks, tier 3)
   {}
 
 startup-nation-finder:   # Startup Nation Finder — 2026-11-05 스파이크: Cloudflare 챌린지(403)라 헤드리스 없이는 못 읽음 → sources.csv에서 manual

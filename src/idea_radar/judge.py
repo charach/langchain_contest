@@ -491,6 +491,7 @@ def check_ref(conn: psycopg.Connection, out: WatchCheck, company_id: int) -> Jud
 # 위에서부터 처음 걸리는 규칙 하나만 적용한다. 기준 값은 config/exclude.yaml (대기업 사전·단계 기준·잡음 제목).
 # ══════════════════════════════════════════════════════════════════════════════
 
+import datetime as _dt  # noqa: E402
 from functools import lru_cache as _lru_cache  # noqa: E402
 from pathlib import Path as _Path  # noqa: E402
 
@@ -517,6 +518,7 @@ class MentionRules:
     max_round_rank: int               # 0이면 검사 안 함
     max_amount_usd: float             # 0이면 검사 안 함
     noise_titles: tuple[re.Pattern, ...]
+    exclude_signals: frozenset[str] = frozenset()   # 받지 않는 신호 (판정 4d)
 
 
 @_lru_cache(maxsize=4)
@@ -532,7 +534,8 @@ def load_mention_rules(path: str | None = None) -> MentionRules:
     noise = tuple(re.compile(e, re.IGNORECASE) for lang in sorted(raw.get("noise_titles") or {})
                   for e in raw["noise_titles"][lang])
     return MentionRules(big_keys=keys, max_round_rank=ROUND_RANK.get(raw.get("max_round") or "", 0),
-                        max_amount_usd=float(raw.get("max_amount_usd") or 0), noise_titles=noise)
+                        max_amount_usd=float(raw.get("max_amount_usd") or 0), noise_titles=noise,
+                        exclude_signals=frozenset(raw.get("exclude_signals") or []))
 
 
 def to_usd(amount: float | None, currency: str | None) -> float | None:
@@ -570,6 +573,55 @@ def _blank(v) -> bool:
     return v is None or (isinstance(v, str) and not v.strip())
 
 
+def config_discard(m: dict, signal: str, rules: MentionRules) -> str | None:
+    """설정(exclude.yaml)만 보는 판정: 4c 후기 단계(라운드 상한·금액 상한·인수), 4d 받지 않는 신호.
+    원문이 필요 없어서, 설정을 바꾼 뒤 이미 남긴 언급에 다시 적용할 수 있다 (rejudge)."""
+    rnd = m.get("round")
+    if rnd == "acquisition" or (rules.max_round_rank and ROUND_RANK.get(rnd or "", 0) > rules.max_round_rank):
+        return "too_late_stage"
+    usd = m.get("amount_usd")
+    if usd is not None and rules.max_amount_usd and float(usd) > rules.max_amount_usd:
+        return "too_late_stage"
+    if signal in rules.exclude_signals:
+        return "signal_off"
+    return None
+
+
+def rejudge(conn, rules: MentionRules | None = None, dry_run: bool = False) -> dict:
+    """설정을 바꾼 뒤 이미 남긴(kept) 언급에 설정 판정(config_discard)을 다시 적용한다. LLM 없음.
+    폐기한 언급은 data.rejudged에 이전 판정을 남긴다. 남은 언급이 없어진 회사의 대기 중 탐색 이벤트는 끝낸다."""
+    from psycopg.types.json import Jsonb
+
+    rules = rules or load_mention_rules()
+    rows = conn.execute(
+        """SELECT m.id, m.company_id, m.data, i.signal FROM mentions m JOIN items i ON i.id = m.item_id
+           WHERE m.decision = 'kept' ORDER BY m.id""").fetchall()
+    dropped: dict[str, int] = {}
+    companies: set[int] = set()
+    at = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+    for mid, cid, data, signal in rows:
+        reason = config_discard(data or {}, signal, rules)
+        if not reason:
+            continue
+        dropped[reason] = dropped.get(reason, 0) + 1
+        if cid:
+            companies.add(cid)
+        if not dry_run:
+            conn.execute(
+                "UPDATE mentions SET decision = %s, discard_reason = %s, data = data || %s WHERE id = %s",
+                (DISCARDED, reason, Jsonb({"rejudged": {"from": KEPT, "at": at}}), mid))
+    # 남은(kept) 언급이 하나도 없게 되는 회사
+    gone = [cid for cid in sorted(companies)
+            if all(config_discard(r[2] or {}, r[3], rules) for r in rows if r[1] == cid)]
+    events = 0
+    if gone and not dry_run:
+        events = conn.execute(
+            """UPDATE events SET status = 'done', data = data || %s
+               WHERE kind = 'explore' AND status = 'pending' AND company_id = ANY(%s)""",
+            (Jsonb({"closed_by": "rejudge", "at": at}), gone)).rowcount
+    return {"checked": len(rows), "dropped": dropped, "companies_gone": len(gone), "events_closed": events}
+
+
 def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_event: bool,
                   source_is_kr: bool, rules: MentionRules) -> tuple[str, str | None]:
     """언급 1곳의 판정 (decision, discard_reason). m은 A단계 추출 필드 + amount_usd."""
@@ -599,13 +651,11 @@ def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_eve
     # 4b. 회사 유형 (대기업·상장사·투자사·공공기관)
     if m.get("company_type") in NOT_STARTUP_TYPES:
         return DISCARDED, "not_startup"
-    # 4c. 후기 단계 (시리즈 B보다 뒤, 금액 상한 초과, 인수)
+    # 4c·4d. 단계 상한·받지 않는 신호 (설정만 보는 규칙이라 rejudge도 이것을 쓴다)
+    reason = config_discard(m, signal, rules)
+    if reason:
+        return DISCARDED, reason
     rnd = m.get("round")
-    if rnd == "acquisition" or (rules.max_round_rank and ROUND_RANK.get(rnd or "", 0) > rules.max_round_rank):
-        return DISCARDED, "too_late_stage"
-    usd = m.get("amount_usd")
-    if usd is not None and rules.max_amount_usd and float(usd) > rules.max_amount_usd:
-        return DISCARDED, "too_late_stage"
     if signal == "funding_news":
         # 5. 투자 사건이 아니다
         if not is_funding_event:
@@ -613,7 +663,7 @@ def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_eve
         # 6. 라운드·금액·투자사가 모두 없다
         if _blank(rnd) and m.get("amount") is None and not any(not _blank(i) for i in m.get("investors") or []):
             return DISCARDED, "no_funding_detail"
-    elif signal in ("pitch_winner", "hackathon_winner"):
+    elif signal == "pitch_winner":
         # 7. 실제로 수상하지 않았다
         if m.get("is_winner") is not True:
             return DISCARDED, "not_winner"
@@ -622,9 +672,9 @@ def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_eve
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# 수집 단계 규칙: LLM 전 사전 차단(판정 규칙 0·0b)과 해커톤 규모 기준 (DESIGN §4).
-# 수집(src/idea_radar/collect)이 쓴다. Go 레이더 internal/prefilter·exclude NoiseTitle·crawl PassesSize를 옮겼다.
-# 기준 값: config/patterns.yaml(규칙 0), config/exclude.yaml noise_titles(규칙 0b), settings.yaml hackathon.
+# 수집 단계 규칙: LLM 전 사전 차단(판정 규칙 0·0b) (DESIGN §4).
+# 수집(src/idea_radar/collect)이 쓴다. Go 레이더 internal/prefilter·exclude NoiseTitle을 옮겼다.
+# 기준 값: config/patterns.yaml(규칙 0), config/exclude.yaml noise_titles(규칙 0b).
 # ══════════════════════════════════════════════════════════════════════════════
 
 from pathlib import Path as _PfPath  # noqa: E402
@@ -693,13 +743,3 @@ def prefilter_reason(title: str, text: str, signal: str, rules: PrefilterRules) 
     if signal in ("funding_news", "pitch_winner") and noise_title(title, rules):
         return "not_startup_news"
     return None
-
-
-def hackathon_passes_size(registrants: int, prize_usd: float, prize_known: bool, rule: dict) -> bool:
-    """해커톤 규모 기준 (settings.yaml hackathon). require_prize면 상금이 알려져 있고 min_prize_usd 이상이어야 한다.
-    아니면 등록자 수나 상금 중 하나만 넘으면 된다."""
-    min_prize = float(rule.get("min_prize_usd") or 0)
-    min_reg = int(rule.get("min_registrants") or 0)
-    if rule.get("require_prize"):
-        return prize_known and prize_usd >= min_prize
-    return (min_reg > 0 and registrants >= min_reg) or (min_prize > 0 and prize_usd >= min_prize)

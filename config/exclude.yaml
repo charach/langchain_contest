@@ -284,8 +284,16 @@ allow: []
 
 # ── 단계 기준 (판정 규칙 4c) ──
 # 이보다 뒤 라운드이거나 금액(USD 환산)이 크면 too_late_stage로 폐기한다. 비우면 검사하지 않는다.
-max_round: series_b          # pre-seed < seed < series_a < series_b < series_c < …  (bridge·grant·debt·other는 검사 안 함)
-max_amount_usd: 50000000     # 5천만 달러 초과는 후기 단계로 본다
+# 2026-12-13 사용자 결정: 갓 태동한 회사만 보려고 시리즈 A·2천만 달러로 낮췄다 (전에는 series_b·5천만 달러).
+# 바꾼 뒤에는 `idea-radar rejudge`로 이미 남긴 언급에도 적용한다.
+max_round: series_a          # pre-seed < seed < series_a < series_b < series_c < …  (bridge·grant·debt·other는 검사 안 함)
+max_amount_usd: 20000000     # 2천만 달러 초과는 후기 단계로 본다
+
+# ── 받지 않는 신호 (판정 규칙 4d) ──
+# 이 신호의 언급은 signal_off로 폐기한다. 이미 쌓인 장부(Mac mini·Go 장부 가져오기)의 언급은 rejudge로 정리한다.
+# 2026-12-13 사용자 결정: 해커톤 수상작은 받지 않는다 (작품이 회사가 아닌 경우가 많다). 해커톤 소스·수집기는 지웠고,
+# 이 줄은 예전에 들어온 해커톤 언급을 정리하려고 남긴다.
+exclude_signals: [hackathon_winner]
 
 # ── 잡음 기사 (판정 규칙 0b, LLM 전) ──
 # funding_news·pitch_winner 원문의 **제목**에 걸리면 prefiltered / not_startup_news.

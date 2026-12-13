@@ -3,8 +3,8 @@
 # 제안은 judge를 통과하면 서버가 자동 승인한다 (agent.auto_approve). approval 단계로 사람 승인 모드로 바꾸면
 # approve·reject 단계가 사람 대신 결정한다.
 steps:
-  # E1 행동: 작업 영상 동작 분석(제조 현장, 관심 분야) → 카드 + 내 아이디어 후보 자동 등록 + 기술 조사 대기
-  - explore: {company_id: 183}
+  # E1 행동: 스마트 글라스 + 비전 AI로 제조 조립 오류 감지(독일, 시드, 관심 분야) → 카드 + 내 아이디어 후보 자동 등록 + 기술 조사 대기
+  - explore: {company_id: 232}
   # F1 기술 조사: 그 후보를 혼자 Claude Code로 3개월 안에 만들 수 있나 → 기술 메모 (judge 통과 시 자동 저장,
   #    핵심이 3개월 안에 되면 작업 지시서, 본문으로 감시 검색어)
   - run-events: {kinds: [validate], limit: 1}
@@ -12,10 +12,10 @@ steps:
   - explore: {company_id: 122}
   # 보류: 의료 전문직 경력 지원. 제품 이름·기능이 기사에 없다 (정보 부족, 다음 기사가 오면 다시 본다)
   - explore: {company_id: 171}
-  # 승인 거절: 사람 승인 모드로 바꿔 공장 문서 아카이브 분석 회사를 탐색하고, 아이디어 후보 제안을 사람이 거절한다
+  # 승인 거절: 사람 승인 모드로 바꿔 노후 시스템 진단·AI 재구축 회사(일본, 프리시드)를 탐색하고, 아이디어 후보 제안을 사람이 거절한다
   - approval: {mode: human}
-  - explore: {company_id: 187}
-  - reject: {kinds: [idea], message: "공장 아카이브 분석은 고객사 문서를 밖으로 가져와야 해서 지금은 하지 않는다. 비슷한 후보도 내지 말 것"}
+  - explore: {company_id: 194}
+  - reject: {kinds: [idea], message: "고객사 사내 시스템에 들어가 진단·재구축하는 일은 상주 컨설팅이라 혼자 사이드로 못 한다. 비슷한 후보도 내지 말 것"}
   # 거절 뒤 에이전트가 취향 메모에 규칙을 더하자고 하면 사람이 승인한다 (개인화: 다음 탐색부터 이 규칙이 들어간다)
   - approve: {kinds: [memory]}
   - approval: {mode: auto}

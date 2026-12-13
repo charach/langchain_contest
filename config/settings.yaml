@@ -36,11 +36,6 @@ enrich_body:                 # A단계 전 원문 보강 (Go 레이더 llm.enric
   max_chars: 6000
   max_per_run: 200
 
-hackathon:
-  require_prize: true
-  min_registrants: 200
-  min_prize_usd: 10000
-
 llm:
   weekly_budget_usd: 15      # 배치 + 에이전트 합계. PLAN §3 추정(주 $10–13)에 여유를 둔 값
   max_attempts: 3

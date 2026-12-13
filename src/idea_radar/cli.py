@@ -65,6 +65,18 @@ def cmd_import_go(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rejudge(settings: config.Settings, args: argparse.Namespace) -> int:
+    from . import judge
+    with db.connect(settings.dsn) as conn:
+        res = judge.rejudge(conn, dry_run=args.dry_run)
+        if not args.dry_run:
+            conn.commit()
+    print(("(미리 보기, 바꾸지 않음) " if args.dry_run else "") +
+          f"남긴 언급 {res['checked']}건 중 폐기 {res['dropped'] or '없음'}, 남은 언급이 없어진 회사 {res['companies_gone']}곳, "
+          f"끝낸 탐색 대기 {res['events_closed']}건")
+    return 0
+
+
 def cmd_set_profile(settings: config.Settings, args: argparse.Namespace) -> int:
     path = Path(args.path) if args.path else config.ROOT / "data" / "profile.yaml"
     data = profile.load(path)
@@ -454,6 +466,7 @@ COMMANDS = {
     "check": (cmd_check, "설정·키·DB 상태를 확인한다"),
     "sync-sources": (cmd_sync_sources, "config/sources.csv를 DB에 맞춘다"),
     "import-go": (cmd_import_go, "Go 레이더 장부 사본에서 수집 허가 소스의 데이터만 가져온다"),
+    "rejudge": (cmd_rejudge, "단계 상한·받지 않는 신호(config/exclude.yaml)를 바꾼 뒤 이미 남긴 언급에 다시 적용한다 (LLM 없음)"),
     "set-profile": (cmd_set_profile, "프로필 YAML(기본 data/profile.yaml)을 DB에 넣는다"),
     "explore": (cmd_explore, "회사 1곳으로 탐색 에이전트를 돌린다 (주간 예산 확인 후)"),
     "validate": (cmd_validate, "내 아이디어 1개로 기술 가능성 조사 에이전트를 돌린다 (주간 예산 확인 후)"),
@@ -491,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
         if name == "collect":
             p.add_argument("--only", help="이 소스만 (쉼표로 구분한 source_id)")
+        if name == "rejudge":
+            p.add_argument("--dry-run", action="store_true", help="바꾸지 않고 몇 건이 바뀌는지만 보인다")
         if name == "set-profile":
             p.add_argument("path", nargs="?", help="프로필 YAML 경로")
         if name == "explore":

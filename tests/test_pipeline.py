@@ -22,7 +22,6 @@ def test_name_key_and_domain():
     assert companies.registered_domain("https://app.foo.co.uk/x") == "foo.co.uk"
     assert companies.registered_domain("www.lumora.de") == "lumora.de"
     assert companies.registered_domain("https://github.com/x/y") is None
-    assert companies.project_key("aegis", "https://lablab.ai/p/1") != companies.project_key("aegis", "https://lablab.ai/p/2")
 
 
 def test_judge_mention_rules():
@@ -51,8 +50,8 @@ def test_judge_mention_rules():
     assert j({"amount_usd": 120e6}) == ("discarded", "too_late_stage")
     assert j(funding=False) == ("discarded", "not_funding_event")
     assert j({"round": None, "amount": None}) == ("discarded", "no_funding_detail")
-    assert j({"is_winner": False}, signal="hackathon_winner") == ("discarded", "not_winner")
-    assert j({"is_winner": True}, signal="hackathon_winner") == ("kept", None)
+    assert j({"is_winner": False}, signal="pitch_winner") == ("discarded", "not_winner")
+    assert j({"is_winner": True}, signal="pitch_winner") == ("kept", None)
     assert judge.to_usd(1.7e8, "JPY") == pytest.approx(1.7e8 * 0.0066)
 
 
@@ -257,13 +256,8 @@ def test_company_upsert_dedup(conn):
         b = companies.upsert(conn, display_name="LUMORA", website="https://lumora.de", country=None)
         c = companies.upsert(conn, display_name="Lumora", website="lumora.de/en", country=None)
         d = companies.upsert(conn, display_name="Lumora", website="https://lumora.io", country=None)
-        p1 = companies.upsert(conn, display_name="Aegis", website=None, country=None, is_project=True,
-                              project_url="https://lablab.ai/event/x/aegis")
-        p2 = companies.upsert(conn, display_name="Aegis", website=None, country=None, is_project=True,
-                              project_url="https://lablab.ai/event/y/aegis")
     assert a == b == c          # 이름 키로 찾고, 도메인이 생기면 채운다
     assert d != a               # 이름이 같아도 도메인이 다르면 다른 회사
-    assert p1 != p2             # 프로젝트는 페이지 단위
     assert conn.execute("SELECT country, domain FROM companies WHERE id = %s", (a,)).fetchone() == ("DE", "lumora.de")
 
 
@@ -315,3 +309,54 @@ def test_themes_build_then_assign(conn, settings):
     stages.rebuild_themes(conn)
     assert conn.execute("SELECT count(*) FROM companies WHERE theme_id IS NOT NULL OR data ? 'theme_attempts'"
                         ).fetchone()[0] == 0
+
+
+def test_stage_caps_and_excluded_signals():
+    """판정 4c·4d (2026-12-13 결정): 시리즈 A·$20M까지, 해커톤 수상작은 받지 않는다. 기본 설정 파일 값을 본다."""
+    rules = judge.load_mention_rules()
+    assert rules.max_round_rank == judge.ROUND_RANK["series_a"] and rules.max_amount_usd == 20e6
+    assert "hackathon_winner" in rules.exclude_signals
+    base = {"company_name": "Lumora", "evidence_quote": "Lumora raised a €3.5 million seed round", "round": "seed",
+            "amount": 3.5e6, "investors": [], "company_type": "startup", "country": "DE", "is_winner": True}
+
+    def j(m=None, signal="funding_news"):
+        return judge.judge_mention({**base, **(m or {})}, signal=signal, title="t", text=BODY,
+                                   is_funding_event=True, source_is_kr=False, rules=rules)
+
+    assert j({"round": "series_a", "amount_usd": 20e6}) == ("kept", None)
+    assert j({"round": "series_b"}) == ("discarded", "too_late_stage")
+    assert j({"amount_usd": 21e6}) == ("discarded", "too_late_stage")
+    assert j(signal="hackathon_winner") == ("discarded", "signal_off")
+    assert j(signal="pitch_winner") == ("kept", None)
+
+
+def test_rejudge(temp_dsn):
+    rules = judge.MentionRules(big_keys=frozenset(), max_round_rank=judge.ROUND_RANK["series_a"],
+                               max_amount_usd=20e6, noise_titles=(), exclude_signals=frozenset({"hackathon_winner"}))
+    with psycopg.connect(temp_dsn, autocommit=True) as conn:
+        db.migrate(conn)
+        for n, sig in enumerate(["funding_news", "funding_news", "hackathon_winner", "funding_news"], 1):
+            conn.execute("INSERT INTO items (id, source_id, signal, url, url_hash) VALUES (%s, 's', %s, %s, %s)",
+                         (n, sig, f"https://x/{n}", f"h{n}"))
+        for cid in (1, 2, 3):
+            conn.execute("INSERT INTO companies (id, name_key, display_name) VALUES (%s, %s, %s)", (cid, f"c{cid}", f"C{cid}"))
+        # 회사 1: 시드(남음) + 시리즈 B(폐기) → 회사는 남는다 / 회사 2: 해커톤뿐 → 빠진다 / 회사 3: $30M → 빠진다
+        for mid, item, cid, data in [(1, 1, 1, {"round": "seed"}), (2, 2, 1, {"round": "series_b"}),
+                                     (3, 3, 2, {}), (4, 4, 3, {"amount_usd": 30e6})]:
+            conn.execute("INSERT INTO mentions (id, item_id, idx, company_id, decision, data) VALUES (%s,%s,0,%s,'kept',%s)",
+                         (mid, item, cid, Jsonb(data)))
+        conn.execute("INSERT INTO events (kind, company_id) VALUES ('explore', 2), ('explore', 1)")
+
+        preview = judge.rejudge(conn, rules, dry_run=True)
+        assert preview == {"checked": 4, "dropped": {"too_late_stage": 2, "signal_off": 1}, "companies_gone": 2,
+                           "events_closed": 0}
+        assert conn.execute("SELECT count(*) FROM mentions WHERE decision = 'kept'").fetchone()[0] == 4
+
+        res = judge.rejudge(conn, rules)
+        assert res == {**preview, "events_closed": 1}
+        got = dict(conn.execute("SELECT id, discard_reason FROM mentions WHERE decision = 'discarded'").fetchall())
+        assert got == {2: "too_late_stage", 3: "signal_off", 4: "too_late_stage"}
+        assert conn.execute("SELECT data->'rejudged'->>'from' FROM mentions WHERE id = 3").fetchone()[0] == "kept"
+        ev = dict(conn.execute("SELECT company_id, status FROM events").fetchall())
+        assert ev == {2: "done", 1: "pending"}   # 회사 1은 시드 언급이 남아 탐색 대기도 남는다
+        assert judge.rejudge(conn, rules)["dropped"] == {}   # 다시 돌려도 바뀌는 것 없음

@@ -12,11 +12,6 @@ tc-startup-battlefield,GLOBAL,global,TechCrunch Disrupt Startup Battlefield,http
 startup-world-cup,GLOBAL,global,Startup World Cup,https://www.startupworldcup.io,,crawl,pitch_winner,en,2,n,y,국가별 지역 예선 수상작 포함,,annual_winners_page,ok,2026-12-10,약관의 robotic 조항은 대회 응모 방식 한정. 연 1회 결선 페이지
 ces-innovation-awards,GLOBAL,global,CES Innovation Awards,https://www.ces.tech/innovation-awards/,,crawl,pitch_winner,en,2,n,n,"연 1회. 하드웨어 중심 · 2026-11-07 사용자 결정으로 끔 (규모와 상관없는 제품 상, 대기업 비중 높음)",,annual_winners_page,,,
 hult-prize,GLOBAL,global,Hult Prize,https://www.hultprize.org,,crawl,pitch_winner,en,3,n,y,소셜 임팩트,,annual_winners_page,ok,2026-12-10,약관(https://www.hultprize.org/terms-conditions)에 자동 수집 금지 없음. 연 1회 수상작 페이지
-devpost,GLOBAL,global,Devpost (winners),https://devpost.com/hackathons,,crawl,hackathon_winner,en,1,n,n,해커톤별 project-gallery에서 Winner 배지 있는 것만 · 2026-11-05 끔: 수상작 페이지 Cloudflare 챌린지(403),,devpost,,,
-devfolio,GLOBAL,global,Devfolio (winners),https://devfolio.co/hackathons,,crawl,hackathon_winner,en,2,n,n,수상 배지 있는 것만,,devfolio,denied,2026-12-10,api.devfolio.co GraphQL은 화면 내부 API(비공개 API)
-ethglobal-showcase,GLOBAL,global,ETHGlobal Showcase (finalists),https://ethglobal.com/showcase,,crawl,hackathon_winner,en,2,n,n,finalist/prize 필터,,ethglobal,denied,2026-12-10,robots.txt부터 봇 확인(403)이라 허가를 확인할 수 없음
-lablab-ai,GLOBAL,global,lablab.ai (winners),https://lablab.build/ai-hackathons,,crawl,hackathon_winner,en,2,n,y,AI 해커톤 수상작 · 2026-11-05 lablab.build로 이사,,lablab,ok,2026-12-10,robots 허용(/dash만 금지). 약관(https://lablab.build/terms-of-use)에 자동 수집 금지 없음. 공개 페이지 HTML만 읽음
-dorahacks,GLOBAL,global,DoraHacks (winners),https://dorahacks.io/hackathon,,crawl,hackathon_winner,en,3,n,n,2026-11-05 끔: robots.txt부터 AWS WAF CAPTCHA(405),,dorahacks,,,
 gnews-en-global,GLOBAL,global,Google News (en) funding,https://news.google.com,https://news.google.com/rss/search?q=startup+raises+seed+OR+%22Series+A%22&hl=en-US&gl=US&ceid=US:en,gnews,funding_news,en,1,n,n,투자 키워드. 국가별 복제 · 2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
 axios-pro-rata,US,north_america,Axios Pro Rata,https://www.axios.com/newsletters/axios-pro-rata,,manual,funding_news,en,2,n,n,"일간 딜 뉴스레터 · 2026-11-05 Cloudflare 챌린지, 피드는 robots 금지 → manual",,,denied,2026-12-10,manual 소스는 쓰지 않는다 (사람이 옮겨 적는 수집)
 sxsw-pitch,US,north_america,SXSW Pitch,https://www.sxsw.com/awards/pitch/,,crawl,pitch_winner,en,2,n,n,연 1회 · 2026-11-05 끔: 결과가 PDF로만 공개,,annual_winners_page,,,
@@ -61,7 +56,6 @@ j-startup,JP,east_asia,J-Startup,https://www.j-startup.go.jp,,crawl,accredited,j
 coral-capital-blog,JP,east_asia,Coral Capital Blog,https://coralcap.co/blog/,https://coralcap.co/feed/,rss,funding_news,ja,2,n,y,VC 포트폴리오 소식,,,ok,2026-12-10,"약관(https://coralcap.co/terms/)은 구직 서비스용, 자동 수집 금지 없음"
 sushi-tech-tokyo-pitch,JP,east_asia,SusHi Tech Tokyo Pitch,https://sushitech-startup.metro.tokyo.lg.jp,,crawl,pitch_winner,en,2,n,y,도쿄도 주최. 연 1회,,annual_winners_page,ok,2026-12-10,"도쿄도 보도자료 페이지. robots 허용, 약관 링크 없음"
 ivs-launchpad,JP,east_asia,IVS LaunchPad,https://www.ivs.events,,crawl,pitch_winner,ja,2,n,y,일본 최대 피칭대회,,annual_winners_page,ok,2026-12-10,"PR TIMES 보도자료 페이지 1건. robots 허용, 약관(https://prtimes.jp/main/html/kiyaku)에 자동 수집 금지 없음"
-mashup-awards,JP,east_asia,Mashup Awards,https://mashupawards.connpass.com,,crawl,hackathon_winner,ja,3,n,n,2026-11-05 공식 도메인 주차 상태(대회 중단으로 보임) → 끔,,annual_winners_page,,,
 kotra-jp-report,JP,east_asia,KOTRA 일본 리포트,https://dream.kotra.or.kr,,crawl,report,ko,2,n,n,국가=일본 필터,,,denied,2026-12-10,robots가 우리 요청 경로 금지
 gnews-ja-jp,JP,east_asia,Google News (ja) 資金調達,https://news.google.com,https://news.google.com/rss/search?q=スタートアップ+資金調達+実施&hl=ja&gl=JP&ceid=JP:ja,gnews,funding_news,ja,1,n,n,2026-11-05 robots.txt가 전부 금지(Disallow: /)라 끔. Google 공식 API 없음,,,,,
 platum,KR,east_asia,플래텀,https://platum.kr,https://platum.kr/feed,rss,funding_news,ko,1,n,y,한국 비교 기준,,,ok,2026-12-10,robots 허용. 찾은 약관은 지원서비스 약관뿐이고 자동 수집 금지 없음

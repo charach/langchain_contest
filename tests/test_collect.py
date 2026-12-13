@@ -1,6 +1,5 @@
 """수집 회차: 가짜 사이트(네트워크 없음) → items·fetch_log·sources 상태, 중복·사전 차단·원문 보강."""
 
-import json
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
@@ -10,7 +9,7 @@ import pytest
 
 from idea_radar import db, judge, normalize
 from idea_radar.collect import run_collect
-from idea_radar.collect.fetchers import KST, parse_feed, prize_from_text
+from idea_radar.collect.fetchers import KST, parse_feed
 from idea_radar.config import Settings
 from idea_radar.egress import Egress
 
@@ -47,23 +46,6 @@ SITEMAP = f"""<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schema
 PRIZE_PAGE = "<html><body><nav>n</nav><h1>Example Prize winners</h1><p>Grand prize: FlowGuard (water sensors).</p></body></html>"
 
 
-def rsc(*objs: dict) -> str:
-    payload = json.dumps("".join(json.dumps(o, separators=(",", ":")) for o in objs))
-    return f"<html><script>self.__next_f.push([1,{payload}])</script></html>"
-
-
-LABLAB_EVENTS = rsc({"id": "e1", "slug": "agents-hack", "endAt": "2026-12-01", "name": "Agents Hack",
-                     "description": "Prize pool: $20,000", "_count": {"participants": 500}},
-                    {"id": "e2", "slug": "tiny-hack", "endAt": "2026-12-01", "name": "Tiny", "description": "fun",
-                     "_count": {"participants": 50}})
-LABLAB_WINNERS = rsc(
-    {"id": "p1", "slug": "medbot", "title": "MedBot", "shortDescription": "AI triage", "eventPosition": "WINNERS",
-     "event": {"slug": "agents-hack", "name": "Agents Hack"}, "team": {"slug": "team-x"}},
-    {"id": "p2", "slug": "fin", "title": "Finalist", "shortDescription": "x", "eventPosition": "FINALISTS",
-     "event": {"slug": "agents-hack", "name": "Agents Hack"}, "team": {"slug": "team-y"}},
-    {"id": "p3", "slug": "small", "title": "Small", "shortDescription": "x", "eventPosition": "WINNERS",
-     "event": {"slug": "tiny-hack", "name": "Tiny"}, "team": {"slug": "team-z"}})
-
 
 def handler(req: httpx.Request) -> httpx.Response:
     u = str(req.url)
@@ -75,9 +57,7 @@ def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"ETag": '"a1"'}, text=ALPHA)
     pages = {"https://beta.example.com/feed": BETA, "https://kr.example.kr/feed": KR,
              "https://beta.example.com/acme": ARTICLE, "https://sm.example.cn/news-sitemap.xml": SITEMAP,
-             "https://prize.example.org/winners": PRIZE_PAGE, "https://lablab.build/ai-hackathons": LABLAB_EVENTS,
-             "https://lablab.build/apps/recent-winners": LABLAB_WINNERS,
-             "https://lablab.build/ai-hackathons/tiny-hack": "<html>no prize info</html>"}
+             "https://prize.example.org/winners": PRIZE_PAGE}
     if u in pages:
         return httpx.Response(200, text=pages[u])
     return httpx.Response(500)
@@ -96,8 +76,6 @@ ROWS = [
     row("broken", feed_url="https://broken.example.com/feed"),
     row("sm", fetch_type="crawl", adapter="news_sitemap"),
     row("prize", fetch_type="crawl", signal="pitch_winner", adapter="annual_winners_page"),
-    {**row("lablab-ai", fetch_type="crawl", signal="hackathon_winner", adapter="lablab"),
-     "url": "https://lablab.build/ai-hackathons"},
     row("nocfg", fetch_type="crawl", signal="pitch_winner", adapter="annual_winners_page"),
     {**row("denied", feed_url="https://alpha.example.com/feed"), "permission": "denied"},
 ]
@@ -105,7 +83,6 @@ ADAPTERS = {
     "sm": {"url": "https://sm.example.cn/news-sitemap.xml"},
     "prize": {"event": "Example Prize", "pages": {YEAR: "https://prize.example.org/winners",
                                                    "2001": "https://prize.example.org/old"}},
-    "lablab-ai": {"positions": ["WINNERS", "TOP_2", "TOP_3"], "winners_url": "https://lablab.build/apps/recent-winners"},
     "nocfg": {"pages": {}},
 }
 RAW = {
@@ -113,7 +90,6 @@ RAW = {
     "cycle": {"window_days": 7, "max_age_days": 30},
     "net": {"user_agent": "IdeaRadar/0.1 (test)", "min_interval_sec": 3, "max_retries": 2, "max_workers": 4},
     "sources": {"disable_after_failures": 3, "zero_item_runs_as_failure": 2, "reprobe_days": 30},
-    "hackathon": {"require_prize": True, "min_registrants": 200, "min_prize_usd": 10000},
     "enrich_body": {"enabled": True, "min_chars": 400, "max_chars": 6000, "max_per_run": 200},
 }
 
@@ -158,11 +134,6 @@ def test_collect_cycle(conn):
     assert prize[0] == "new" and prize[4] == "pitch_winner" and "FlowGuard" in prize[5]["body"]
     assert prize[5]["annual"] is True and prize[5]["year"] == YEAR
     assert "https://prize.example.org/old" not in it
-    # lablab: 상금 기준을 넘는 대회의 수상작만 (결선·소규모 대회 제외)
-    lab = [u for u in it if "lablab.build" in u]
-    assert lab == ["https://lablab.build/ai-hackathons/agents-hack/team-x/medbot"]
-    lab_data = it[lab[0]][5]
-    assert lab_data["is_winner"] and lab_data["prize_usd"] == 20000 and lab_data["external_id"] == "lablab:p1"
     # 원문 보강: 요약이 짧은 A단계 대상 기사
     beta = it["https://beta.example.com/acme"][5]
     assert "nurses" in beta["body"] and beta["body_fetched_at"]
@@ -199,12 +170,7 @@ def test_prefilter_rules_and_parsers():
     assert judge.prefilter_reason("Acme raises $5M", "", "funding_news", rules) is None
     assert judge.prefilter_reason("株式会社XがシリーズAで資金調達", "", "funding_news", rules) is None
     assert judge.prefilter_reason("Acme launches an app", "no money", "funding_news", rules) == "no_funding_detail"
-    assert judge.prefilter_reason("Acme launches an app", "", "hackathon_winner", rules) is None
     assert judge.prefilter_reason("Top 10 startups to watch", "$5M", "pitch_winner", rules) == "not_startup_news"
-    assert judge.hackathon_passes_size(50, 20000, True, RAW["hackathon"])
-    assert not judge.hackathon_passes_size(5000, 0, False, RAW["hackathon"])
-    assert prize_from_text("🏆 $10,000 Prize Pool ($5k cash + $5k credits)") == (10000, True)
-    assert prize_from_text("$150k in prizes") == (150000, True)
     with pytest.raises(Exception):
         parse_feed(b"<html><body>not a feed</body></html>")
     assert normalize.title_key("Acme raises $12M - TechCrunch") == normalize.title_key("ACME Raises $12M")

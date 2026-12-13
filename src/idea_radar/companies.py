@@ -2,19 +2,17 @@
 
 같은 회사: 등록 도메인이 같거나, 도메인이 없으면 회사명 키가 같다.
 회사명 키 = NFKC → 소문자 → 법인 접미사 제거 → 공백·구두점 제거 (Go 레이더 normalize.CompanyKey를 옮김).
-해커톤·피칭 프로젝트는 프로젝트 페이지 단위로 묶는다 (이름 키 + "@" + 페이지 주소 해시 12자리, Go dedup.ProjectKey).
 가져온 Go 장부의 회사와 같은 키가 나와야 한다 (tests/test_pipeline.py에서 확인).
 """
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import parse_qsl, quote_plus, urlsplit
+from urllib.parse import urlsplit
 
 import psycopg
 import yaml
@@ -82,42 +80,6 @@ def registered_domain(site: str | None) -> str | None:
     return None if d in _PLATFORM else d
 
 
-# ── 프로젝트 키 ──
-
-_DROP_PARAMS = {"fbclid", "gclid", "mc_cid", "mc_eid", "ref", "ref_src", "igshid"}
-
-
-def _go_url(raw: str) -> str:
-    """Go 레이더 normalize.URL과 같은 정규화 (프로젝트 키가 가져온 장부와 같게 나오도록)."""
-    raw = (raw or "").strip()
-    try:
-        u = urlsplit(raw)
-        port = u.port
-    except ValueError:
-        return raw.lower()
-    if not u.hostname:
-        return raw.lower()
-    host = u.hostname.lower()
-    for p in ("www.", "m.", "amp."):
-        host = host.removeprefix(p)
-    if port and port not in (80, 443):
-        host += f":{port}"
-    path = u.path.lower()
-    path = path.removesuffix("/amp").removesuffix("/amp/").replace("/amp/", "/", 1).rstrip("/")
-    q: dict[str, list[str]] = {}
-    for k, v in parse_qsl(u.query, keep_blank_values=True):
-        lk = k.lower()
-        if lk.startswith("utm_") or lk in _DROP_PARAMS or lk in ("amp", "outputtype"):
-            continue
-        q.setdefault(k, []).append(v)
-    qs = [f"{quote_plus(k.lower(), safe='~')}={quote_plus(v, safe='~')}" for k in sorted(q) for v in sorted(q[k])]
-    return "https://" + host + path + ("?" + "&".join(qs) if qs else "")
-
-
-def project_key(key: str, project_url: str) -> str:
-    return key + "@" + hashlib.sha256(_go_url(project_url).encode()).hexdigest()[:12]
-
-
 # ── 별칭 ──
 
 @lru_cache(maxsize=4)
@@ -138,7 +100,7 @@ def canonical_name(name: str, aliases_path: Path | None = None) -> str:
 # ── 병합 ──
 
 def upsert(conn: psycopg.Connection, *, display_name: str, website: str | None, country: str | None,
-           is_project: bool = False, project_url: str | None = None, signal_line: str | None = None,
+           signal_line: str | None = None,
            seen_at: datetime | None = None) -> int:
     """회사를 찾거나 만들고 id를 돌려준다. 이름이 같아도 양쪽 도메인이 다르면 다른 회사다.
 
@@ -147,8 +109,6 @@ def upsert(conn: psycopg.Connection, *, display_name: str, website: str | None, 
     display = canonical_name(display_name)
     key = name_key(display)
     domain = registered_domain(website)
-    if is_project and project_url:
-        key, domain = project_key(key, project_url), None
     country = (country or "").strip().upper() or None
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"company:{key}|{domain or ''}",))
 

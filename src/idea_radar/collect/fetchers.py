@@ -3,16 +3,12 @@
 - rss: 피드(조건부 GET). 본문은 피드가 주는 content:encoded만 쓴다 (원문 보강은 cycle.enrich_bodies).
 - crawl + news_sitemap: Google 뉴스 사이트맵 (제목·게시일·URL만).
 - crawl + annual_winners_page: 연도별 결과 페이지를 월 1회 보고, 글이 바뀌면 페이지 글을 항목 1건으로 (수상 기업 추출은 LLM).
-- crawl + lablab: 최근 수상작 중 규모 기준(settings hackathon)을 넘는 대회의 1~3등.
 소스·옵션은 config/sources.csv와 config/adapters.yaml로만 정한다. 바깥 요청은 egress로만 한다.
 """
 
 from __future__ import annotations
 
 import hashlib
-import html as _html
-import json
-import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -21,9 +17,8 @@ from typing import Any, Callable
 
 import feedparser
 
-from .. import judge
 from ..egress import Egress
-from ..normalize import collapse, truncate
+from ..normalize import truncate
 from .text import page_text, strip_html
 
 KST = timezone(timedelta(hours=9))
@@ -273,178 +268,12 @@ def fetch_annual(eg: Egress, src: Source) -> FetchResult:
     return res
 
 
-# ── lablab ──
-
-_RSC_PUSH = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
-_POS_LABEL = {"WINNERS": "Winner", "TOP_2": "2nd place", "TOP_3": "3rd place", "FINALISTS": "Finalist"}
-
-
-def rsc_payload(html: str) -> str:
-    """Next.js 서버 컴포넌트 페이지의 self.__next_f.push 조각을 이어 붙인다."""
-    out = []
-    for m in _RSC_PUSH.finditer(html):
-        try:
-            out.append(json.loads(m.group(1)))
-        except ValueError:
-            pass
-    return "".join(out)
-
-
-def rsc_objects(payload: str, prefix: str, *need: str) -> list[dict]:
-    """payload에서 prefix로 시작하는 JSON 객체를 모두 해석해, need 키를 다 가진 것만."""
-    dec = json.JSONDecoder()
-    out, i = [], 0
-    while (j := payload.find(prefix, i)) >= 0:
-        try:
-            v, _ = dec.raw_decode(payload, j)
-            if isinstance(v, dict) and all(k in v for k in need):
-                out.append(v)
-        except ValueError:
-            pass
-        i = j + len(prefix)
-    return out
-
-
-def _dig(m: Any, *path: str) -> Any:
-    for p in path:
-        if not isinstance(m, dict):
-            return None
-        m = m.get(p)
-    return m
-
-
-def _s(v: Any) -> str:
-    return v if isinstance(v, str) else ""
-
-
-# 자유 문장의 총상금 문형 (lablab 대회 설명): "Prize Pool: $10,000+", "$150,000 in prizes", "$80,000 in credits and prizes"
-_AMT = r"(US\$|USD|EUR|GBP|INR|\$|€|£|₹)\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?([kK]\b)?\+?"
-_PRIZE_RES = [
-    re.compile(r"prize\s*pool\s*(?:is\s+|of\s+)?[:\-–]?\s*" + _AMT, re.I),
-    re.compile(_AMT + r"\s*(?:in\s+)?(?:total\s+)?(?:cash\s+)?(?:prize\s*pool|prizes?\b|credits\s+and\s+prizes|worth\s+of\s+prizes)", re.I),
-    re.compile(r"prizes?\s+(?:worth|totall?ing)\s+" + _AMT, re.I),
-]
-_USD_PER = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "INR": 0.012}   # 대략 환율 (규모 판단용)
-_CUR = {"$": "USD", "us$": "USD", "usd": "USD", "€": "EUR", "eur": "EUR", "£": "GBP", "gbp": "GBP", "₹": "INR", "inr": "INR"}
-_TAG = re.compile(r"(?s)<style.*?</style>|<[^>]+>")
-
-
-def prize_from_text(s: str) -> tuple[float, bool]:
-    """글에서 총상금(USD)을 찾는다. 트랙별 금액이 함께 나오므로 가장 큰 값. 못 찾으면 (0, False)."""
-    s = collapse(_html.unescape(_TAG.sub(" ", s or "")))
-    best, found = 0.0, False
-    for rx in _PRIZE_RES:
-        for m in rx.finditer(s):
-            try:
-                v = float(m.group(2).replace(",", ""))
-            except ValueError:
-                continue
-            if m.group(3):
-                v *= 1000
-            usd = v * _USD_PER[_CUR[m.group(1).lower()]]
-            if usd > best:
-                best, found = usd, True
-    return best, found
-
-
-def parse_lablab_events(html: str) -> dict[str, dict]:
-    out = {}
-    for m in rsc_objects(rsc_payload(html), '{"id":"', "slug", "endAt"):
-        n = _dig(m, "_count", "participants")
-        usd, known = prize_from_text(_s(m.get("description")))
-        out[_s(m.get("slug"))] = {"participants": int(n) if isinstance(n, (int, float)) else 0,
-                                  "prize_usd": usd, "prize_known": known}
-    return out
-
-
-def winner_event_slugs(html: str) -> list[str]:
-    seen: list[str] = []
-    for m in rsc_objects(rsc_payload(html), '{"id":"', "eventPosition", "slug"):
-        s = _s(_dig(m, "event", "slug"))
-        if s and s not in seen:
-            seen.append(s)
-    return seen
-
-
-def parse_lablab_winners(html: str, positions: list[str], events: dict[str, dict],
-                         passes: Callable[[int, float, bool], bool]) -> list[Item]:
-    keep = {p.upper() for p in positions}
-    seen: set[str] = set()
-    out = []
-    for m in rsc_objects(rsc_payload(html), '{"id":"', "eventPosition", "slug", "title"):
-        pos, pid = _s(m.get("eventPosition")).upper(), _s(m.get("id"))
-        if pos not in keep or pid in seen:
-            continue
-        seen.add(pid)
-        ev_slug, ev_name = _s(_dig(m, "event", "slug")), _s(_dig(m, "event", "name"))
-        team_slug = _s(_dig(m, "team", "slug"))
-        ev = events.get(ev_slug) or {"participants": 0, "prize_usd": 0.0, "prize_known": False}
-        if not passes(ev["participants"], ev["prize_usd"], ev["prize_known"]):
-            continue  # 규모 미달 대회
-        if not ev_slug or not team_slug:
-            continue
-        name, desc = _s(m.get("title")), _s(m.get("shortDescription"))
-        label = _POS_LABEL.get(pos, pos)
-        title = name + (" — " + truncate(desc, 150) if desc else "")
-        out.append(Item(
-            url=f"https://lablab.build/ai-hackathons/{ev_slug}/{team_slug}/{_s(m.get('slug'))}",
-            external_id=f"lablab:{pid}", title=title,
-            summary=truncate(f"{name} — {desc}. {ev_name} {label}", SUMMARY_MAX),
-            signal_detail=f"lablab {ev_name}: {label}",
-            data={"company_name": name, "is_project": True, "is_winner": True, "awards": [label], "structured": True,
-                  "hackathon": ev_name, "registrations": ev["participants"], "prize_usd": ev["prize_usd"]},
-        ))
-    return out
-
-
-def fetch_lablab(eg: Egress, src: Source) -> FetchResult:
-    positions = src.options.get("positions") or ["WINNERS", "TOP_2", "TOP_3"]
-    # 주소는 설정에서만 온다 (이벤트 목록 = sources.csv url, 수상작 = adapters.yaml winners_url)
-    events_url = src.options.get("events_url") or src.row.get("url")
-    winners_url = src.options.get("winners_url")
-    if not events_url or not winners_url:
-        raise ValueError("lablab: sources.csv url과 adapters.yaml winners_url이 있어야 한다")
-    rule = src.settings.get("hackathon") or {}
-    res = FetchResult()
-    ev = eg.get(events_url, crawl=True)
-    res.requests += 1
-    events = parse_lablab_events(ev.text)
-    w = eg.get(winners_url, crawl=True)
-    res.requests += 1
-    res.http_status = w.status
-    # 설명 글에 상금이 없는 대회는 대회 페이지를 한 번 열어 찾고 저장해 둔다 (끝난 대회의 상금은 바뀌지 않는다)
-    for slug in winner_event_slugs(w.text):
-        e = events.setdefault(slug, {"participants": 0, "prize_usd": 0.0, "prize_known": False})
-        if e["prize_known"]:
-            continue
-        key = f"prize:{slug}"
-        cached = src.state.get(key)
-        if cached is None:
-            try:
-                page = eg.get(f"{events_url.rstrip('/')}/{slug}", crawl=True)
-                usd, known = prize_from_text(rsc_payload(page.text))
-                cached = {"usd": usd, "known": known}
-                res.state[key] = cached
-            except Exception as ex:  # 대회 페이지 하나 실패는 그 대회만 건너뛴다
-                res.notes.append(f"대회 페이지 실패 {slug}: {ex}")
-                cached = {"usd": 0.0, "known": False}
-            finally:
-                res.requests += 1
-        e["prize_usd"], e["prize_known"] = float(cached.get("usd") or 0), bool(cached.get("known"))
-    res.items = parse_lablab_winners(
-        w.text, positions, events, lambda n, usd, known: judge.hackathon_passes_size(n, usd, known, rule))
-    if not events:
-        raise ParseError("lablab 대회 목록 0건 (페이지 구조 변경?)")
-    return res
-
-
 # ── 등록부 ──
 
 FETCH_TYPES: dict[str, Callable[[Egress, Source], FetchResult]] = {"rss": fetch_rss}
 ADAPTERS: dict[str, Callable[[Egress, Source], FetchResult]] = {
     "news_sitemap": fetch_news_sitemap,
     "annual_winners_page": fetch_annual,
-    "lablab": fetch_lablab,
 }
 
 
