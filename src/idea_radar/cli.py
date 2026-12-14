@@ -395,10 +395,28 @@ def cmd_pipeline_status(settings: config.Settings, args: argparse.Namespace) -> 
 
 def cmd_collect(settings: config.Settings, args: argparse.Namespace) -> int:
     """수집 1회차: 허가 소스 수집 → 중복·상태 분류 → 사전 차단 → 원문 보강. 바깥 요청은 egress만 한다."""
+    only = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
+    if getattr(args, "often", False):
+        # 회차 사이에 수집만 더 하는 소스 (DESIGN §4 "자주 받는 소스"). 회차가 돌고 있으면 이번에는 건너뛴다
+        if only:
+            print("--often과 --only는 같이 쓰지 않는다", file=sys.stderr)
+            return 2
+        only = set((settings.raw.get("collect_often") or {}).get("sources") or [])
+        if not only:
+            print("collect_often.sources가 비어 있어 수집하지 않는다")
+            return 0
+        with db.run_lock(settings.dsn, wait=False) as got:
+            if not got:
+                print("회차가 돌고 있어 이번 수집은 건너뛴다")
+                return 0
+            return _collect(settings, only)
+    return _collect(settings, only)
+
+
+def _collect(settings: config.Settings, only: set[str] | None) -> int:
     from .collect import format_report, run_collect
     from .egress import Egress
 
-    only = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
     with db.connect(settings.dsn) as conn, Egress(settings) as eg:
         rep = run_collect(conn, settings, eg, only=only, log=lambda s: print(s, flush=True))
     print(format_report(rep))
@@ -423,11 +441,13 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
         steps.append(("회사 기술 조사 채우기", cmd_techcheck_fill, ns()))
         steps.append(("에이전트 이벤트", cmd_run_events, ns(limit=args.limit)))
     steps.append(("작업 지시서", cmd_brief, ns(idea_id=None, limit=None)))
-    for name, fn, a in steps:
-        print(f"── {name} ──", flush=True)
-        rc = fn(settings, a)
-        if rc:
-            return rc
+    # 따로 도는 수집(collect --often)과 겹치지 않게 잠금을 잡고 돈다 (그쪽이 돌고 있으면 끝날 때까지 기다린다)
+    with db.run_lock(settings.dsn, wait=True):
+        for name, fn, a in steps:
+            print(f"── {name} ──", flush=True)
+            rc = fn(settings, a)
+            if rc:
+                return rc
     return 0
 
 
@@ -542,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--dsn", help="Go 장부 DSN (기본: settings.yaml go_ledger.dsn)")
         if name == "collect":
             p.add_argument("--only", help="이 소스만 (쉼표로 구분한 source_id)")
+            p.add_argument("--often", action="store_true",
+                           help="settings.yaml collect_often.sources만 (회차 사이 수집, 회차가 돌고 있으면 건너뜀)")
         if name == "rejudge":
             p.add_argument("--dry-run", action="store_true", help="바꾸지 않고 몇 건이 바뀌는지만 보인다")
         if name == "set-profile":

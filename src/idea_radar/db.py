@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib import resources
 
 import psycopg
@@ -16,6 +18,26 @@ MIGRATIONS_PACKAGE = "idea_radar.migrations"
 
 def connect(dsn: str, **kwargs) -> psycopg.Connection:
     return psycopg.connect(dsn, **kwargs)
+
+
+RUN_LOCK_KEY = 7310_2026   # 회차·따로 도는 수집이 함께 쓰는 advisory lock 키 (DESIGN §4, 2026-12-14)
+
+
+@contextmanager
+def run_lock(dsn: str, wait: bool) -> Iterator[bool]:
+    """회차(cycle)와 따로 도는 수집(collect --often)이 동시에 돌지 않게 하는 잠금. wait면 얻을 때까지 기다리고,
+    아니면 바로 얻었는지(True/False)를 준다. 세션 잠금이라 프로세스가 죽어도 연결이 닫히면 풀린다."""
+    with psycopg.connect(dsn, autocommit=True) as c:
+        if wait:
+            c.execute("SELECT pg_advisory_lock(%s)", (RUN_LOCK_KEY,))
+            got = True
+        else:
+            got = bool(c.execute("SELECT pg_try_advisory_lock(%s)", (RUN_LOCK_KEY,)).fetchone()[0])
+        try:
+            yield got
+        finally:
+            if got:
+                c.execute("SELECT pg_advisory_unlock(%s)", (RUN_LOCK_KEY,))
 
 
 def _migration_files() -> list[tuple[str, str]]:

@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 
 BODY_CHARS = 2500       # get_company 기사 본문 발췌 길이
 SUMMARY_CHARS = 300
+HISTORY_REASON_CHARS = 200   # get_history의 탐색 사유 (2026-12-14: 40건 전문이 약 2만 자로 탐색 입력의 절반이었다)
 
 
 def _clip(s: str | None, n: int) -> str:
@@ -303,7 +304,7 @@ def get_history(conn: psycopg.Connection, limit: int = 40) -> dict:
         (limit,),
     ).fetchall()
     return _jsonable({
-        "explore_runs": [dict(r) for r in runs],
+        "explore_runs": [{**r, "reason": _clip(r["reason"], HISTORY_REASON_CHARS)} for r in runs],
         "my_reactions": [dict(r) for r in skipped],
         "rejected_proposals": [dict(r) for r in rejected],
     })

@@ -95,3 +95,12 @@ def test_check_prefs_line_rules():
     kept, dropped = judge.check_prefs([{"rule": "링크 https://x.example 는 안 된다", "evidence": ["D1", "D2"]},
                                        {"rule": "가" * 190, "evidence": ["D1", "D2"]}], {"D1", "D2"}, "")
     assert kept == [] and len(dropped) == 2
+
+
+def test_history_clips_explore_reason(conn):
+    """탐색 사유는 앞 200자만 준다 (2026-12-14: 40건 전문이 탐색 입력의 절반이었다)."""
+    eid = conn.execute("INSERT INTO events (id, kind, status) VALUES (900, 'explore', 'done') RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (9000, %s, 'silent', %s)",
+                 (eid, Jsonb({"output": {"reason": "흔한 중개 앱이다. " + "가" * 500}})))
+    r = next(x for x in ledger.get_history(conn)["explore_runs"] if x["run_id"] == 9000)
+    assert len(r["reason"]) == ledger.HISTORY_REASON_CHARS and r["reason"].startswith("흔한 중개 앱이다.")

@@ -174,3 +174,21 @@ def test_prefilter_rules_and_parsers():
     with pytest.raises(Exception):
         parse_feed(b"<html><body>not a feed</body></html>")
     assert normalize.title_key("Acme raises $12M - TechCrunch") == normalize.title_key("ACME Raises $12M")
+
+
+def test_collect_often_uses_setting_and_skips_while_cycle_runs(temp_dsn, monkeypatch):
+    """회차 사이 수집 (DESIGN §4 "자주 받는 소스", 2026-12-14): 설정의 소스만 받고, 회차가 잠금을 잡고 있으면 건너뛴다."""
+    import argparse
+
+    from idea_radar import cli, config, db
+    monkeypatch.setenv("IDEA_RADAR_DSN", temp_dsn)
+    s = config.load()
+    seen = []
+    monkeypatch.setattr(cli, "_collect", lambda settings, only: seen.append(only) or 0)
+    args = argparse.Namespace(only=None, often=True)
+    assert cli.cmd_collect(s, args) == 0 and seen == [set(s.raw["collect_often"]["sources"])]
+    assert "prtimes-rss" in seen[0]
+    with db.run_lock(s.dsn, wait=True):                # 회차가 돌고 있다
+        assert cli.cmd_collect(s, args) == 0 and len(seen) == 1
+    assert cli.cmd_collect(s, args) == 0 and len(seen) == 2   # 끝나면 다시 받는다
+    assert cli.cmd_collect(s, argparse.Namespace(only="bridge", often=True)) == 2

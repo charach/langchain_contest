@@ -30,6 +30,9 @@ sources:
   zero_item_runs_as_failure: 2
   reprobe_days: 30
 
+collect_often:               # 회차(06:00) 사이에 수집만 더 하는 소스 (DESIGN §4 "자주 받는 소스", 2026-12-14). collect --often
+  sources: [prtimes-rss, pandaily]   # 피드 창(최근 200건·20건)이 하루 글 수보다 작다. Mac mini launchd가 02·10·14·18·22시에 돌린다
+
 enrich_body:                 # A단계 전 원문 보강 (Go 레이더 llm.enrich_body). LLM 호출은 늘지 않는다
   enabled: true
   min_chars: 400             # 요약·본문이 이보다 짧은 피드 기사(rss·뉴스 사이트맵, scope=full)만 원문을 한 번 읽는다
@@ -79,7 +82,7 @@ agent:
   web_search_max_uses: 2     # 기술 조사 메인, 요청 1번당
   web_search_total: 4        # 기술 조사 메인, 실행 전체 (지시)
   red_team_web_search_max_uses: 2
-  estimate_usd: {explore: 0.2, validate: 1.0, techcheck: 0.6}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치. 탐색 실측 최대 $0.08 (12-13 재생)의 약 2.5배, 기술 조사 실측 $0.27의 약 4배: judge 재시도 2회·반론 켬 여유. 회사 기술 조사는 실측 전 (기술 조사 실측에 재시도 여유, 첫 재생 뒤 고친다)
+  estimate_usd: {explore: 0.2, validate: 1.0, techcheck: 0.3}   # 예산 장치가 실행 전에 남은 예산과 비교하는 1회 추정치. 탐색 실측 최대 $0.08 (12-13 재생)의 약 2.5배, 기술 조사 실측 $0.27의 약 4배: judge 재시도 2회·반론 켬 여유. 회사 기술 조사는 12-14 Mac mini 실측 최대 $0.15(judge 재시도 끝 실패)의 2배 (전에는 실측 전 값 0.6)
   # 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13): 카드가 된 회사가 내세운 핵심 기술이 지금 수준으로 가능한가
   techcheck:
     on_card: true            # 탐색이 카드를 내면 그 회사에 조사 이벤트를 넣는다 (회사당 한 번). 회차의 "회사 기술 조사 채우기"도 이 값을 본다
