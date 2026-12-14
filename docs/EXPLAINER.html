@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>아이디어 레이더 — 설계와 구현 설명</title>
-<meta name="claude:search" content="아이디어 레이더 설계 설명: 해외 초기 스타트업 기사를 모아 Deep Agent로 인사이트 카드와 기술 조사를 만드는 개인 에이전트. 기술 스택, 처리 순서, 예시, 강점, 한계">
+<meta name="claude:search" content="아이디어 레이더 소개: 해외 초기 스타트업 기사를 모아 거르고, Deep Agent가 조사해 카드와 기술 조사 결과를 만드는 개인 에이전트. 전체 흐름, Deep Agent를 쓰는 이유, 조사하는 세 가지">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{
@@ -19,7 +19,6 @@
   --strip: #1240e0;
   --ok: light-dark(#0a7a45, #52d394);
   --warn: light-dark(#9c4d00, #ffb560);
-  --bad: light-dark(#b3261e, #ff8a80);
   --head: "Space Grotesk", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --body: "Inter", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -28,124 +27,133 @@
 :root[data-theme="dark"]{ color-scheme: dark; }
 *{ box-sizing: border-box; }
 html,body{ margin:0; background:var(--paper); color:var(--ink); }
-body{ font-family:var(--body); font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased; }
-a{ color:var(--cobalt); }
-code{ font-family:var(--mono); font-size:.88em; background:var(--zone); padding:.08em .35em; border-radius:4px; }
-.wrap{ max-width:980px; margin:0 auto; padding:0 20px; }
+body{ font-family:var(--body); font-size:17px; line-height:1.7; -webkit-font-smoothing:antialiased; }
+code{ font-family:var(--mono); font-size:.86em; background:var(--zone); padding:.08em .35em; border-radius:4px; }
+.wrap{ max-width:900px; margin:0 auto; padding:0 22px; }
 
-/* title strip */
 .strip{ background:var(--strip); color:#fff; }
-.strip .wrap{ padding-top:36px; padding-bottom:30px; }
-.strip .kicker{ font-family:var(--head); font-weight:600; letter-spacing:.08em; font-size:12px; text-transform:uppercase; opacity:.85; }
-.strip h1{ font-family:var(--head); font-weight:600; font-size:clamp(28px,5vw,44px); line-height:1.15; margin:.25em 0 .35em; letter-spacing:-.01em; }
-.strip p.lede{ font-size:18px; max-width:46em; margin:0 0 18px; opacity:.95; }
-.specs{ display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:0; list-style:none; }
-.specs li{ font-size:13px; border:1px solid rgba(255,255,255,.45); border-radius:999px; padding:3px 11px; }
+.strip .wrap{ padding-top:40px; padding-bottom:34px; }
+.strip .kicker{ font-family:var(--head); font-weight:600; letter-spacing:.06em; font-size:12.5px; opacity:.85; }
+.strip h1{ font-family:var(--head); font-weight:600; font-size:clamp(30px,5vw,44px); line-height:1.15; margin:.25em 0 .4em; }
+.strip p{ font-size:19px; max-width:34em; margin:0; }
 .theme-btn{ float:right; font:600 12px var(--head); color:#fff; background:transparent; border:1px solid rgba(255,255,255,.55); border-radius:6px; padding:5px 10px; cursor:pointer; }
 
-nav.toc{ border-bottom:1px solid var(--line); background:var(--zone2); position:sticky; top:0; z-index:5; }
-nav.toc .wrap{ display:flex; gap:4px 18px; flex-wrap:wrap; padding-top:10px; padding-bottom:10px; font-size:14px; }
-nav.toc a{ text-decoration:none; color:var(--muted); }
-nav.toc a:hover{ color:var(--cobalt); }
-
-section{ padding:44px 0 8px; }
-h2{ font-family:var(--head); font-weight:600; font-size:26px; margin:0 0 6px; letter-spacing:-.01em; }
+section{ padding:52px 0 4px; }
+h2{ font-family:var(--head); font-weight:600; font-size:27px; margin:0 0 10px; }
 h2 .num{ color:var(--cobalt); margin-right:10px; }
-h3{ font-family:var(--head); font-weight:600; font-size:18px; margin:26px 0 8px; }
-p.sub{ color:var(--muted); margin:0 0 18px; }
+h3{ font-family:var(--head); font-weight:600; font-size:18px; margin:28px 0 8px; }
+p{ margin:.5em 0; }
+p.sub{ color:var(--muted); margin:0 0 20px; }
+ul{ padding-left:1.2em; margin:.4em 0; }
+li{ margin:.3em 0; }
 
-.zone{ background:var(--zone); border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
-.grid{ display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
-.card{ border:1px solid var(--line); border-radius:10px; padding:16px 18px; background:var(--paper); }
-.card h4{ font-family:var(--head); font-weight:600; font-size:16px; margin:0 0 6px; }
-.card p{ margin:.35em 0; font-size:15px; }
-.card .meta{ font-size:13px; color:var(--muted); }
+.grid{ display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); }
+.card{ border:1px solid var(--line); border-radius:10px; padding:18px 20px; background:var(--paper); }
+.card h4{ font-family:var(--head); font-weight:600; font-size:17px; margin:0 0 6px; }
+.card p{ margin:.3em 0; font-size:15.5px; }
 
-.tag{ display:inline-block; font:600 12px var(--head); padding:2px 8px; border-radius:5px; border:1px solid currentColor; vertical-align:2px; }
-.tag.ok{ color:var(--ok); } .tag.warn{ color:var(--warn); } .tag.bad{ color:var(--bad); } .tag.blue{ color:var(--cobalt); } .tag.mute{ color:var(--muted); }
+/* 흐름 */
+ol.flow{ list-style:none; padding:0; margin:22px 0 10px; display:grid; grid-template-columns:repeat(5,1fr); gap:30px; }
+ol.flow li{ position:relative; margin:0; border:1px solid var(--line); border-radius:10px; padding:14px 14px 16px; background:var(--zone2); font-size:14.5px; line-height:1.55; }
+ol.flow li b{ display:block; font-family:var(--head); font-size:17px; margin-bottom:4px; }
+ol.flow li .n{ display:inline-block; width:24px; height:24px; border-radius:50%; background:var(--ink); color:var(--paper); font:600 13px/24px var(--head); text-align:center; margin-bottom:8px; }
+ol.flow li:not(:last-child)::after{ content:"→"; position:absolute; right:-25px; top:50%; transform:translateY(-50%); font-size:20px; color:var(--muted); }
+ol.flow li.agent{ background:var(--cobalt); border-color:var(--cobalt); color:var(--cobalt-ink); }
+ol.flow li.agent .n{ background:var(--cobalt-ink); color:var(--cobalt); }
+.side{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; font-size:15px; }
+.side div{ border:1px dashed var(--line); border-radius:10px; padding:12px 16px; }
+.side b{ font-family:var(--head); color:var(--cobalt); }
 
-.tbl{ overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
-table{ border-collapse:collapse; width:100%; font-size:14.5px; }
+/* 비교 */
+.vs{ display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:18px 0; }
+.vs .card.hl{ border:2px solid var(--cobalt); }
+.vs .lab{ font:600 12.5px var(--head); color:var(--muted); letter-spacing:.04em; }
+.vs .card.hl .lab{ color:var(--cobalt); }
+
+/* 에이전트 반복 */
+.loop{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 6px; margin:16px 0 6px; font-size:15px; }
+.loop span{ border:1px solid var(--line); border-radius:999px; padding:6px 14px; background:var(--paper); white-space:nowrap; }
+.loop span.rep{ border-color:var(--cobalt); color:var(--cobalt); font-weight:600; }
+.loop span.chk{ border:2px solid var(--ok); }
+.loop i{ font-style:normal; color:var(--muted); }
+.note{ font-size:14.5px; color:var(--muted); margin:6px 0 0; }
+
+/* 조사 세 가지 */
+.task{ border:1px solid var(--line); border-radius:12px; margin:16px 0; overflow:hidden; }
+.task header{ background:var(--zone); padding:14px 20px; border-bottom:1px solid var(--line); }
+.task header h3{ margin:0; font-size:19px; }
+.task header .q{ font-size:16.5px; margin:4px 0 0; }
+.task .body{ margin:0; padding:14px 20px 16px; display:grid; grid-template-columns:110px 1fr; gap:10px 16px; font-size:15.5px; }
+.task .body dt{ font:600 13.5px var(--head); color:var(--cobalt); padding-top:3px; }
+.task .body dd{ margin:0; }
+.task .body dd ul{ margin:0; }
+.task .eg{ background:var(--zone2); border-top:1px dashed var(--line); padding:12px 20px; font-size:15px; }
+.task .eg b{ font-family:var(--head); }
+.tag{ display:inline-block; font:600 12.5px var(--head); padding:1px 8px; border-radius:5px; border:1px solid currentColor; }
+.tag.warn{ color:var(--warn); }
+
+table{ border-collapse:collapse; width:100%; font-size:15.5px; }
+th{ font:600 13px var(--head); color:var(--muted); background:var(--zone); }
+table.t3 td small{ font:400 12.5px var(--body); color:var(--muted); }
+table.t3 td:first-child{ white-space:normal; width:auto; min-width:120px; }
+table.t3{ min-width:640px; }
+table.t3 td:last-child{ white-space:nowrap; }
 th,td{ text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
-th{ font-family:var(--head); font-weight:600; background:var(--zone); font-size:13.5px; white-space:nowrap; }
+td:first-child{ font-family:var(--head); font-weight:600; white-space:nowrap; width:1%; }
 tr:last-child td{ border-bottom:0; }
-td:first-child{ font-weight:600; white-space:nowrap; }
+.tbl{ border:1px solid var(--line); border-radius:10px; overflow-x:auto; }
 
-ol.steps{ counter-reset:s; list-style:none; padding:0; margin:0; }
-ol.steps > li{ counter-increment:s; position:relative; padding:12px 0 12px 46px; border-bottom:1px dashed var(--line); }
-ol.steps > li:last-child{ border-bottom:0; }
-ol.steps > li::before{ content:counter(s); position:absolute; left:0; top:12px; width:30px; height:30px; border-radius:50%; background:var(--cobalt); color:var(--cobalt-ink); font:600 14px/30px var(--head); text-align:center; }
-ol.steps b{ font-family:var(--head); }
-ol.steps .who{ font-size:12px; color:var(--muted); margin-left:6px; }
 
-.stats{ display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); }
-.stat{ border:1px solid var(--line); border-radius:10px; padding:14px 16px; background:var(--zone2); }
-.stat .v{ font:600 28px/1.1 var(--head); color:var(--cobalt); }
-.stat .k{ font-size:13px; color:var(--muted); margin-top:4px; }
+/* 순서도 */
+.fc{ margin:14px 0 8px; }
+.fc .ph{ margin:26px 0 0; border-top:2px solid var(--cobalt); }
+.fc .ph span{ display:inline-block; font:600 13.5px var(--head); color:var(--cobalt-ink); background:var(--cobalt); padding:3px 12px; border-radius:0 0 8px 8px; }
+.fc .st{ display:grid; grid-template-columns:minmax(0,1fr) minmax(104px,32%); column-gap:38px; }
+.fc .main{ position:relative; padding-top:30px; grid-column:1; }
+.fc .main::before{ content:""; position:absolute; left:50%; top:2px; width:2px; height:20px; background:var(--muted); }
+.fc .main::after{ content:""; position:absolute; left:calc(50% - 5px); top:20px; border:6px solid transparent; border-top:8px solid var(--muted); border-bottom:0; }
+.fc .st.first .main{ padding-top:0; }
+.fc .st.first .main::before, .fc .st.first .main::after{ display:none; }
+.fc .in{ position:absolute; left:calc(50% + 10px); top:4px; font:600 12px var(--head); color:var(--ok); }
+.fc .node{ border:1.5px solid var(--line); border-radius:8px; padding:10px 16px 11px; background:var(--paper); font-size:15.5px; line-height:1.5; font-weight:600; }
+.fc .node small{ display:block; font-size:13.5px; font-weight:400; color:var(--muted); margin-top:3px; line-height:1.5; }
+.fc .node .who{ display:block; font:600 11.5px var(--head); color:var(--muted); letter-spacing:.03em; margin-bottom:1px; }
+.fc .node.agent{ border-color:var(--cobalt); border-left-width:6px; }
+.fc .node.agent .who{ color:var(--cobalt); }
+.fc .node.dec{ border:0; background:var(--zone); text-align:center; padding:12px 34px 13px; clip-path:polygon(22px 0, calc(100% - 22px) 0, 100% 50%, calc(100% - 22px) 100%, 22px 100%, 0 50%); }
+.fc .node.term{ border:0; border-radius:999px; background:var(--ink); color:var(--paper); text-align:center; padding:9px 18px; font-family:var(--head); }
+.fc .exit{ grid-column:2; align-self:center; position:relative; margin-top:30px; border:1.5px dashed var(--line); border-radius:8px; padding:8px 10px; font-size:13.5px; line-height:1.45; color:var(--muted); background:var(--zone2); }
+.fc .exit b{ color:var(--ink); font-family:var(--head); }
+.fc .exit::before{ content:""; position:absolute; left:-38px; top:50%; width:30px; height:2px; background:var(--muted); }
+.fc .exit::after{ content:""; position:absolute; left:-10px; top:calc(50% - 5px); border:6px solid transparent; border-left:8px solid var(--muted); border-right:0; }
+.fc .exit .l{ position:absolute; left:-40px; top:calc(50% - 20px); width:34px; text-align:center; font:600 12px var(--head); color:var(--warn); }
+.fc-legend{ display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13.5px; color:var(--muted); margin:10px 0 0; }
+.fc-legend i{ display:inline-block; width:22px; height:13px; vertical-align:-2px; margin-right:6px; }
+details.chart{ border:1px solid var(--line); border-radius:12px; margin:14px 0; background:var(--paper); }
+details.chart > summary{ cursor:pointer; list-style:none; padding:14px 20px; font:600 18px var(--head); display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+details.chart > summary::-webkit-details-marker{ display:none; }
+details.chart > summary small{ font:400 14.5px var(--body); color:var(--muted); }
+details.chart > summary::after{ content:"펼치기 +"; margin-left:auto; font:600 12.5px var(--head); color:var(--cobalt); }
+details.chart[open] > summary::after{ content:"접기 −"; }
+details.chart > .inner{ padding:0 20px 20px; border-top:1px dashed var(--line); }
 
-figure{ margin:18px 0 6px; border:1px solid var(--line); border-radius:10px; padding:14px; background:var(--zone2); }
-figure svg{ display:block; width:100%; height:auto; max-width:620px; margin:0 auto; }
-figcaption{ font-size:13px; color:var(--muted); margin-top:10px; text-align:center; }
+footer{ margin-top:52px; border-top:1px solid var(--line); padding:20px 0 44px; font-size:14px; color:var(--muted); }
 
-/* svg */
-.n-code rect{ fill:var(--paper); stroke:var(--line); stroke-width:1.5; }
-.n-batch rect{ fill:var(--zone); stroke:var(--cobalt); stroke-width:1.5; }
-.n-agent rect{ fill:var(--cobalt); stroke:var(--cobalt); }
-.n-judge rect{ fill:var(--paper); stroke:var(--ok); stroke-width:2; }
-svg text{ font-family:var(--body); fill:var(--ink); }
-svg .t{ font-family:var(--head); font-weight:600; font-size:14px; }
-svg .s{ font-size:11.5px; fill:var(--muted); }
-.n-agent text, .n-agent .s{ fill:var(--cobalt-ink); }
-svg .lbl{ font-size:11px; fill:var(--cobalt); font-weight:600; }
-svg .exit{ font-size:11px; fill:var(--muted); }
-svg .ar{ stroke:var(--ink); stroke-width:1.4; fill:none; }
-svg .ar-d{ stroke:var(--muted); stroke-width:1.2; fill:none; stroke-dasharray:4 3; }
-svg .ar-b{ stroke:var(--cobalt); stroke-width:1.5; fill:none; }
-svg .ar-r{ stroke:var(--bad); stroke-width:1.4; fill:none; stroke-dasharray:5 3; }
-svg .head{ fill:var(--ink); } svg .head-d{ fill:var(--muted); } svg .head-b{ fill:var(--cobalt); } svg .head-r{ fill:var(--bad); }
-svg .bg{ fill:var(--zone2); }
-.legend{ display:flex; flex-wrap:wrap; gap:6px 16px; justify-content:center; font-size:12.5px; color:var(--muted); margin-top:8px; }
-.legend i{ display:inline-block; width:14px; height:10px; border-radius:2px; margin-right:6px; vertical-align:0; }
-
-ul.plain{ padding-left:1.1em; margin:.4em 0; }
-ul.plain li{ margin:.25em 0; }
-.q{ border-left:3px solid var(--cobalt); padding:4px 0 4px 14px; margin:12px 0; }
-.q b{ font-family:var(--head); }
-figure.wide{ margin-left:-8px; margin-right:-8px; }
-figure.wide .scroll{ overflow-x:auto; -webkit-overflow-scrolling:touch; }
-figure.wide svg.big{ max-width:none; min-width:760px; }
-svg .band{ fill:none; stroke:var(--line); stroke-width:1.2; stroke-dasharray:6 4; }
-svg .bandlbl{ font-family:var(--head); font-weight:600; font-size:13px; fill:var(--cobalt); }
-.n-common rect{ fill:var(--zone); stroke:var(--cobalt); stroke-width:1.5; }
-.n-col rect{ fill:var(--paper); stroke:var(--cobalt); stroke-width:1.5; }
-svg .col-head{ fill:var(--cobalt); }
-svg .col-t{ fill:var(--cobalt-ink); }
-svg .ck{ font-family:var(--head); font-weight:600; font-size:12px; fill:var(--cobalt); }
-svg .cn{ font-family:var(--head); font-weight:600; font-size:12px; fill:var(--cobalt); }
-svg .cl{ font-size:12px; fill:var(--ink); }
-svg .cm{ font-size:11.5px; fill:var(--muted); }
-svg .lbl-r{ font-size:11px; fill:var(--bad); font-weight:600; }
-details.stage{ border:1px solid var(--line); border-radius:10px; margin:8px 0; background:var(--paper); }
-details.stage summary{ cursor:pointer; padding:12px 16px; font-family:var(--head); font-weight:600; list-style:none; display:flex; gap:8px 10px; align-items:center; flex-wrap:wrap; }
-details.stage summary::-webkit-details-marker{ display:none; }
-details.stage summary::after{ content:"+"; margin-left:auto; color:var(--muted); font-size:18px; line-height:1; }
-details.stage[open] summary::after{ content:"−"; }
-details.stage .sn{ display:inline-block; width:24px; height:24px; border-radius:50%; background:var(--cobalt); color:var(--cobalt-ink); font:600 12px/24px var(--head); text-align:center; }
-details.stage .body{ padding:0 16px 14px; border-top:1px dashed var(--line); }
-dl.io{ display:grid; grid-template-columns:84px 1fr; gap:8px 12px; margin:12px 0 0; font-size:14.5px; }
-dl.io dt{ font-family:var(--head); font-weight:600; color:var(--cobalt); font-size:13px; padding-top:2px; }
-dl.io dd{ margin:0; }
-.mini-btn{ font:600 12px var(--head); color:var(--cobalt); background:var(--paper); border:1px solid var(--cobalt); border-radius:6px; padding:3px 9px; cursor:pointer; margin-left:6px; }
-@media (max-width:520px){ dl.io{ grid-template-columns:1fr; gap:2px; } dl.io dt{ padding-top:8px; } }
-footer{ margin-top:48px; border-top:1px solid var(--line); padding:20px 0 40px; font-size:13px; color:var(--muted); }
-
-@media (max-width:520px){
-  body{ font-size:15px; }
-  .strip p.lede{ font-size:16px; }
-  h2{ font-size:22px; }
-  ol.steps > li{ padding-left:40px; }
-  th,td{ padding:8px 9px; }
-  .theme-btn{ float:none; margin-bottom:10px; }
+@media (max-width:760px){
+  body{ font-size:16px; }
+  ol.flow{ grid-template-columns:1fr; gap:30px; }
+  ol.flow li:not(:last-child)::after{ content:"↓"; right:auto; left:50%; top:auto; bottom:-31px; transform:translateX(-50%); }
+  .side, .vs{ grid-template-columns:1fr; }
+  .task .body{ grid-template-columns:1fr; gap:2px; }
+  .task .body dt{ padding-top:10px; }
+  .theme-btn{ float:none; margin-bottom:12px; }
+  .loop span{ white-space:normal; }
+  .fc .st{ grid-template-columns:minmax(0,1fr) minmax(92px,30%); column-gap:38px; }
+  .fc .exit .l{ font-size:11.5px; }
+  .fc .node{ font-size:14.5px; padding:9px 12px 10px; }
+  .fc .node.dec{ padding:11px 24px 12px; clip-path:polygon(16px 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 16px 100%, 0 50%); }
+  .fc .node small{ font-size:13px; }
+  .fc .exit{ font-size:12.5px; padding:7px 8px; }
 }
 </style>
 </head>
@@ -154,622 +162,277 @@ footer{ margin-top:48px; border-top:1px solid var(--line); padding:20px 0 40px; 
 <header class="strip">
   <div class="wrap">
     <button class="theme-btn" id="themeBtn" type="button">밝게 / 어둡게</button>
-    <div class="kicker">2026 LangChain Personal Agent Hackathon 출품작 · 설계 설명</div>
+    <div class="kicker">2026 LangChain Personal Agent Hackathon 출품작</div>
     <h1>아이디어 레이더</h1>
-    <p class="lede">해외에서 막 투자받은 초기 스타트업 기사를 매일 모아, <b>작은 팀이 만들 수 있는 아이디어</b>를 근거 달린 카드로 보여 주고, 내가 등록한 아이디어는 <b>얼마나 걸릴지</b>까지 조사해 주는 1인용 에이전트입니다.</p>
-    <ul class="specs">
-      <li>Python · uv</li><li>PostgreSQL 18</li><li>Deep Agents · LangGraph · LangChain</li><li>Claude Haiku 5.5 / Sonnet 5.5</li><li>LangSmith</li><li>FastAPI · 텔레그램</li><li>Mac mini에서 매일 06:00</li>
-    </ul>
+    <p>해외에서 막 투자받은 초기 스타트업을 매일 모아, 그중 <b>내가 만들어 볼 만한 것</b>을 골라 주고 조사해 주는 1인용 에이전트입니다.</p>
   </div>
 </header>
 
-<nav class="toc"><div class="wrap">
-  <a href="#why">무엇을 하나</a><a href="#flow">전체 흐름</a><a href="#order">처리 순서</a><a href="#agent">에이전트 한 번</a><a href="#stack">기술 스택</a><a href="#examples">예시</a><a href="#numbers">실측</a><a href="#strengths">강점</a><a href="#open">논의할 것</a>
-</div></nav>
-
 <main class="wrap">
 
-<section id="why">
-  <h2><span class="num">01</span>무엇을 하나</h2>
-  <p class="sub">문제: 일본·중국·유럽의 시드 단계 회사는 현지 언어 매체에만 나오고 영어권에는 늦게 알려집니다. 하루 수백 건을 사람이 읽기는 어렵습니다.</p>
+<section id="what">
+  <h2><span class="num">1</span>무엇을 하는 서비스인가</h2>
+
+  <h3>풀려는 문제</h3>
+  <ul>
+    <li>막 시드 투자를 받은 작은 회사는 일본어·독일어·프랑스어 현지 기사 한두 건에만 나옵니다. 이름을 모르니 검색할 수도 없습니다.</li>
+    <li>해외 투자 소식은 주에 수백 건이라 다 읽을 수 없고, 대부분은 흔하거나 작은 팀이 할 수 없는 것입니다.</li>
+    <li>신박한 회사를 봐도 "그래서 나는 뭘 만들면 되나"로 이어지지 않습니다.</li>
+  </ul>
+
+  <h3>그래서 하는 일</h3>
   <div class="grid">
-    <div class="card"><h4>① 탐색 — 인사이트 카드</h4><p>추천된 회사마다 장부·한국 기사·내 이력과 비교해 카드(<b>사업 / 아이디어 / 혁신</b>)를 내거나 침묵합니다. 카드에는 인사이트(옮기기·좁히기·빌려오기·관점)와 "한국에서 비슷한 곳"이 붙습니다.</p></div>
-    <div class="card"><h4>② 내 아이디어</h4><p>카드에서 [옮기기]하거나 웹·텔레그램으로 직접 등록합니다. 에이전트가 아이디어를 대신 만들지는 않습니다.</p></div>
-    <div class="card"><h4>③ 기술 조사 — 기간 등급</h4><p>내 아이디어의 핵심 기술 수준·가져다 쓸 것·단위 원가·가장 어려운 부분을 조사해 <b>2주 이내 / 1개월 / 3개월 / 6개월 이상 / 혼자서는 어려움</b>을 매기고, 3개월 이하면 작업 지시서를 씁니다.</p></div>
-    <div class="card"><h4>③-1 회사 기술 조사</h4><p>카드가 된 회사의 기술 주장이 공개된 수준으로 가능한지 <b>가능 / 과장 가능성 / 판단 불가</b>로 봅니다.</p></div>
-    <div class="card"><h4>④ 감시 · ⑤ 텔레그램 · ⑥ 취향</h4><p>내 아이디어와 겹치는 새 회사를 참고 목록에 더하고, 월요일 09:00에 주간 소식을 보내고, 넘기기·보관 이유를 취향 규칙으로 바꿔 다음 판단에 씁니다.</p></div>
+    <div class="card"><h4>골라 준다</h4><p>매일 들어오는 회사 중 볼 만한 몇 곳만 근거 기사와 함께 <b>카드</b>로 보여 줍니다.</p></div>
+    <div class="card"><h4>조사해 준다</h4><p>내가 아이디어를 등록하면 <b>혼자 만드는 데 얼마나 걸릴지</b>, 어디서 막힐지 조사합니다.</p></div>
+    <div class="card"><h4>취향을 배운다</h4><p>카드를 넘기며 적은 이유를 기억해 다음부터 고르는 기준에 반영합니다.</p></div>
   </div>
 </section>
 
 <section id="flow">
-  <h2><span class="num">02</span>전체 흐름</h2>
-  <p class="sub">먼저 큰 그림, 그다음 하루 시간표, 회차 한 번의 순서, 단계별 상세 순서로 봅니다. 원칙은 셋입니다. <b>LLM은 제안만 하고 판정은 코드(judge)가 한다.</b> <b>싼 단계가 먼저 걸러 비싼 에이전트는 좁게 돈다.</b> <b>바깥 요청은 egress 한 곳에서만 한다.</b></p>
+  <h2><span class="num">2</span>전체 흐름</h2>
+  <p class="sub">매일 아침 6시에 한 번 돕니다. 싼 단계가 먼저 걸러 내고, 비싼 조사는 남은 몇 곳에만 합니다. 먼저 다섯 칸으로 보고, 아래 순서도에서 자세히 봅니다.</p>
 
-  <figure class="wide">
-    <div class="scroll">
-<svg viewBox="0 0 960 1440" role="img" aria-labelledby="f1t" class="big">
-<title id="f1t">전체 흐름: 수집·판정 파이프라인, Deep Agent의 세 작업, 결과와 취향 메모까지</title>
-<defs>
-<marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head"/></marker>
-<marker id="hd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-d"/></marker>
-<marker id="hb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-b"/></marker>
-<marker id="hr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-r"/></marker>
-</defs>
-<rect class="band" x="6" y="6" width="948" height="246" rx="12"/>
-<text class="bandlbl" x="22" y="28">A · 수집·판정 파이프라인 — 코드와 배치 LLM (매일 06:00 회차)</text>
-<g class="n-code"><rect x="25" y="44" width="190" height="64" rx="8"/>
-<text x="39" y="67" class="t">1 수집 · egress</text>
-<text x="39" y="86" class="s">허가 23곳 · robots · 3초 간격</text>
-</g>
-<g class="n-code"><rect x="265" y="44" width="190" height="64" rx="8"/>
-<text x="279" y="67" class="t">2 중복 제거 · 사전 차단</text>
-<text x="279" y="86" class="s">URL·제목 키 · 규칙 0·0b · 보강</text>
-</g>
-<g class="n-batch"><rect x="505" y="44" width="190" height="64" rx="8"/>
-<text x="519" y="67" class="t">3 A 추출 · Haiku 배치</text>
-<text x="519" y="86" class="s">회사·라운드·금액·근거 인용</text>
-</g>
-<g class="n-judge"><rect x="745" y="44" width="190" height="64" rx="8"/>
-<text x="759" y="67" class="t">4 judge 판정 규칙</text>
-<text x="759" y="86" class="s">인용 원문 대조 · 단계·대기업 컷</text>
-</g>
-<path class="ar" d="M215,76 H263" marker-end="url(#h)"/>
-<text class="lbl" x="223" y="68">기사</text>
-<path class="ar" d="M455,76 H503" marker-end="url(#h)"/>
-<text class="lbl" x="457" y="68">남은 기사</text>
-<path class="ar" d="M695,76 H743" marker-end="url(#h)"/>
-<text class="lbl" x="707" y="68">언급</text>
-<text class="exit" x="272" y="126">↳ 중복·옛 글·투자 정보 없음: 버림</text>
-<text class="exit" x="752" y="126">↳ 사유 코드로 버림</text>
-<path class="ar" d="M895,108 V152" marker-end="url(#h)"/>
-<text class="lbl" x="901" y="136">kept</text>
-<g class="n-batch"><rect x="745" y="154" width="190" height="64" rx="8"/>
-<text x="759" y="177" class="t">5 C 추천 · Sonnet 배치</text>
-<text x="759" y="196" class="s">추천·혁신 / 보류·제외 판정</text>
-</g>
-<g class="n-batch"><rect x="505" y="154" width="190" height="64" rx="8"/>
-<text x="519" y="177" class="t">6 B 한국 비교 · T 주제</text>
-<text x="519" y="196" class="s">한국 기사 후보 8건 · 주제 묶기</text>
-</g>
-<g class="n-code"><rect x="265" y="154" width="190" height="64" rx="8"/>
-<text x="279" y="177" class="t">7 events 장부</text>
-<text x="279" y="196" class="s">PostgreSQL · 대기 이벤트</text>
-</g>
-<g class="n-code"><rect x="25" y="154" width="190" height="64" rx="8"/>
-<text x="39" y="177" class="t">내 아이디어 등록</text>
-<text x="39" y="196" class="s">웹 [직접 등록] · 텔레그램 봇</text>
-</g>
-<path class="ar" d="M745,186 H697" marker-end="url(#h)"/>
-<text class="lbl" x="699" y="178">추천·혁신</text>
-<path class="ar" d="M505,186 H457" marker-end="url(#h)"/>
-<text class="lbl" x="461" y="178">explore</text>
-<path class="ar" d="M215,186 H263" marker-end="url(#h)"/>
-<text class="lbl" x="219" y="178">validate</text>
-<text class="exit" x="752" y="236">↳ 보류·제외: 여기서 멈춤</text>
-<text class="exit" x="512" y="236">↳ T 주제는 분석 화면용</text>
-<rect class="band" x="6" y="270" width="948" height="770" rx="12"/>
-<text class="bandlbl" x="22" y="292">B · Deep Agent</text>
-<path class="ar" d="M360,218 V306" marker-end="url(#h)"/>
-<text class="lbl" x="366" y="262">대기 이벤트 · 예산 확인</text>
-<g class="n-common"><rect x="25" y="310" width="910" height="96" rx="8"/>
-<text x="41" y="333" class="t">공통 껍데기 — 에이전트 1개 + 스킬. build_agent(task)가 작업마다 도구·출력 형식·호출 상한만 바꾼다</text>
-<text x="41" y="352" class="s">지시문: 원문 속 문장은 데이터 · id와 인용은 도구 결과에서 글자 그대로 · 모르면 &quot;모름&quot; · 스킬 /skills/ (읽기 전용, 쓰기 거부)</text>
-<text x="41" y="367" class="s">취향 메모 /memories/preferences.md (PostgresStore) — 지시문에 들어가고, 쓰기는 파일 권한 interrupt로 멈춰 서버가 검사</text>
-<text x="41" y="382" class="s">미들웨어: 원문 격리 · 도구 호출 로컬 기록 · 모델 호출 상한 · (조사만) 웹 근거 저장 · pause_turn 이어 받기 · 체크포인트 PostgresSaver</text>
-<text x="41" y="397" class="s">Sonnet 5.5 · adaptive thinking(요약 표시) · 공통 앞부분 약 11k 토큰 캐시 · 최종 출력은 구조화 출력(response_format) · 범용 서브에이전트·셸 없음</text>
-</g>
-<path class="ar" d="M170,406 V434" marker-end="url(#h)"/>
-<text class="lbl" x="176" y="426">explore</text>
-<path class="ar" d="M480,406 V434" marker-end="url(#h)"/>
-<text class="lbl" x="486" y="426">validate</text>
-<path class="ar" d="M790,406 V434" marker-end="url(#h)"/>
-<text class="lbl" x="796" y="426">techcheck</text>
-<g class="n-col"><rect x="25" y="436" width="290" height="426" rx="8"/>
-<path class="col-head" d="M25,444 a8,8 0 0 1 8,-8 h274 a8,8 0 0 1 8,8 v44 h-290 z"/>
-<text x="39" y="458" class="t col-t">① 탐색 · explore</text>
-<text x="39" y="478" class="s col-t">effort medium · 호출 12번 · 웹 검색 없음</text>
-<text x="39" y="510" class="ck">언제</text><text x="101" y="510" class="cl">추천·혁신 회사 · 같은 회사 새 기사</text>
-<text x="39" y="528" class="ck">스킬</text><text x="101" y="528" class="cl">novelty-judgment · korea-compare</text>
-<text x="39" y="552" class="cn">1</text><text x="57" y="552" class="cl">get_company — 회사·기사·추천 이유</text>
-<text x="57" y="570" class="cm">B단계 한국 후보(kr_matches)도 받음</text>
-<text x="39" y="588" class="cn">2</text><text x="57" y="588" class="cl">get_my_profile · get_history</text>
-<text x="57" y="606" class="cm">관심 없음 · 넘긴 카드 · 거절 이유</text>
-<text x="39" y="624" class="cn">3</text><text x="57" y="624" class="cl">search_startups · list_startups</text>
-<text x="57" y="642" class="cm">· get_trend — 비슷한 회사 열어 비교</text>
-<text x="39" y="660" class="cn">4</text><text x="57" y="660" class="cl">search_korea — 한국 비슷한 곳 0~3</text>
-<text x="57" y="678" class="cm">+ 한국에서의 차별점 (카드면 필수)</text>
-<text x="39" y="696" class="cn">5</text><text x="57" y="696" class="cl">내 아이디어와 비교 (같으면 침묵)</text>
-<text x="39" y="714" class="cn">6</text><text x="57" y="714" class="cl">정함: 카드 / 침묵 / 보류</text>
-<text x="57" y="732" class="cm">종류: 사업 · 아이디어 · 혁신</text>
-<text x="57" y="750" class="cm">인사이트: 옮기기·좁히기·빌려오기·관점</text>
-<text x="39" y="768" class="cn">7</text><text x="57" y="768" class="cl">카드면 propose_card → interrupt</text>
-<text x="57" y="786" class="cm">승인되면 같은 카드를 최종 출력</text>
-<text x="57" y="804" class="cm">같은 이유 2번↑면 취향 메모 한 줄</text>
-<text x="39" y="828" class="ck">출력</text><text x="101" y="828" class="cl">Explore JSON</text>
-</g>
-<g class="n-col"><rect x="335" y="436" width="290" height="426" rx="8"/>
-<path class="col-head" d="M335,444 a8,8 0 0 1 8,-8 h274 a8,8 0 0 1 8,8 v44 h-290 z"/>
-<text x="349" y="458" class="t col-t">③ 기술 조사 · validate</text>
-<text x="349" y="478" class="s col-t">effort high · 호출 40번 · 웹 검색 4번</text>
-<text x="349" y="510" class="ck">언제</text><text x="411" y="510" class="cl">내 아이디어 등록 · 수정</text>
-<text x="349" y="528" class="ck">스킬</text><text x="411" y="528" class="cl">feasibility · prior-art</text>
-<text x="349" y="546" class="ck">미리 읽음</text><text x="411" y="546" class="cl">get_idea · get_my_profile</text>
-<text x="411" y="564" class="cm">· 출처 카드의 회사 (첫 메시지에)</text>
-<text x="349" y="582" class="cn">0</text><text x="367" y="582" class="cl">조사할지: 흔한 웹 앱이면 건너뜀</text>
-<text x="367" y="600" class="cm">(건너뛰어도 기간 등급은 매김)</text>
-<text x="349" y="618" class="cn">1</text><text x="367" y="618" class="cl">핵심 기능을 기술 요소로 나누기</text>
-<text x="349" y="636" class="cn">2</text><text x="367" y="636" class="cl">현재 수준: 논문(OpenAlex·arXiv)</text>
-<text x="367" y="654" class="cm">· 특허(KIPRIS) · 웹 · 장부의 같은 회사</text>
-<text x="367" y="672" class="cm">찾은 것에 따라 다음 검색을 바꿈</text>
-<text x="349" y="690" class="cn">3</text><text x="367" y="690" class="cl">가져다 쓸 것: 오픈소스·모델·API</text>
-<text x="349" y="708" class="cn">4</text><text x="367" y="708" class="cl">단위 원가 (계산식과 근거)</text>
-<text x="349" y="726" class="cn">5</text><text x="367" y="726" class="cl">가장 어려운 부분 (비울 수 없음)</text>
-<text x="349" y="744" class="cn">6</text><text x="367" y="744" class="cl">기간 등급 · 좌우하는 것 · 먼저 할 범위</text>
-<text x="367" y="762" class="cm">2주 이내 / 1개월 / 3개월 / 6개월 이상</text>
-<text x="367" y="780" class="cm">/ 혼자서는 어려움</text>
-<text x="349" y="798" class="cn">7</text><text x="367" y="798" class="cl">점검표로 고친 뒤 제출</text>
-<text x="349" y="816" class="ck">설정</text><text x="411" y="816" class="cl">계획 도구·작업 노트·반론 (기본 끔)</text>
-<text x="349" y="840" class="ck">출력</text><text x="411" y="840" class="cl">Feasibility JSON → 기술 메모</text>
-</g>
-<g class="n-col"><rect x="645" y="436" width="290" height="426" rx="8"/>
-<path class="col-head" d="M645,444 a8,8 0 0 1 8,-8 h274 a8,8 0 0 1 8,8 v44 h-290 z"/>
-<text x="659" y="458" class="t col-t">③-1 회사 기술 조사 · techcheck</text>
-<text x="659" y="478" class="s col-t">effort medium · 호출 30번 · 웹 검색 4번</text>
-<text x="659" y="510" class="ck">언제</text><text x="721" y="510" class="cl">카드가 된 회사 (회사당 1번)</text>
-<text x="721" y="528" class="cm">판정 통과 기사가 없으면 만들지 않음</text>
-<text x="659" y="546" class="ck">스킬</text><text x="721" y="546" class="cl">company-tech</text>
-<text x="659" y="564" class="ck">미리 읽음</text><text x="721" y="564" class="cl">get_company (서버가)</text>
-<text x="659" y="582" class="cn">0</text><text x="677" y="582" class="cl">조사할지: 기술 주장 없으면 건너뜀</text>
-<text x="659" y="600" class="cn">1</text><text x="677" y="600" class="cl">기술 주장 뽑기 (기사 원문 인용)</text>
-<text x="659" y="618" class="cn">2</text><text x="677" y="618" class="cl">주장을 기술 요소로 나누기</text>
-<text x="659" y="636" class="cn">3</text><text x="677" y="636" class="cl">지금 수준: 논문 · 특허 · 웹</text>
-<text x="677" y="654" class="cm">· search_startups (같은 일 하는 곳)</text>
-<text x="677" y="672" class="cm">근거 부족이면 판단 불가 전 웹 1번</text>
-<text x="659" y="690" class="cn">4</text><text x="677" y="690" class="cl">판정</text>
-<text x="677" y="708" class="cm">가능 / 과장 가능성 / 건너뜀</text>
-<text x="677" y="726" class="cm">판단 불가: 주장 모호 · 근거 부족</text>
-<text x="659" y="744" class="cn">5</text><text x="677" y="744" class="cl">가장 어려운 부분 · 확인 못 한 것</text>
-<text x="659" y="762" class="ck">묻지 않음</text><text x="721" y="762" class="cl">내가 만들 수 있나 (프로필 안 봄)</text>
-<text x="659" y="786" class="ck">출력</text><text x="721" y="786" class="cl">Techcheck JSON (칸 8개)</text>
-</g>
-<path class="ar" d="M120,862 V900" marker-end="url(#h)"/>
-<text class="lbl" x="126" y="886">카드 제안</text>
-<path class="ar-r" d="M220,902 V864" marker-end="url(#hr)"/>
-<text class="lbl-r" x="226" y="886">실패 사유</text>
-<path class="ar" d="M430,862 V900" marker-end="url(#h)"/>
-<text class="lbl" x="436" y="886">최종 출력</text>
-<path class="ar-r" d="M530,902 V864" marker-end="url(#hr)"/>
-<text class="lbl-r" x="536" y="886">실패 사유</text>
-<path class="ar" d="M740,862 V900" marker-end="url(#h)"/>
-<text class="lbl" x="746" y="886">최종 출력</text>
-<path class="ar-r" d="M840,902 V864" marker-end="url(#hr)"/>
-<text class="lbl-r" x="846" y="886">실패 사유</text>
-<g class="n-judge"><rect x="25" y="902" width="910" height="120" rx="8"/>
-<text x="41" y="925" class="t">서버 judge (코드) — 통과하면 자동 승인, 실패하면 사유를 같은 thread로 돌려보냄 (최대 2회)</text>
-<text x="41" y="946" class="s">카드: interrupt 시점에 propose_card 인자를 검사 — 인용이 기사 원문에 글자 그대로 · id가 실제 있음 · 같은 회사 카드(있으면 갱신) · 넘긴 회사 아님</text>
-<text x="41" y="961" class="s">         한국에서의 차별점이 비지 않음 · 한국 비슷한 곳의 근거가 한국 소스 기사 원문에 그대로 있음</text>
-<text x="41" y="976" class="s">기술 메모·회사 기술 조사: 최종 출력을 검사 — 인용 원문 대조 · 웹 근거는 이 실행의 검색 결과 URL인지만 · 판정과 이유 칸이 서로 맞는지</text>
-<text x="41" y="991" class="s">취향 메모 쓰기: 그 파일만, 한 실행에 한 번, &quot;- 규칙 (근거: …)&quot; 한 줄 더하기만 · 200자 · 링크·태그 없음</text>
-<text x="41" y="1006" class="s">2번 넘게 실패하면: 탐색은 보류로 끝내고, 조사는 검증 실패로 기록 (화면에 나가지 않음). agent.auto_approve: false면 사람이 승인</text>
-</g>
-<rect class="band" x="6" y="1060" width="948" height="372" rx="12"/>
-<text class="bandlbl" x="22" y="1082">C · 결과와 그 뒤</text>
-<path class="ar-b" d="M170,1022 V1098" marker-end="url(#hb)"/>
-<text class="lbl" x="176" y="1050">통과</text>
-<path class="ar-b" d="M480,1022 V1098" marker-end="url(#hb)"/>
-<text class="lbl" x="486" y="1050">통과</text>
-<path class="ar-b" d="M790,1022 V1098" marker-end="url(#hb)"/>
-<text class="lbl" x="796" y="1050">통과</text>
-<g class="n-code"><rect x="25" y="1100" width="290" height="104" rx="8"/>
-<text x="39" y="1123" class="t">카드 확정 → 카드함</text>
-<text x="39" y="1142" class="s">종류 · 인사이트 · 근거 기사 · 한국 비교</text>
-<text x="39" y="1158" class="s">→ 회사 기술 조사 이벤트 (회사당 1번)</text>
-<text x="39" y="1174" class="s">침묵·보류도 이유가 이력으로 남음</text>
-</g>
-<g class="n-code"><rect x="335" y="1100" width="290" height="104" rx="8"/>
-<text x="349" y="1123" class="t">기술 메모 저장 → 내 아이디어</text>
-<text x="349" y="1142" class="s">→ 작업 지시서 (Sonnet 1회, 3개월 이하)</text>
-<text x="349" y="1158" class="s">→ 감시 검색어 (Haiku 1회) → ④ 감시:</text>
-<text x="349" y="1174" class="s">   새 회사와 맞으면 Haiku로 걸러 참고 회사로</text>
-</g>
-<g class="n-code"><rect x="645" y="1100" width="290" height="104" rx="8"/>
-<text x="659" y="1123" class="t">회사 기술 조사 저장</text>
-<text x="659" y="1142" class="s">companies.data.techcheck</text>
-<text x="659" y="1158" class="s">카드·회사 장부에 판정 배지</text>
-<text x="659" y="1174" class="s">판단 불가면 이유(주장 모호·근거 부족)도</text>
-</g>
-<path class="ar" d="M170,1204 V1234" marker-end="url(#h)"/>
-<path class="ar" d="M480,1204 V1234" marker-end="url(#h)"/>
-<path class="ar" d="M790,1204 V1234" marker-end="url(#h)"/>
-<g class="n-code"><rect x="25" y="1236" width="910" height="52" rx="8"/>
-<text x="41" y="1258" class="t">웹 화면 · 텔레그램</text>
-<text x="41" y="1276" class="s">카드함 · 내 아이디어(기술 메모·지시서·참고 회사) · 회사 장부 · 실행 기록(판단 과정 보기) · 월요일 09:00 주간 소식 (카드마다 1통)</text>
-</g>
-<path class="ar" d="M790,1288 V1318" marker-end="url(#h)"/>
-<text class="lbl" x="796" y="1308">내가 본다</text>
-<g class="n-code"><rect x="645" y="1320" width="290" height="74" rx="8"/>
-<text x="659" y="1343" class="t">내 반응</text>
-<text x="659" y="1362" class="s">넘기기 · 이미 앎 · 보관 + 적은 이유</text>
-<text x="659" y="1378" class="s">(사람 승인 모드면 거절 사유도)</text>
-</g>
-<g class="n-batch"><rect x="335" y="1320" width="290" height="74" rx="8"/>
-<text x="349" y="1343" class="t">⑥ 취향 정리 · Sonnet 1회</text>
-<text x="349" y="1362" class="s">새 이유 2건↑ → 규칙 최대 2개</text>
-<text x="349" y="1378" class="s">근거 이유 id 2개↑ · judge 형식 검사</text>
-</g>
-<g class="n-code"><rect x="25" y="1320" width="290" height="74" rx="8"/>
-<text x="39" y="1343" class="t">취향 메모</text>
-<text x="39" y="1362" class="s">/memories/preferences.md</text>
-<text x="39" y="1378" class="s">줄 더하기만 (있던 줄은 그대로)</text>
-</g>
-<path class="ar" d="M645,1357 H627" marker-end="url(#h)"/>
-<path class="ar" d="M335,1357 H317" marker-end="url(#h)"/>
-<path class="ar-d" d="M25,1357 H13 V358 H23" marker-end="url(#hd)"/>
-<text class="exit" x="30" y="1418">↑ 다음 실행부터 모든 에이전트 지시문에 들어감 (취향 정리는 회차에서 에이전트보다 먼저 돈다)</text>
-</svg>
-    </div>
-    <div class="legend">
-      <span><i style="background:var(--paper);border:1px solid var(--line)"></i>코드 (결정적)</span>
-      <span><i style="background:var(--zone);border:1px solid var(--cobalt)"></i>LLM 호출 (배치·1회)</span>
-      <span><i style="background:var(--cobalt)"></i>Deep Agent 작업</span>
-      <span><i style="background:var(--paper);border:2px solid var(--ok)"></i>judge (서버 검증)</span>
-      <span><i style="background:var(--bad)"></i>실패 사유 되돌림</span>
-    </div>
-    <figcaption>그림 1. 전체 흐름. 띠 A는 왼쪽→오른쪽으로 가다 내려와 오른쪽→왼쪽으로, 띠 B는 Deep Agent의 세 작업 전체, 띠 C는 결과가 화면과 취향 메모를 거쳐 다시 에이전트로 돌아가는 길입니다. 좁은 화면에서는 옆으로 밀어 봅니다.</figcaption>
-  </figure>
-
-  <h3>하루 시간표</h3>
-  <p class="sub">Mac mini의 launchd가 세 가지를 돌립니다. 회차와 따로 도는 수집은 DB advisory lock으로 서로 겹치지 않습니다 (회차는 기다리고, 수집은 이번 차례를 건너뜀).</p>
-  <figure>
-    <svg viewBox="0 0 480 190" role="img" aria-labelledby="ft">
-      <title id="ft">하루 시간표: 자주 받는 수집, 06시 회차, 상시 웹 서버</title>
-      <!-- x = 40 + h*17.5 -->
-      <text class="t" x="40" y="18" style="font-size:12.5px">collect --often · 02·10·14·18·22시</text>
-      <text class="s" x="40" y="33">PR TIMES 공식 RSS·Pandaily만, 수집만 (LLM 없음)</text>
-      <line class="ar-d" x1="40" y1="48" x2="460" y2="48"/>
-      <circle cx="75" cy="48" r="6" fill="var(--zone)" stroke="var(--cobalt)" stroke-width="2"/>
-      <circle cx="215" cy="48" r="6" fill="var(--zone)" stroke="var(--cobalt)" stroke-width="2"/>
-      <circle cx="285" cy="48" r="6" fill="var(--zone)" stroke="var(--cobalt)" stroke-width="2"/>
-      <circle cx="355" cy="48" r="6" fill="var(--zone)" stroke="var(--cobalt)" stroke-width="2"/>
-      <circle cx="425" cy="48" r="6" fill="var(--zone)" stroke="var(--cobalt)" stroke-width="2"/>
-
-      <text class="t" x="40" y="76" style="font-size:12.5px">cycle · 매일 06:00</text>
-      <text class="s" x="40" y="91">수집 → 배치 → 감시 → 취향 → 에이전트 → 지시서</text>
-      <line class="ar-d" x1="40" y1="106" x2="460" y2="106"/>
-      <rect x="145" y="98" width="26" height="16" rx="3" fill="var(--cobalt)"/>
-      <text class="lbl" x="176" y="111">12-14 실측 12분 (배치가 늦으면 최대 6시간 대기)</text>
-
-      <text class="t" x="40" y="134" style="font-size:12.5px">serve · 상시</text>
-      <text class="s" x="40" y="149">웹 화면 · 텔레그램 확인(롱 폴링) · 월요일 09:00 주간 소식</text>
-      <rect x="40" y="158" width="420" height="5" rx="2" fill="var(--line)"/>
-      <circle cx="197.5" cy="160.5" r="6" fill="var(--ok)"/>
-      <text class="exit" x="206" y="174" style="fill:var(--ok)">월 09:00</text>
-
-      <g class="exit">
-        <line x1="40" y1="178" x2="460" y2="178" stroke="var(--line)"/>
-        <text x="36" y="189">0시</text><text x="141" y="189">6</text><text x="245" y="189">12</text><text x="350" y="189">18</text><text x="448" y="189">24</text>
-      </g>
-    </svg>
-    <figcaption>그림 1-1. 하루 시간표 (KST). 자주 받는 소스는 피드 창(최근 200건)이 평일 약 11시간 분량이라 넣었습니다.</figcaption>
-  </figure>
-
-  <h3>회차 한 번의 단계 (<code>idea-radar cycle</code>)</h3>
-  <p class="sub">한 프로세스에서 아래 순서대로 돕니다. 돈이 드는 단계는 모두 <b>실행 전에 주간 예산을 확인</b>하고, 넘으면 실패가 아니라 다음으로 미룹니다. 어느 단계든 실패하면 회차를 멈춥니다.</p>
-  <ol class="steps">
-    <li><b>수집</b><span class="who">코드 · egress</span><br><code>sources.csv</code>를 DB에 맞추고 허가 소스를 스레드 8개로 받습니다. 중복 제거·사전 차단·원문 보강까지 여기서 끝냅니다.</li>
-    <li><b>배치 A → C → B → T</b><span class="who">Message Batches · 끝날 때까지 2분마다 확인</span><br>A(Haiku)로 회사를 뽑고, 판정 규칙을 적용하고, C(Sonnet)로 추천, B(Sonnet)로 회사 소개·한국 비교, T(Sonnet)로 주제 묶기. B가 끝난 회사에 탐색 이벤트가 생깁니다.</li>
-    <li><b>감시 검색어</b><span class="who">Haiku 1회 · 아이디어당</span><br>새로 등록됐거나 본문이 바뀐 아이디어만 (<code>fields_hash</code>로 낡음 판단). 회차당 최대 20건.</li>
-    <li><b>감시 매칭</b><span class="who">코드 (LLM 없음)</span><br>최근 14일 안에 들어온 회사의 한국어 칸에서 검색어를 찾고, 문제·방식 쪽이 하나 이상 맞으면 아이디어당 3곳까지 감시 이벤트.</li>
-    <li><b>감시 거르기</b><span class="who">Haiku 1회 · 이벤트당</span><br>같음·비슷함·무관. 같음·비슷함이고 인용 검사를 통과하면 참고 회사에 더합니다.</li>
-    <li><b>취향 정리</b><span class="who">Sonnet 1회 · 새 이유 2건 이상일 때</span><br>에이전트 앞에 두어, 새 규칙이 <b>같은 회차의 탐색</b>에 바로 들어갑니다.</li>
-    <li><b>회사 기술 조사 채우기</b><span class="who">코드 (LLM 없음)</span><br>카드는 있는데 회사 기술 조사가 없는 회사에 이벤트를 넣습니다. 판정을 통과한 기사가 남은 회사만.</li>
-    <li><b>에이전트 이벤트</b><span class="who">Deep Agent</span><br>대기 중인 explore·validate·techcheck 이벤트를 차례로 돌립니다. 이벤트마다 예산을 확인하고, 오류로 끝난 것은 한 번까지 다음 회차에 새 thread로 다시 돕니다.</li>
-    <li><b>작업 지시서</b><span class="who">Sonnet 1회 · 회차당 최대 10건</span><br>기술 메모가 새로 저장됐고 기간 등급이 3개월 이하인 아이디어에 Claude Code용 작업 지시서를 씁니다.</li>
+  <ol class="flow">
+    <li><span class="n">1</span><b>모은다</b>수집을 허가한 해외 매체 23곳에서 투자 기사를 받습니다.</li>
+    <li><span class="n">2</span><b>거른다</b>규칙과 LLM 한 번 호출로 좁힙니다. 중복·대기업·큰 투자를 빼고 "작은 팀이 만들 수 있나"로 추천 회사만 남깁니다.</li>
+    <li class="agent"><span class="n">3</span><b>조사한다</b>Deep Agent가 남은 회사를 하나씩 찾아보며 판단합니다.</li>
+    <li><span class="n">4</span><b>확인한다</b>에이전트가 낸 결과를 서버 코드가 검사합니다. 인용이 기사 원문에 없으면 버립니다.</li>
+    <li><span class="n">5</span><b>보여 준다</b>통과한 것만 웹 화면의 카드와 텔레그램 주간 소식으로 나갑니다.</li>
   </ol>
 
-  <h3>단계별 상세</h3>
-  <p class="sub">단계마다 입력, 하는 일, 출력(DB에 남는 상태), 지키는 규칙입니다. <button class="mini-btn" type="button" id="openAll">모두 펼치기</button></p>
+  <h3>순서도</h3>
+  <p class="sub">위 다섯 칸을 풀어 쓴 것입니다. 각 칸 위의 작은 글씨는 누가 하는지(코드 / LLM 한 번 호출 / 에이전트 / 서버 검사)입니다.</p>
+  <div class="fc-legend">
+  <span><i style="border:1.5px solid var(--line);border-radius:3px"></i>하는 일</span>
+  <span><i style="background:var(--zone);clip-path:polygon(5px 0,calc(100% - 5px) 0,100% 50%,calc(100% - 5px) 100%,5px 100%,0 50%)"></i>갈림 (질문)</span>
+  <span><i style="border:1.5px solid var(--cobalt);border-left-width:5px;border-radius:3px"></i>Deep Agent가 하는 일</span>
+  <span><i style="border:1.5px dashed var(--line);border-radius:3px"></i>옆으로 빠지는 결과</span>
+</div>
 
-  <details class="stage">
-    <summary><span class="sn">1</span>수집 <span class="tag mute">코드</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd>허가 소스 23곳 (켠 것 22곳): 해외 투자 뉴스 15, 피칭 대회 4, 한국 비교 인덱스 3. RSS·뉴스 사이트맵·공개 API.</dd>
-      <dt>하는 일</dt><dd>소스마다 어댑터 설정(<code>config/adapters.yaml</code>)대로 받고, 피드는 조건부 GET(304면 건너뜀).</dd>
-      <dt>출력</dt><dd><code>items</code> 행(status <code>new</code>), 소스×실행마다 <code>fetch_log</code> (ok / not_modified / http_error / timeout / robots_blocked / challenge …).</dd>
-      <dt>지키는 것</dt><dd>바깥 요청은 <code>egress</code>만. robots.txt(24시간 캐시, Crawl-delay), 등록 도메인당 3초 간격, 고정 User-Agent, 연결 10초·읽기 20초, 5xx 2회 재시도, 429는 Retry-After, 응답 5MB까지. Cloudflare 확인 화면을 만나면 그 호스트는 이번엔 건너뜀. 3회 연속 실패한 소스는 끄고 30일 뒤 다시 시험.</dd>
-    </dl></div>
-  </details>
-
-  <details class="stage">
-    <summary><span class="sn">2</span>중복 제거 · 사전 차단 · 원문 보강 <span class="tag mute">코드</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd>방금 들어온 <code>new</code> 기사.</dd>
-      <dt>하는 일</dt><dd>
-        <ul class="plain">
-          <li>같은 정규화 URL(또는 같은 소스의 같은 external_id)은 아예 넣지 않음. 제목 키가 같고 3일 안이면 <code>dup</code>.</li>
-          <li>규칙 0·0b: 투자 기사인데 금액·라운드·투자사 패턴이 하나도 없거나, 제목이 펀드 결성·보고서·상장·행사·인수 기사면 <code>prefiltered</code>.</li>
-          <li>한국 소스 기사는 <code>kr_index</code>로만 둠 (LLM을 거치지 않고 한국 비교 검색에만 씀).</li>
-          <li>요약·본문이 모두 400자 미만인 피드 기사만 원문을 한 번 읽어 6,000자까지 보강 (회차당 200건).</li>
-          <li>들어온 지 7일이 넘은 <code>new</code>, 게시일이 30일 넘게 이른 옛 글은 <code>archived</code>.</li>
-        </ul></dd>
-      <dt>출력</dt><dd>LLM으로 보낼 기사만 <code>new</code>로 남음.</dd>
-      <dt>왜</dt><dd>LLM 비용이 드는 A단계 전에 규칙으로 걸러 낼 수 있는 것은 다 걸러 냅니다.</dd>
-    </dl></div>
-  </details>
-
-  <details class="stage">
-    <summary><span class="sn">3</span>A 추출 <span class="tag blue">Haiku 5.5 · 배치</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd>기사 한 건 (제목·요약·본문).</dd>
-      <dt>하는 일</dt><dd>기사 속 회사들을 뽑아 회사명·사이트·나라·회사 유형·라운드·금액·투자사·수상 여부·근거 인용·카테고리·한국어 키워드·한 줄 요약을 <b>원문에 있는 것만</b> 채웁니다.</dd>
-      <dt>출력</dt><dd>회사 언급 <code>mentions</code>. 회사는 등록 도메인이 같거나, 없으면 이름 키(NFKC → 소문자 → 법인 접미사·공백·구두점 제거)가 같으면 같은 <code>companies</code> 행으로 묶임.</dd>
-      <dt>요청 형식</dt><dd><code>output_config={"format": json_schema, "effort": "low"}</code>, 시스템 프롬프트에 <code>cache_control</code>. <code>stop_reason</code>이 <code>end_turn</code>이 아니면 실패로 보고 다시 냄 (최대 3번). 배치 하나에 요청 2,000개까지.</dd>
-    </dl></div>
-  </details>
-
-  <details class="stage">
-    <summary><span class="sn">4</span>판정 규칙 <span class="tag ok">judge · 코드</span></summary>
-    <div class="body">
-      <p style="margin:12px 0 8px;font-size:14.5px">위에서부터 처음 걸리는 규칙 하나만 적용합니다. 버린 것도 사유 코드와 함께 DB에 남습니다. 4c·4d는 설정(<code>config/exclude.yaml</code>)만 보므로, 기준을 바꾸면 <code>idea-radar rejudge</code>로 LLM 없이 다시 적용합니다.</p>
-      <div class="tbl"><table>
-        <thead><tr><th>#</th><th>조건</th><th>결과</th></tr></thead>
-        <tbody>
-          <tr><td>0 · 0b</td><td>(LLM 전) 투자 정보 패턴 없음 / 스타트업 소개가 아닌 제목</td><td><code>no_funding_detail</code> · <code>not_startup_news</code></td></tr>
-          <tr><td>1 · 2</td><td>회사명이 없거나, 원문에 없다 (모델이 지어낸 이름)</td><td><code>no_company</code> · <code>name_not_in_text</code></td></tr>
-          <tr><td>3</td><td>근거 인용이 원문에 문장 그대로 없다</td><td><code>evidence_mismatch</code></td></tr>
-          <tr><td>4</td><td>한국 회사이거나 한국 소스</td><td><code>kr_index</code></td></tr>
-          <tr><td>4a · 4b</td><td>대기업 사전에 있음 / 유형이 대기업·상장사·투자사·공공기관</td><td><code>big_company</code> · <code>not_startup</code></td></tr>
-          <tr><td>4c</td><td>시리즈 A보다 뒤, $20M 초과, 인수</td><td><code>too_late_stage</code></td></tr>
-          <tr><td>4d</td><td>받지 않는 신호 (설정)</td><td><code>signal_off</code></td></tr>
-          <tr><td>5–7</td><td>투자 사건 아님 / 투자 정보 모두 없음 / 실제로 수상 안 함</td><td>각 사유</td></tr>
-          <tr><td>8</td><td>그 밖</td><td><code>kept</code></td></tr>
-        </tbody>
-      </table></div>
+  <details class="chart" open>
+    <summary>가. 기사 한 건이 카드가 되기까지 <small>매일 도는 주 흐름</small></summary>
+    <div class="inner">
+<div class="fc">
+<div class="st first"><div class="main"><div class="node term">시작 · 매일 06:00</div></div>
+</div>
+<div class="ph"><span>1 · 모은다</span></div>
+<div class="st"><div class="main"><div class="node"><span class="who">코드</span>허가한 해외 매체 23곳에서 새 기사를 받는다<small>RSS·사이트맵. robots.txt를 지키고 같은 사이트는 3초 간격. 글이 많은 매체는 하루 5번 더 받아 둔다</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">코드</span>이미 받은 기사인가?<small>같은 주소, 또는 3일 안에 같은 제목</small></div></div>
+<div class="exit"><span class="l">예</span><b>버림</b></div>
+</div>
+<div class="st"><div class="main"><span class="in">아니오</span><div class="node dec"><span class="who">코드</span>투자 기사로 보이는가?<small>금액·라운드·투자사 표현이 있고, 펀드 결성·상장·행사 기사가 아님</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>버림</b><br>LLM을 부르기 전에 거른다</div>
+</div>
+<div class="ph"><span>2 · 거른다</span></div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node"><span class="who">LLM 1회 · Haiku</span>기사에서 회사를 뽑는다<small>이름, 나라, 라운드, 금액, 투자사, 한 줄 요약, 그리고 근거가 되는 원문 인용</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">코드</span>이름과 인용이 기사 원문에 그대로 있는가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>버림</b><br>모델이 지어낸 것</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node dec"><span class="who">코드</span>갓 시작한 해외 스타트업인가?<small>한국 회사·대기업·상장사가 아니고, 시리즈 A 이하, 2천만 달러 이하, 인수가 아님</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>버림</b><br>이유를 남긴다. 한국 기사는 비교용으로만 보관</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node"><span class="who">코드</span>같은 회사는 하나로 묶는다<small>도메인이 같거나 정리한 이름이 같으면 같은 회사</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">LLM 1회 · Sonnet</span>작은 팀이 만들 수 있고, 사업 여지가 뚜렷하거나 기발한가?<small>만들 수는 없어도 기술·관점이 정말 혁신적이면 통과</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>여기서 멈춤</b><br>보류·제외로 기록</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node"><span class="who">LLM 1회 · Sonnet</span>회사 소개를 정리하고 한국의 비슷한 서비스 후보를 찾는다<small>한국 스타트업 매체 3곳의 최근 12개월 기사에서 검색해 상위 8건</small></div></div>
+</div>
+<div class="ph"><span>3 · 조사한다 — Deep Agent (회사 탐색)</span></div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>회사 기사를 읽고 "무엇을 누구에게 파는가"를 한 문장으로 정리한다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>내 프로필, 예전에 넘긴 카드와 그 이유, 취향 메모를 읽는다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">에이전트</span>관심 없다고 한 분야이거나, 예전에 넘긴 것과 고객·문제가 같은가?</div></div>
+<div class="exit"><span class="l">예</span><b>침묵</b><br>이유만 기록</div>
+</div>
+<div class="st"><div class="main"><span class="in">아니오</span><div class="node agent"><span class="who">에이전트</span>우리 DB에서 비슷한 해외 회사를 찾아 열어 본다<small>고객과 문제가 정말 같은지 비교. 안 나오면 검색어를 바꿔 한 번 더</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>한국 기사에서 비슷한 곳을 찾고, 무엇이 다른지 정리한다<small>한국어 검색어로 직접 다시 검색. 못 찾으면 "찾지 못함"과 쓴 검색어를 적는다</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">에이전트</span>내가 이미 등록한 아이디어와 사실상 같은가?</div></div>
+<div class="exit"><span class="l">예</span><b>침묵</b></div>
+</div>
+<div class="st"><div class="main"><span class="in">아니오</span><div class="node dec"><span class="who">에이전트</span>고객과 방식이 기사에 분명히 나와 있는가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>보류</b><br>다음 기사가 오면 다시 본다</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node dec"><span class="who">에이전트</span>세 종류 중 하나에 맞는가?<small>사업: 내가 만들어 팔 수 있다 · 아이디어: 나에게 신박하다 · 혁신: 직접은 못 해도 정말 혁신적</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>침묵</b></div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node agent"><span class="who">에이전트</span>카드를 쓴다<small>종류, 왜 볼 만한가, 가져올 점(그대로 옮기기 · 고객 좁히기 · 방식 빌려오기 · 새 관점), 근거 인용, 한국의 비슷한 곳과 차별점</small></div></div>
+</div>
+<div class="ph"><span>4 · 확인한다 — 서버 코드</span></div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">서버 검사</span>카드의 근거가 진짜인가?<small>인용이 기사 원문에 글자 그대로 있음 · 회사와 기사 번호가 실제 있음 · 한국 비교 근거가 한국 기사에 있음</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>에이전트에게 다시</b><br>틀린 이유를 알려 준다. 2번까지, 그래도 안 되면 보류</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node dec"><span class="who">서버 검사</span>이 회사의 카드가 이미 있는가?</div></div>
+<div class="exit"><span class="l">예</span><b>기존 카드를 고친다</b><br>새로 만들지 않음</div>
+</div>
+<div class="ph"><span>5 · 보여 준다</span></div>
+<div class="st"><div class="main"><span class="in">아니오</span><div class="node"><span class="who">코드</span>카드함에 새 카드가 올라간다<small>월요일 09:00에는 텔레그램으로도 한 통씩</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node term">끝 · 이어서 이 회사의 기술 주장을 조사한다 (순서도 다)</div></div>
+</div>
+</div>
     </div>
   </details>
 
-  <details class="stage">
-    <summary><span class="sn">5</span>C 추천 <span class="tag blue">Sonnet 5.5 · 배치</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd><code>kept</code> 언급이 있고 아직 판정(<code>rec</code>)이 없는 회사.</dd>
-      <dt>하는 일</dt><dd><b>추천</b>: 작은 팀이 만들 수 있고(필수) 사업화 여지가 뚜렷하거나 매우 기발함. <b>혁신</b>: 작은 팀은 못 만들지만 기술·관점이 정말 혁신적 ("AI를 쓴다"나 큰 자본만으로는 아님). 그 밖은 <b>보류 / 제외</b>.</dd>
-      <dt>출력</dt><dd><code>companies.rec</code>와 이유. 보류·제외는 여기서 멈춤 (DB엔 남음). <code>rec</code>가 비어 있을 때만 돌아 같은 회사를 다시 판정하지 않음.</dd>
-      <dt>요령</dt><dd>출력 스키마에서 판정 칸을 이유 칸보다 앞에 둠 (배치에서 이유가 비는 문제가 있었음).</dd>
-    </dl></div>
+  <details class="chart">
+    <summary>나. 내 아이디어가 기간 등급을 받기까지 <small>내가 등록할 때</small></summary>
+    <div class="inner">
+<div class="fc">
+<div class="st first"><div class="main"><div class="node term">시작 · 내가 아이디어를 등록 (웹 또는 텔레그램)</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">코드</span>이번 주 예산이 남았는가?<small>주 30달러. 조사 한 번을 1달러로 넉넉히 잡고 비교</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>다음 주로 미룸</b><br>실패가 아님</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node agent"><span class="who">에이전트</span>아이디어 본문과 내 프로필(쓸 줄 아는 기술, 만드는 방식)을 읽는다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">에이전트</span>막힐 만한 기술이 있는가?<small>흔한 웹 앱·집계·보고서·중개가 아닌가</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>조사는 건너뜀</b><br>기간 등급만 매긴다 (보통 2주 이내~1개월)</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node agent"><span class="who">에이전트</span>핵심 기능을 기술 요소로 나눈다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트 · 요소마다 반복</span>그 기술의 지금 수준을 찾는다<small>논문(OpenAlex·arXiv) · 한국 특허(KIPRIS) · 웹 검색(전체 4번까지) · 같은 일을 하는 해외 회사(우리 DB). 찾은 것에 따라 다음 검색을 바꾼다: 쓸 만한 API가 나오면 단가와 한도를 찾는다</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>가져다 쓸 것을 고른다<small>오픈소스, 공개 모델, API, 데이터셋. 이름과 주소, 어디에 쓸지</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>한 건당 원가를 계산한다<small>계산식과 근거를 함께</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>가장 어려운 부분을 정한다<small>왜 어려운지, 어떤 데이터가 필요한지. 비워 둘 수 없다</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node agent"><span class="who">에이전트</span>기간 등급을 매긴다<small>2주 이내 / 1개월 / 3개월 / 6개월 이상 / 혼자서는 어려움. 기간을 좌우하는 것(코드 · 데이터 확보 · 하드웨어·연동 · 정확도 검증)과 먼저 만들 범위도</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">서버 검사</span>근거가 진짜인가?<small>인용이 논문·특허·기사 원문에 있음 · 웹 근거가 실제 검색 결과의 주소임</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>에이전트에게 다시</b><br>이유와 함께, 2번까지</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node"><span class="who">코드</span>기술 메모로 저장한다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">코드</span>기간 등급이 3개월 이하인가?</div></div>
+<div class="exit"><span class="l">예</span><b>작업 지시서를 쓴다</b><br>Claude Code에 줄 문서. LLM 1회</div>
+</div>
+<div class="st"><div class="main"><div class="node"><span class="who">LLM 1회 · Haiku</span>감시 검색어를 만든다<small>이후 매일 새로 들어온 회사와 맞춰 보고, 겹치면 LLM 1회로 걸러 이 아이디어의 참고 회사로 붙인다</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node term">끝 · 내 아이디어 화면에 기간 등급과 메모가 보인다</div></div>
+</div>
+</div>
+    </div>
   </details>
 
-  <details class="stage">
-    <summary><span class="sn">6</span>B 회사 소개·한국 비교 · T 주제 <span class="tag blue">Sonnet 5.5 · 배치</span></summary>
-    <div class="body"><dl class="io">
-      <dt>B 입력</dt><dd>추천·혁신 회사 + 한국 소스 기사(최근 12개월) 전문 검색 상위 8건.</dd>
-      <dt>B 출력</dt><dd>사업·제품·BM·경쟁사 정리, 한국에서 비슷한 서비스(이름·한 줄·기사)와 있음/비슷함/없음/모름 라벨. 근거마다 출처(기사·모델 지식·추정). 라벨은 판단 조건이 아니라 참고 자료 (한국 경쟁사는 거의 늘 있고 "없음"은 검색어 탓일 수 있음).</dd>
-      <dt>T</dt><dd>판정 통과 회사의 한 줄 요약을 산업 카테고리보다 좁은 "아이템 주제"(최대 40개)로 묶음. 처음엔 전체로 만들고, 이후엔 새 회사만 기존 주제에 붙임. 같은 주제가 따로 생기지 않게 배치 하나에 요청 1개.</dd>
-      <dt>이벤트</dt><dd>B가 끝난 회사에 <code>explore</code> 이벤트(<code>trigger=new_company</code>) 1번. 이미 끝난 회사에 새 kept 기사가 오면 <code>trigger=new_article</code> (대기·실행 중 이벤트가 있으면 만들지 않음).</dd>
-    </dl></div>
+  <details class="chart">
+    <summary>다. 카드가 된 회사의 기술 주장 확인 <small>카드마다 한 번</small></summary>
+    <div class="inner">
+<div class="fc">
+<div class="st first"><div class="main"><div class="node term">시작 · 회사가 카드가 됨</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">코드</span>판정을 통과한 기사가 남아 있는가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>조사하지 않음</b><br>인용할 원문이 없다</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node dec"><span class="who">에이전트</span>기술을 내세우는 회사인가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>건너뜀</b></div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node agent"><span class="who">에이전트</span>기사에서 기술 주장을 원문 그대로 뽑는다</div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">에이전트</span>주장에 수치나 방식이 있는가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>판단 불가 · 주장 모호</b><br>검색에 돈을 쓰지 않는다</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node agent"><span class="who">에이전트 · 요소마다 반복</span>주장을 기술 요소로 나누고 공개된 수준을 찾는다<small>논문 · 특허 · 웹 검색(전체 4번까지) · 같은 일을 하는 다른 회사</small></div></div>
+</div>
+<div class="st"><div class="main"><div class="node dec"><span class="who">에이전트</span>비교할 근거를 찾았는가?<small>못 찾았으면 웹 검색을 한 번 더 해 본 뒤에 답한다</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>판단 불가 · 근거 부족</b></div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node dec"><span class="who">에이전트</span>주장이 찾은 최고 수준 안에 있는가?</div></div>
+<div class="exit"><span class="l">아니오</span><b>과장 가능성</b><br>차이를 수치·조건으로 적는다</div>
+</div>
+<div class="st"><div class="main"><span class="in">예 → 가능</span><div class="node dec"><span class="who">서버 검사</span>근거가 진짜인가?<small>주장 인용이 그 회사 기사에 있음 · 웹 근거가 실제 검색 결과의 주소임</small></div></div>
+<div class="exit"><span class="l">아니오</span><b>에이전트에게 다시</b><br>이유와 함께, 2번까지</div>
+</div>
+<div class="st"><div class="main"><span class="in">예</span><div class="node term">끝 · 카드에 판정 배지가 붙는다</div></div>
+</div>
+</div>
+    </div>
   </details>
 
-  <details class="stage">
-    <summary><span class="sn">7</span>탐색 에이전트 <span class="tag blue">Deep Agent · Sonnet 5.5 · effort medium</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd><code>explore</code> 이벤트 1건 (회사 id). 지시문 + <code>novelty-judgment</code>·<code>korea-compare</code> 스킬 + 취향 메모.</dd>
-      <dt>하는 일</dt><dd>회사 기사·추천 이유를 읽고 → 장부에서 비슷한 회사를 찾아 고객·문제가 정말 같은지 열어 보고 → 한국 기사에서 비슷한 곳을 찾고 → 내 이력(넘긴 카드, 거절 이유, 취향 규칙)과 비교. 다음 검색은 앞 결과를 보고 정합니다. 모델 호출은 실행당 12번까지.</dd>
-      <dt>출력</dt><dd><b>카드</b>(사업·아이디어·혁신)면 <code>propose_card</code>로 카드 전체를 제안 → interrupt → judge → 자동 승인 → 같은 카드를 최종 출력. <b>침묵</b>(관심 없음 분야, 예전에 넘긴 것과 같음, 내 아이디어와 사실상 같음)·<b>보류</b>(정보 부족, 다음 기사 때 다시)는 바로 최종 출력.</dd>
-      <dt>judge</dt><dd>인용이 기사 원문에 있나, id가 실제 있나, 같은 회사 카드가 이미 있나(있으면 갱신), 넘긴 회사인가, 카드면 한국 차별점이 비지 않았고 한국 비슷한 곳의 근거가 한국 소스 기사 원문에 글자 그대로 있나. 실패하면 사유를 들려 같은 thread로 돌려보냄 (최대 2회, 그 뒤엔 보류).</dd>
-    </dl></div>
-  </details>
-
-  <details class="stage">
-    <summary><span class="sn">8</span>회사 기술 조사 <span class="tag blue">Deep Agent · effort medium</span></summary>
-    <div class="body"><dl class="io">
-      <dt>입력</dt><dd>카드가 된 회사 (탐색이 카드를 내면 회사당 한 번, 빠진 것은 회차의 "채우기" 단계가 메움). 판정을 통과한 기사가 없는 회사는 만들지 않고, 대기 중이면 "기사 없음"으로 취소.</dd>
-      <dt>하는 일</dt><dd><code>company-tech</code> 스킬로 기사에서 기술 주장을 인용 → 요소별로 공개된 현재 수준(웹·논문·특허)과 비교. 웹 검색은 실행 전체 4번까지. 근거 부족으로 판단 불가를 내기 전에 웹 검색 한 번.</dd>
-      <dt>출력</dt><dd>판정 <b>가능 / 과장 가능성 / 판단 불가 / 건너뜀</b>, 판단 불가 이유 <b>주장 모호 / 근거 부족</b>, 가장 어려운 부분, 확인 못 한 것. <code>companies.data.techcheck</code>에 저장되고 카드·회사 장부에 배지로 보임.</dd>
-      <dt>judge</dt><dd>주장 인용이 그 회사 기사에 있나, 웹 근거 URL이 이 실행의 검색 결과(<code>web_evidence</code>)에 있나, 판정과 이유 칸이 서로 맞나.</dd>
-    </dl></div>
-  </details>
-
-  <details class="stage">
-    <summary><span class="sn">9</span>보여 주기 · 반응 받기 <span class="tag mute">코드</span></summary>
-    <div class="body"><dl class="io">
-      <dt>웹</dt><dd>카드함(종류·한국 비교·기술 조사 배지), 내 아이디어(기술 메모·작업 지시서·참고 회사), 회사 장부, 실행 기록("판단 과정 보기"), 분석(주제별).</dd>
-      <dt>텔레그램</dt><dd>월요일 09:00 요약 1통 + 회사(카드)마다 1통 (이름·나라·라운드·한 줄·링크). 봇에 글을 보내면 내 아이디어로 등록.</dd>
-      <dt>반응</dt><dd>[넘기기]·[이미 앎]·[보관]과 적은 이유가 <code>decisions</code>에 남아 다음 탐색의 이력과 취향 정리의 재료가 됩니다.</dd>
-    </dl></div>
-  </details>
+  <div class="side">
+    <div><b>카드에 반응하면</b><br>넘기기·보관하며 적은 이유가 2건 넘게 쌓이면 LLM 1회로 취향 규칙을 만들고, 다음 조사부터 에이전트 지시문에 들어갑니다.</div>
+    <div><b>왜 이 순서인가</b><br>코드 규칙 → 싼 LLM → 에이전트 순으로 좁힙니다. 주에 100곳쯤 들어오는 회사 중 에이전트까지 가는 것은 추천된 곳뿐입니다.</div>
+  </div>
 </section>
 
-<section id="order">
-  <h2><span class="num">03</span>처리 순서</h2>
-  <p class="sub">들어오는 것은 두 가지입니다. 수집된 <b>회사(기사)</b>와 내가 등록한 <b>아이디어</b>. 둘은 PostgreSQL 장부의 <code>events</code> 테이블에서 만납니다.</p>
+<section id="why">
+  <h2><span class="num">3</span>왜 Deep Agent를 쓰나</h2>
+  <p class="sub">전부를 에이전트로 하지 않았습니다. 일의 성격에 따라 나눴습니다.</p>
 
-  <figure>
-    <svg viewBox="0 0 480 380" role="img" aria-labelledby="f2t">
-      <title id="f2t">탐색, 내 아이디어, 기술 조사, 감시, 취향 정리의 순환</title>
-      <defs>
-        <marker id="h2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head"/></marker>
-        <marker id="hd2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-d"/></marker>
-      </defs>
-      <g class="n-agent"><rect x="30" y="20" width="180" height="80" rx="8"/><text x="46" y="48" class="t">① 탐색 카드</text><text x="46" y="70" class="s">추천·혁신 회사마다</text><text x="46" y="87" class="s">사업·아이디어·혁신</text></g>
-      <g class="n-code"><rect x="280" y="20" width="180" height="80" rx="8"/><text x="296" y="48" class="t">② 내 아이디어</text><text x="296" y="70" class="s">카드에서 옮기기 또는</text><text x="296" y="87" class="s">웹·텔레그램 직접 등록</text></g>
-      <g class="n-agent"><rect x="280" y="180" width="180" height="80" rx="8"/><text x="296" y="208" class="t">③ 기술 조사</text><text x="296" y="230" class="s">기간 등급 · 작업 지시서</text><text x="296" y="247" class="s">웹·논문·특허 검색</text></g>
-      <g class="n-batch"><rect x="30" y="180" width="180" height="80" rx="8"/><text x="46" y="208" class="t">④ 감시</text><text x="46" y="230" class="s">검색어 매칭 + Haiku</text><text x="46" y="247" class="s">같음·비슷함만 남김</text></g>
-      <g class="n-code"><rect x="30" y="300" width="430" height="60" rx="8"/><text x="46" y="324" class="t">⑥ 취향 정리 → /memories/preferences.md</text><text x="46" y="345" class="s">넘기기·보관·거절 이유 → 규칙 한 줄 → 이후 모든 실행의 지시문</text></g>
+  <div class="vs">
+    <div class="card">
+      <div class="lab">2번 · 거르기</div>
+      <h4>LLM 한 번 호출이면 되는 일</h4>
+      <p>질문과 입력이 정해져 있습니다. "이 기사에서 회사 이름과 투자 금액을 뽑아라", "작은 팀이 만들 수 있나".</p>
+      <p>하루 수백 건이라 싸야 합니다. 그래서 묶음(배치) 호출로 처리합니다.</p>
+    </div>
+    <div class="card hl">
+      <div class="lab">3번 · 조사</div>
+      <h4>에이전트가 필요한 일</h4>
+      <p><b>다음에 무엇을 찾아볼지가 방금 찾은 결과에 달려 있습니다.</b></p>
+      <p>비슷한 회사가 나오면 열어서 고객이 같은지 비교하고, 안 나오면 검색어를 바꿔 다시 찾습니다. 쓸 만한 API가 나오면 단가를 찾습니다. 순서를 미리 코드로 짤 수 없습니다.</p>
+    </div>
+  </div>
 
-      <path class="ar" d="M210,60 H278" marker-end="url(#h2)"/><text class="lbl" x="222" y="52">옮기기</text>
-      <path class="ar" d="M370,100 V178" marker-end="url(#h2)"/><text class="lbl" x="378" y="140">등록·수정</text><text class="lbl" x="378" y="154">되면</text>
-      <path class="ar" d="M120,100 V178" marker-end="url(#h2)"/><text class="lbl" x="128" y="140">새로 들어온</text><text class="lbl" x="128" y="154">회사</text>
-      <path class="ar" d="M210,200 L290,102" marker-end="url(#h2)"/>
-      <rect class="bg" x="214" y="150" width="64" height="30" rx="3"/><text class="lbl" x="218" y="162">겹치면</text><text class="lbl" x="218" y="176">참고 회사로</text>
-      <path class="ar-d" d="M370,300 V262" marker-end="url(#hd2)"/>
-      <path class="ar-d" d="M30,330 H14 V60 H28" marker-end="url(#hd2)"/>
-    </svg>
-    <figcaption>그림 2. 아이디어 순환. 실선은 이벤트, 점선은 취향 메모가 지시문으로 들어가는 길.</figcaption>
-  </figure>
+  <h3>에이전트 한 번의 실행</h3>
+  <div class="loop">
+    <span>찾아본다</span><i>→</i><span>결과를 읽는다</span><i>→</i><span>다음에 찾을 것을 정한다</span><i>→</i><span class="rep">↺ 필요한 만큼 반복</span><i>→</i><span>결론을 낸다</span><i>→</i><span class="chk">서버가 검사한다</span>
+  </div>
+  <p class="note">검사를 통과하면 저장하고, 틀리면 이유를 알려 주고 같은 대화에서 다시 시킵니다 (최대 2번).</p>
 
-  <h3>회사(기사)가 들어오면</h3>
-  <ol class="steps">
-    <li><b>수집</b><span class="who">코드</span><br>허가한 소스(<code>config/sources.csv</code>에 robots·약관·AI 거부 표시 근거)에서 RSS·사이트맵·공개 API로 받습니다. 회차는 매일 06:00, 목록이 빨리 밀리는 소스(PR TIMES 공식 RSS 등)는 하루 5번 더 받습니다.</li>
-    <li><b>중복 제거 · 사전 차단</b><span class="who">코드</span><br>정규화 URL, 3일 안 같은 제목 키는 같은 기사. 투자 금액·라운드 패턴이 없거나 펀드 결성·상장·행사 기사면 LLM에 보내기 전에 버립니다.</li>
-    <li><b>A 추출</b><span class="who">Haiku 5.5 · 배치</span><br>기사 한 건에서 회사들을 뽑습니다. 원문에 있는 것만 채우고 근거 인용을 답니다.</li>
-    <li><b>판정 규칙</b><span class="who">judge</span><br>회사명·인용이 원문에 그대로 있는지 대조하고, 한국 회사·대기업·시리즈 B 이상·$20M 초과·인수는 사유 코드로 남기고 뺍니다. 규칙은 <code>judge</code> 한 곳에만 있습니다.</li>
-    <li><b>C 추천</b><span class="who">Sonnet 5.5 · 배치</span><br>"작은 팀이 만들 수 있고, 사업 여지가 뚜렷하거나 매우 기발한가" → 추천 / 혁신 / 보류 / 제외.</li>
-    <li><b>B 한국 비교 · T 주제</b><span class="who">Sonnet 5.5 · 배치</span><br>회사 소개와 "한국에서 비슷한 곳"을 한국 기사 인덱스(최근 12개월) 안에서 찾고, 아이템 주제로 묶습니다.</li>
-    <li><b>탐색 에이전트</b><span class="who">Deep Agent</span><br>B가 끝난 회사마다 <code>explore</code> 이벤트 하나. 카드면 <code>propose_card</code>로 제안 → 서버 judge 통과 시 자동 승인.</li>
-    <li><b>회사 기술 조사</b><span class="who">Deep Agent</span><br>카드가 된 회사(판정을 통과한 기사가 남은 곳만)의 기술 주장을 공개 수준과 비교합니다.</li>
-    <li><b>보여 주기</b><span class="who">코드</span><br>웹 화면에 카드·기술 조사 배지, 월요일 09:00 텔레그램으로 회사마다 한 통.</li>
-  </ol>
-
-  <h3>내 아이디어가 들어오면</h3>
-  <ol class="steps">
-    <li><b>등록</b><span class="who">코드</span><br>카드의 [옮기기], 웹의 [직접 등록], 또는 텔레그램 봇에 보낸 글(첫 줄 제목, 나머지 문제 설명). 받은 글은 지시가 아니라 데이터로만 씁니다.</li>
-    <li><b>기술 조사 이벤트</b><span class="who">코드</span><br><code>validate</code> 이벤트가 생기고 다음 회차(또는 손으로)에서 돕니다. 실행 전 주간 예산($30)을 확인합니다.</li>
-    <li><b>조사</b><span class="who">Deep Agent · effort high</span><br><code>feasibility</code>·<code>prior-art</code> 스킬로 핵심 기술의 현재 수준(수치와 출처), 가져다 쓸 오픈소스·모델·API, 단위 원가, 가장 어려운 부분, 먼저 만들 범위를 채웁니다. 웹 검색·OpenAlex/arXiv 논문·KIPRIS 특허를 씁니다.</li>
-    <li><b>검사와 저장</b><span class="who">judge</span><br>근거 인용을 원문과 대조(웹 근거는 저장된 검색 결과 URL인지)하고 통과하면 기술 메모로 저장, 실패하면 같은 thread로 사유를 돌려보냅니다 (최대 2회).</li>
-    <li><b>지시서 · 감시 검색어</b><span class="who">Sonnet · Haiku 1회씩</span><br>기간 등급이 3개월 이하면 작업 지시서를 쓰고, 고객 쪽·문제 쪽 한국어 감시 검색어를 만듭니다.</li>
-    <li><b>감시</b><span class="who">코드 + Haiku</span><br>이후 회차마다 새 회사와 검색어를 맞춰 보고, Haiku가 같음·비슷함으로 본 것만 (인용 검사 뒤) 참고 회사로 더합니다.</li>
-  </ol>
-</section>
-
-<section id="agent">
-  <h2><span class="num">04</span>에이전트 한 번 실행</h2>
-  <p class="sub">에이전트는 하나입니다. <code>build_agent(task)</code>가 작업(explore / validate / techcheck)에 맞춰 스킬·도구·출력 형식·호출 상한만 바꿔 그래프를 만듭니다.</p>
-
-  <figure>
-    <svg viewBox="0 0 480 560" role="img" aria-labelledby="f3t">
-      <title id="f3t">에이전트 실행 한 번: 도구 호출, 승인 interrupt, judge 검사, 재시도, 최종 출력</title>
-      <defs>
-        <marker id="h3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head"/></marker>
-        <marker id="hr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-r"/></marker>
-        <marker id="hb3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" class="head-b"/></marker>
-      </defs>
-      <g class="n-code"><rect x="20" y="10" width="330" height="56" rx="8"/><text x="36" y="34" class="t">서버: 대기 이벤트 집기</text><text x="36" y="54" class="s">주간 예산 확인 · 새 thread &lt;작업&gt;-&lt;이벤트&gt;-&lt;실행&gt;</text></g>
-      <g class="n-agent"><rect x="20" y="98" width="330" height="56" rx="8"/><text x="36" y="122" class="t">지시문 + 스킬 + 취향 메모</text><text x="36" y="142" class="s">공통 앞부분 약 11k 토큰은 프롬프트 캐시</text></g>
-      <g class="n-agent"><rect x="20" y="186" width="330" height="70" rx="8"/><text x="36" y="210" class="t">읽기 도구 호출 반복</text><text x="36" y="230" class="s">get_company · search_startups · search_korea</text><text x="36" y="246" class="s">get_history · 웹/논문/특허 (조사 작업만)</text></g>
-      <g class="n-agent"><rect x="20" y="288" width="330" height="56" rx="8"/><text x="36" y="312" class="t">승인 도구 호출 → interrupt</text><text x="36" y="332" class="s">PostgresSaver에 멈춘 상태 저장</text></g>
-      <g class="n-judge"><rect x="20" y="376" width="330" height="56" rx="8"/><text x="36" y="400" class="t">서버 judge 검사</text><text x="36" y="420" class="s">인용 원문 대조 · id · 회사 일치 · 중복</text></g>
-      <g class="n-code"><rect x="20" y="478" width="330" height="70" rx="8"/><text x="36" y="502" class="t">최종 구조화 출력 → 저장</text><text x="36" y="522" class="s">response_format · judge 한 번 더</text><text x="36" y="538" class="s">agent_runs에 도구 호출·비용·trace id</text></g>
-
-      <path class="ar" d="M185,66 V96" marker-end="url(#h3)"/>
-      <path class="ar" d="M185,154 V184" marker-end="url(#h3)"/>
-      <path class="ar" d="M185,256 V286" marker-end="url(#h3)"/><text class="lbl" x="195" y="276">카드·메모를 낼 때</text>
-      <path class="ar" d="M185,344 V374" marker-end="url(#h3)"/>
-      <path class="ar-b" d="M185,432 V476" marker-end="url(#hb3)"/><text class="lbl" x="195" y="452">통과: approve로</text><text class="lbl" x="195" y="466">같은 thread 재개</text>
-      <path class="ar-r" d="M350,404 H450 V221 H352" marker-end="url(#hr3)"/>
-      <text class="exit" x="364" y="300" style="fill:var(--bad)">실패: reject</text><text class="exit" x="364" y="315" style="fill:var(--bad)">+ 사유</text><text class="exit" x="364" y="330" style="fill:var(--bad)">최대 2회</text>
-    </svg>
-    <figcaption>그림 3. 승인 장치(interrupt·같은 thread 재개)는 그대로 두고, 결정만 judge가 대신합니다. <code>agent.auto_approve: false</code>면 사람이 승인합니다.</figcaption>
-  </figure>
-
-  <h3>작업별 차이</h3>
+  <h3>Deep Agents(LangChain)가 해 주는 것</h3>
   <div class="tbl"><table>
-    <thead><tr><th>작업</th><th>언제</th><th>도구</th><th>출력</th><th>실측 평균</th></tr></thead>
-    <tbody>
-      <tr><td>탐색<br><code>explore</code></td><td>C가 추천·혁신으로 본 회사 (B 뒤), 같은 회사 새 기사</td><td>장부 읽기 도구 7종 + <code>propose_card</code>. 웹 검색 없음. effort medium</td><td>카드 / 침묵 / 보류, 인사이트(옮기기·좁히기·빌려오기·관점), 한국 비슷한 곳·차별점</td><td>카드 $0.15 · 24초<br>침묵·보류 약 $0.07</td></tr>
-      <tr><td>기술 조사<br><code>validate</code></td><td>내 아이디어 등록·수정</td><td><code>get_company</code>·<code>search_startups</code>·<code>get_idea</code>·<code>get_my_profile</code> + 웹·논문·특허. effort high</td><td>핵심 기술 수준, 재사용 후보, 단위 원가, 가장 어려운 부분, 기술 가설, 기간 등급</td><td>$0.43 · 약 150초</td></tr>
-      <tr><td>회사 기술 조사<br><code>techcheck</code></td><td>카드가 된 회사 (남은 기사가 있는 곳만)</td><td><code>get_company</code>·<code>search_startups</code> + 웹·논문·특허. effort medium</td><td>주장, 요소별 공개 수준, 판정, 판단 불가 이유(주장 모호·근거 부족)</td><td>메모 $0.06<br>건너뜀 $0.02</td></tr>
-    </tbody>
+    <tr><td>스킬</td><td>조사 순서와 판단 기준을 문서(<code>SKILL.md</code>)로 줍니다. 조사 방법을 고칠 때 코드가 아니라 문서를 고칩니다.</td></tr>
+    <tr><td>도구</td><td>우리 DB 검색, 한국 기사 검색, 웹·논문·특허 검색. 전부 읽기만 합니다.</td></tr>
+    <tr><td>멈춤과 재개</td><td>에이전트가 결과를 내려는 순간 멈추고, 서버가 검사한 뒤 같은 대화를 이어 갑니다.</td></tr>
+    <tr><td>기억</td><td>내 취향 메모를 저장해 두고 다음 실행 때마다 넣어 줍니다.</td></tr>
   </table></div>
+  <p class="note">에이전트는 하나입니다. 세 가지 조사(회사 탐색, 내 아이디어 기술 조사, 회사 기술 조사)마다 스킬과 도구만 바꿔 끼웁니다. 대회 요건(핵심 작업에 Deep Agents)이기도 합니다.</p>
+</section>
+
+<section id="tasks">
+  <h2><span class="num">4</span>Deep Agent가 조사하는 세 가지, 한눈에</h2>
+  <p class="sub">자세한 순서는 2장의 순서도 가·나·다에 있습니다.</p>
+  <div class="tbl"><table class="t3">
+    <tr><th></th><th>답하려는 질문</th><th>찾아보는 곳</th><th>결과</th><th>평균 비용</th></tr>
+    <tr><td>회사 탐색<br><small>순서도 가</small></td><td>이 회사가 나에게 볼 만한가?</td><td>회사 기사, 내 프로필과 넘긴 카드, 우리 DB의 비슷한 회사, 한국 기사</td><td>카드(사업·아이디어·혁신) 또는 침묵·보류</td><td>$0.15 · 24초</td></tr>
+    <tr><td>내 아이디어 기술 조사<br><small>순서도 나</small></td><td>혼자 만드는 데 얼마나 걸리나, 어디서 막히나?</td><td>논문, 특허, 웹, 같은 일을 하는 해외 회사</td><td>기간 등급 5단계, 3개월 이하면 작업 지시서</td><td>$0.43 · 약 150초</td></tr>
+    <tr><td>회사 기술 조사<br><small>순서도 다</small></td><td>이 회사가 내세운 기술이 지금 수준으로 가능한가?</td><td>기사 속 주장, 논문, 특허, 웹</td><td>가능 / 과장 가능성 / 판단 불가</td><td>$0.06</td></tr>
+  </table></div>
+  <div class="task" style="margin-top:16px">
+    <div class="eg" style="border-top:0"><b>실제 예 · Sky Net (회사 기술 조사)</b> <span class="tag warn">과장 가능성</span><br>기사의 주장은 "기존 업체 비용의 1/10, 1주 납품". 에이전트가 찾은 공개 사례는 "최대 5배 속도, 80% 절감"이었습니다. 주장이 공개된 최고 수준보다 커서 과장 가능성으로 판정했습니다.</div>
+  </div>
+</section>
+
+<section id="trust">
+  <h2><span class="num">5</span>결과를 믿을 수 있게 하는 장치</h2>
+  <div class="grid">
+    <div class="card"><h4>인용은 원문과 대조</h4><p>에이전트가 근거로 단 인용은 저장해 둔 기사 원문에 글자 그대로 있어야 합니다. 없으면 화면에 나가지 않습니다.</p></div>
+    <div class="card"><h4>에이전트는 읽기만</h4><p>에이전트는 DB를 바꿀 수 없습니다. 결과를 제안만 하고, 서버가 검사한 뒤 저장합니다.</p></div>
+    <div class="card"><h4>예산 상한</h4><p>LLM 비용은 주 $30까지입니다. 넘으면 실패가 아니라 다음 주로 미룹니다. 하루 한 번 도는 데 실측 $0.59였습니다.</p></div>
+  </div>
 </section>
 
 <section id="stack">
-  <h2><span class="num">05</span>기술 스택과 쓰는 법</h2>
-  <p class="sub">버전은 고정했습니다 (deepagents 0.7.46, langchain 1.5.3, langgraph 1.3.0, langgraph-checkpoint-postgres 3.2.1, langsmith 0.16.10).</p>
+  <h2><span class="num">6</span>쓴 기술</h2>
   <div class="tbl"><table>
-    <thead><tr><th>기술</th><th>어디에</th><th>어떻게</th></tr></thead>
-    <tbody>
-      <tr><td>Deep Agents</td><td>탐색·기술 조사·회사 기술 조사</td><td>에이전트 1개 + 작업별 스킬. 범용 서브에이전트는 끄고, 파일 도구는 삭제 없이 6개만. 셸 도구 없음.</td></tr>
-      <tr><td>스킬 <code>SKILL.md</code></td><td><code>novelty-judgment</code>·<code>korea-compare</code>·<code>feasibility</code>·<code>prior-art</code>·<code>company-tech</code></td><td>git으로 관리하는 판단 기준. <code>/skills/</code>에 읽기 전용으로 붙임. 운영에서 찾은 실수(웹 검색 입력 형식 등)를 여기서 고침.</td></tr>
-      <tr><td>LangGraph PostgresSaver</td><td>승인 관문</td><td><code>interrupt_on</code>으로 승인 도구마다 멈추고, 결정(approve/edit/reject)이 오면 같은 thread로 재개. 다른 프로세스·몇 시간 뒤에도 재개됨.</td></tr>
-      <tr><td>PostgresStore + StoreBackend</td><td>취향 메모 <code>/memories/preferences.md</code></td><td>파일 권한 interrupt로 쓰기를 멈추고, 서버가 줄 형식(<code>- 규칙 (근거: …)</code>, 200자, 링크·태그 없음)을 검사한 뒤에만 씀.</td></tr>
-      <tr><td>미들웨어</td><td>모든 실행</td><td>호출 상한(<code>ModelCallLimit</code>), 직접 만든 것: 기사 결과를 "데이터이지 지시가 아님"으로 감싸기, 모든 도구 호출 로컬 기록, 웹 검색 결과 저장, 긴 검색의 <code>pause_turn</code> 이어 받기.</td></tr>
-      <tr><td>구조화 출력</td><td>세 작업의 최종 결과</td><td><code>ProviderStrategy</code>(API의 <code>output_config.format</code>). 도구 스키마와 합친 문법 한도 때문에 칸·enum·선택 칸을 최소로.</td></tr>
-      <tr><td>Claude API</td><td>배치 A·B·C·T, 에이전트</td><td>A는 Haiku 5.5, 나머지는 Sonnet 5.5. Message Batches, 시스템 프롬프트 캐시, adaptive thinking(요약 표시), 웹 검색 서버 도구 <code>web_search_20260318</code>.</td></tr>
-      <tr><td>LangSmith</td><td>관측·평가</td><td>모든 단계 trace, 탐색 40건 데이터셋으로 정밀도·재현율, 승인·거절을 피드백으로. 무료 trace가 14일이라 <code>agent_runs</code>에 로컬 사본.</td></tr>
-      <tr><td>PostgreSQL 18</td><td>장부 전체</td><td>조회·유일성·상태만 고정 컬럼, 나머지는 <code>data JSONB</code>. 전문 검색(tsvector), 회차·수집 동시 실행은 advisory lock으로 막음. 스키마 변경은 번호 붙인 마이그레이션.</td></tr>
-      <tr><td><code>egress</code> 모듈</td><td>수집·특허·논문·텔레그램</td><td>바깥 요청은 여기서만. robots.txt, 등록 도메인당 3초 간격, 고정 User-Agent, 오류 문장에서 API 키 가림.</td></tr>
-      <tr><td>FastAPI · Jinja2</td><td>웹 화면</td><td>카드함·내 아이디어·회사 장부·기록·분석. "판단 과정 보기"는 <code>get_state_history</code>로 (다시 실행하지 않음).</td></tr>
-      <tr><td>텔레그램 Bot API</td><td>주간 소식·등록</td><td>집 서버라 웹훅 대신 <code>getUpdates</code> 롱 폴링. 내 채팅 하나에만 보냄.</td></tr>
-      <tr><td>launchd (Mac mini)</td><td>운영</td><td>매일 06:00 회차, 하루 5번 자주 받는 소스 수집, 웹 서버 상시.</td></tr>
-    </tbody>
+    <tr><td>언어·DB</td><td>Python, PostgreSQL</td></tr>
+    <tr><td>LLM</td><td>Claude. 거르기는 Haiku와 Sonnet 묶음 호출, 조사는 Sonnet</td></tr>
+    <tr><td>에이전트</td><td>Deep Agents, LangGraph (대화 저장·재개, 취향 메모 저장)</td></tr>
+    <tr><td>실행 기록</td><td>LangSmith</td></tr>
+    <tr><td>화면</td><td>FastAPI 웹, 텔레그램 봇</td></tr>
+    <tr><td>운영</td><td>집의 Mac mini에서 매일 06:00 자동 실행</td></tr>
   </table></div>
 </section>
 
-<section id="examples">
-  <h2><span class="num">06</span>예시 (실제 운영 기록)</h2>
-  <p class="sub">2026-12-12 ~ 12-14 Mac mini 회차에서 나온 사례입니다. 기사 원문은 옮기지 않았습니다.</p>
-  <div class="grid">
-    <div class="card">
-      <h4>Sky Net <span class="tag warn">과장 가능성</span></h4>
-      <p class="meta">회사 기술 조사</p>
-      <p>기사 주장: 시스템 통합 업체 비용의 1/10, 1주 납품. 에이전트가 웹 검색으로 찾은 공개 사례(AWS Transform: 최대 5배 속도, 80% 절감)보다 주장이 커서 "과장 가능성"으로 판정. 근거 URL은 저장된 검색 결과에 있는 것만 통과.</p>
-    </div>
-    <div class="card">
-      <h4>Retailhub <span class="tag mute">판단 불가 · 주장 모호</span></h4>
-      <p class="meta">회사 기술 조사 · $0.06 · 8초 · 모델 호출 1회</p>
-      <p>기사에 검증할 만한 기술 주장이 없음. 12-14에 판단 불가를 "주장 모호 / 근거 부족"으로 나눴고, 주장이 모호하면 웹 검색에 돈을 쓰지 않기로 결정.</p>
-    </div>
-    <div class="card">
-      <h4>Nebuly <span class="tag bad">검증 실패 → 고침</span></h4>
-      <p class="meta">회사 기술 조사</p>
-      <p>유일한 기사가 시리즈 A $21M으로 $20M 기준에 걸려 버려진 상태라, 인용할 기사가 없어 judge를 통과할 수 없었음. 이제 남은 기사가 없는 회사는 조사를 만들지 않고, 대기 중이던 것은 "기사 없음"으로 취소.</p>
-    </div>
-    <div class="card">
-      <h4>Thermosphr <span class="tag blue">운영에서 찾은 버그</span></h4>
-      <p class="meta">회사 기술 조사 · 웹 검색</p>
-      <p>로컬 도구 기록에서 웹 검색 입력을 <code>{"params": {...}}</code>로 감싸 <code>invalid_tool_input</code>이 난 것을 발견. 코드가 아니라 <code>company-tech</code> 스킬에 입력 형식 <code>{"query": "..."}</code>를 적어 고침.</p>
-    </div>
-    <div class="card">
-      <h4>PR TIMES 공백 <span class="tag blue">수집 보완</span></h4>
-      <p class="meta">수집</p>
-      <p>공식 RSS가 200건이라 평일엔 약 11시간 분량. 하루 한 번 수집하면 사이가 빔 → 설정 <code>collect_often</code>으로 하루 5번 더 받게 함 (코드가 아니라 설정). 첫 실행에서 200건 중 180건이 새 기사.</p>
-    </div>
-    <div class="card">
-      <h4>주말 회차 <span class="tag ok">정상</span></h4>
-      <p class="meta">12-14 06:00 · 12분 · $0.59</p>
-      <p>새 기사 27건이 모두 투자 기사가 아니어서 탐색 0회 (돈을 쓰지 않음). 대신 밀려 있던 회사 기술 조사 10건이 돔.</p>
-    </div>
-  </div>
-</section>
-
-<section id="numbers">
-  <h2><span class="num">07</span>실측 숫자</h2>
-  <div class="stats">
-    <div class="stat"><div class="v">23곳</div><div class="k">수집 허가를 확인한 소스 (지금 22곳 켬)</div></div>
-    <div class="stat"><div class="v">59 / 0</div><div class="k">최근 3일 에이전트 실행 / 오류</div></div>
-    <div class="stat"><div class="v">$0.59</div><div class="k">12-14 회차 한 번 (12분)</div></div>
-    <div class="stat"><div class="v">$30</div><div class="k">주간 예산 상한 (넘으면 다음 주로 미룸)</div></div>
-    <div class="stat"><div class="v">~11k</div><div class="k">매 호출 캐시로 읽는 공통 앞부분 토큰</div></div>
-    <div class="stat"><div class="v">143</div><div class="k">테스트 (가짜 모델로 승인·재개까지)</div></div>
-  </div>
-</section>
-
-<section id="strengths">
-  <h2><span class="num">08</span>강점</h2>
-  <div class="grid">
-    <div class="card"><h4>영어권 밖의 초기 회사</h4><p>일본·중국·독일·프랑스·중동·중남미 현지 매체에서 시드~시리즈 A만 봅니다. 앞선 Go 레이더 실데이터에서 판정을 통과한 624곳 중 약 30%(일본어 108·독일어 48·프랑스어 37곳)가 비영어 현지 매체에서 왔고, 라운드가 확인된 곳은 대부분 프리시드~시리즈 A였습니다.</p></div>
-    <div class="card"><h4>근거를 코드가 확인</h4><p>회사명·인용은 저장된 원문에 글자 그대로 있어야 화면에 나갑니다. 모델이 지어낸 이름·인용은 사유 코드로 남고 사라집니다.</p></div>
-    <div class="card"><h4>좁은 권한</h4><p>에이전트 도구는 읽기 전용이고 바깥으로 보내는 도구가 없습니다. 상태 변경은 제안 → judge → 서버 실행. 기사 속 문장은 데이터로 감싸고, 영구 지시문이 되는 취향 메모는 더 좁게 검사합니다.</p></div>
-    <div class="card"><h4>싼 것부터 거르기</h4><p>규칙 → Haiku 배치 → Sonnet 배치 → 에이전트 순으로 좁혀서 비싼 에이전트는 추천된 회사에만 돕니다. 주말엔 거의 돈을 쓰지 않습니다.</p></div>
-    <div class="card"><h4>나에게 맞춰짐</h4><p>넘기기·보관·거절 때 적은 이유가 취향 규칙이 되어 다음 판단의 지시문에 들어갑니다. 규칙마다 근거 이유 id가 붙어 추적됩니다.</p></div>
-    <div class="card"><h4>설정 우선 · 관측 가능</h4><p>소스 추가·제외, 판정 기준, 자동 승인, 반론 서브에이전트는 설정으로 켜고 끕니다. 모든 실행은 LangSmith trace와 로컬 도구 기록으로 다시 볼 수 있습니다.</p></div>
-    <div class="card"><h4>수집 예절</h4><p>robots.txt + 약관 + AI 거부 표시를 모두 확인한 곳만, 근거를 CSV에 적고 씁니다. 유료 소스·SNS·Reddit·검색어 트렌드는 넣지 않았습니다.</p></div>
-  </div>
-</section>
-
-<section id="open">
-  <h2><span class="num">09</span>한계와 같이 논의하고 싶은 것</h2>
-  <div class="zone">
-    <div class="q"><b>판단 불가가 많다.</b> 12-14 회사 기술 조사 10건 중 5건이 판단 불가. 기사에 구체적인 기술 주장이 적어서입니다. 주장이 모호해도 웹 검색을 돌릴지(비용↑), 지금처럼 "주장 모호"로 끝낼지.</div>
-    <div class="q"><b>웹 근거는 원문 대조가 안 된다.</b> 검색 결과 본문은 암호화되어 오고 구조화 출력에는 인용이 붙지 않아, URL이 실제 검색 결과에 있었는지만 봅니다. 더 나은 검증 방법이 있을지.</div>
-    <div class="q"><b>한국 비교의 범위.</b> 한국 소스 3곳·최근 12개월 기사 안에서만 찾습니다. "비슷한 곳 없음"이 검색어 탓일 수 있어 라벨을 판정 조건에서 뺐습니다.</div>
-    <div class="q"><b>구조화 출력 문법 한도.</b> 출력 스키마와 승인 도구 스키마를 합친 문법이 한도를 넘어 400이 나서, 칸·enum·선택 칸을 계속 줄였습니다. 칸을 더 넣고 싶을 때의 설계 대안.</div>
-    <div class="q"><b>평가.</b> 탐색 40건 라벨로 정밀도·재현율을 봅니다. 카드 "쓸모"를 더 잘 재는 방법, Deep Agent가 단일 호출보다 나은지 비교하는 방법.</div>
-    <div class="q"><b>1인용 가정.</b> 사용자 1명, 기본 자동 승인, 집 서버. 여럿이 쓰면 취향 메모·예산·승인 흐름을 어떻게 나눌지.</div>
-  </div>
-</section>
-
 <footer>
-  기준 문서: 레포의 <code>docs/DESIGN.md</code> (설계), <code>docs/PLAN.md</code> (결정 기록), <code>docs/SERVICE.md</code> (운영). 이 페이지는 2026-12-14 기준입니다.
+  더 자세한 설계는 레포의 <code>docs/DESIGN.md</code>에 있습니다. 숫자는 2026-12-14 기준입니다.
 </footer>
 </main>
 
@@ -777,12 +440,6 @@ footer{ margin-top:48px; border-top:1px solid var(--line); padding:20px 0 40px; 
 (function(){
   var root=document.documentElement, btn=document.getElementById('themeBtn');
   try{ var saved=localStorage.getItem('ir-theme'); if(saved) root.setAttribute('data-theme',saved); }catch(e){}
-  var oa=document.getElementById('openAll');
-  if(oa) oa.addEventListener('click',function(){
-    var ds=document.querySelectorAll('details.stage'), open=oa.dataset.open!=='1';
-    ds.forEach(function(d){ d.open=open; });
-    oa.dataset.open=open?'1':'0'; oa.textContent=open?'모두 접기':'모두 펼치기';
-  });
   btn.addEventListener('click',function(){
     var cur=root.getAttribute('data-theme');
     if(!cur){ cur = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
