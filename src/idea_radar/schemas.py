@@ -194,12 +194,17 @@ class FeasibilityOutput(BaseModel):
 
 TechVerdict = Literal["가능", "과장 가능성", "판단 불가", "건너뜀"]
 TECH_VERDICTS: tuple[str, ...] = ("가능", "과장 가능성", "판단 불가", "건너뜀")
+# 판단 불가의 종류 (2026-12-14 사용자 결정). 다른 판정이면 "해당 없음"
+TechUndecided = Literal["주장 모호", "근거 부족", "해당 없음"]
+TECH_UNDECIDED: tuple[str, ...] = ("주장 모호", "근거 부족")
+TECH_NA = "해당 없음"
 
 
 class TechcheckOutput(BaseModel):
     """회사 기술 조사: 이 회사가 내세운 핵심 기술이 지금 수준으로 가능한가, 근거는 무엇인가.
     FeasibilityOutput과 따로 둔다 (그쪽은 도구 스키마와 합친 구조화 출력 문법 한도에 거의 꽉 찼다, 2026-12-13 실측).
-    칸·enum·선택 칸을 최소로: 칸 7개 전부 필수(기본값 없음), 건너뜀은 action·skip_reason 대신 verdict 값과 why로 받는다.
+    칸·enum·선택 칸을 최소로: 칸 8개 전부 필수(기본값 없음), 건너뜀은 action·skip_reason 대신 verdict 값과 why로 받는다.
+    undecided(판단 불가의 종류)는 2026-12-14에 더했다.
     기술 요소는 TechElement, 근거는 Evidence를 그대로 쓴다 (같은 $defs)."""
     claim: str = Field(description="회사가 내세운 핵심 기술 주장 한두 문장 (한국어). 성능 수치·방식·적용 범위를 기사에 있는 대로")
     claim_evidence: list[Evidence] = Field(
@@ -208,6 +213,9 @@ class TechcheckOutput(BaseModel):
     verdict: TechVerdict = Field(description=(
         "가능: 요소마다 찾은 지금 수준이 주장에 닿는다 · 과장 가능성: 주장이 찾은 최고 수준을 넘거나 실험실 수치를 "
         "현장처럼 말한다 · 판단 불가: 주장이 모호하거나 근거를 못 찾음 · 건너뜀: 기술 미지수가 없는 사업(흔한 웹·중개·운영)"))
+    undecided: TechUndecided = Field(description=(
+        "판단 불가의 종류. 주장 모호: 기사에 견줄 성능 수치·방식이 없다 · 근거 부족: 주장은 있는데 지금 수준을 찾지 못했다 · "
+        "해당 없음: 판정이 판단 불가가 아니다"))
     why: str = Field(description="그 판정의 이유 (수치·조건으로). 건너뜀이면 무엇이 왜 흔한 기술인지")
     hardest: str = Field(description="그 회사가 넘어야 할 가장 어려운 부분과 이유. 건너뜀이면 빈칸")
     unverified: list[str] = Field(description="확인하지 못한 것")

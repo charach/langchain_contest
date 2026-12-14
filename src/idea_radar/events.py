@@ -56,7 +56,8 @@ def retire_agent_ideas(conn: psycopg.Connection) -> dict:
 def queue_techcheck(conn: psycopg.Connection, company_id: int | None = None) -> list[int]:
     """회사 기술 조사 대기 이벤트를 넣는다 (DESIGN §2 ③-1, LLM 없음). 카드(agent_runs.action='card')가 있는데
     회사 기술 조사 이벤트가 하나도 없는 회사만 (회사당 한 번: 대기·실행·끝남·실패 무엇이든 있으면 넣지 않는다).
-    company_id를 주면 그 회사만 (탐색이 카드를 낼 때), 없으면 전부 (회차의 채우기 단계). 넣은 회사 id를 돌려준다."""
+    company_id를 주면 그 회사만 (탐색이 카드를 낼 때), 없으면 전부 (회차의 채우기 단계). 넣은 회사 id를 돌려준다.
+    남은 기사(판정을 통과한 언급)가 없는 회사는 넣지 않는다 (2026-12-14: 주장은 그 회사 기사에서만 인용할 수 있다)."""
     rows = conn.execute(
         """INSERT INTO events (kind, company_id, data)
            SELECT 'techcheck', c.id, jsonb_build_object('trigger', %s::text)
@@ -64,11 +65,27 @@ def queue_techcheck(conn: psycopg.Connection, company_id: int | None = None) -> 
            WHERE (%s::bigint IS NULL OR c.id = %s::bigint)
              AND EXISTS (SELECT 1 FROM agent_runs r JOIN events e ON e.id = r.event_id
                          WHERE e.kind = 'explore' AND e.company_id = c.id AND r.action = 'card')
+             AND EXISTS (SELECT 1 FROM mentions m WHERE m.company_id = c.id AND m.decision = 'kept')
              AND NOT EXISTS (SELECT 1 FROM events t WHERE t.kind = 'techcheck' AND t.company_id = c.id)
            ORDER BY c.id
            RETURNING company_id""",
         ("card" if company_id is not None else "fill", company_id, company_id)).fetchall()
     return [r[0] for r in rows]
+
+
+NO_ARTICLE_NOTE = "남은 기사 없음: 판정을 통과한 언급이 없어 회사 기술 조사를 하지 않는다 (2026-12-14)"
+
+
+def has_kept_article(conn: psycopg.Connection, company_id: int) -> bool:
+    """회사 기술 조사의 전제: 그 회사 언급 중 판정을 통과한 것(kept)이 하나라도 있다 (DESIGN §2 ③-1)."""
+    return conn.execute("SELECT 1 FROM mentions WHERE company_id = %s AND decision = 'kept' LIMIT 1",
+                        (company_id,)).fetchone() is not None
+
+
+def cancel_no_article(conn: psycopg.Connection, event_id: int) -> None:
+    """대기 중에 규칙 재적용으로 기사가 다 빠진 회사의 기술 조사 이벤트를 LLM 없이 끝낸다 (실행 기록 없음)."""
+    conn.execute("UPDATE events SET status = 'done', data = data || jsonb_build_object('cancelled', %s::text) "
+                 "WHERE id = %s", (NO_ARTICLE_NOTE, event_id))
 
 
 def _hit(term: str, doc: str) -> bool:
@@ -126,6 +143,7 @@ def match_watch(conn: psycopg.Connection, since_days: int = 14, min_hits: int = 
 class RunStats:
     done: list[int] = field(default_factory=list)
     failed: list[tuple[int, str]] = field(default_factory=list)
+    cancelled: list[int] = field(default_factory=list)   # LLM 없이 끝낸 것 (기사 없는 회사의 기술 조사, 2026-12-14)
     deferred: str | None = None   # 예산 부족 등으로 남긴 이유
 
 
@@ -151,6 +169,11 @@ def run_pending(runner, conn: psycopg.Connection, limit: int = 10,
             elif kind == "validate":
                 runner.start_validate(idea_id, event_id=event_id)
             elif kind == "techcheck":
+                if not has_kept_article(conn, company_id):
+                    cancel_no_article(conn, event_id)   # 끝난 상태라 다시 잡히지 않는다. LLM이 없으니 상한에 세지 않는다
+                    st.cancelled.append(event_id)
+                    seen.pop()
+                    continue
                 runner.start_techcheck(company_id, event_id=event_id)
             else:   # 감시: 에이전트가 아니라 Haiku 1회 거르기 (2026-12-13)
                 from . import watch

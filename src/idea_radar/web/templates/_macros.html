@@ -547,7 +547,8 @@
 {# 목록 줄의 작은 배지: 판정, 없으면 이벤트 상태 #}
 {% macro tc_badge(tc) -%}
   {% if tc %}
-    {% if tc.verdict %}{{ verdict(tc.verdict, prefix='기술 주장 · ') }}
+    {% if tc.verdict %}{{ verdict(tc.verdict, prefix='기술 주장 · ') }}{% if tc.undecided %}<span class="small muted" title="{{ UNDECIDED_TITLE.get(tc.undecided, '') }}">{{ tc.undecided }}</span>{% endif %}
+    {% elif tc.cancelled %}<span class="b" title="{{ tc.cancelled }}">기술 주장 조사 안 함 · 기사 없음</span>
     {% elif tc.state == 'running' %}<span class="b">기술 주장 조사 중…</span>
     {% elif tc.state == 'pending' %}<span class="b" title="다음 회차에 주간 예산 안에서 돈다">기술 주장 조사 대기</span>
     {% elif tc.state == 'failed' or tc.run_action in ('judge_failed', 'error') %}<span class="b b-drop-dash">기술 주장 조사 실패</span>{% endif %}
@@ -585,7 +586,7 @@
     <div class="sec-head"><h3 class="sec-h">회사 기술 조사 <span class="muted small">· 내세운 기술이 지금 수준으로 가능한가 (공개 자료와 견준 LLM 판단)</span></h3>
       {% if tc.run_id %}<a class="small" href="/runs/{{ tc.run_id }}">실행 #{{ tc.run_id }}</a>{% endif %}</div>
     {% if tc.verdict %}
-      <div class="chips">{{ verdict(tc.verdict) }}<span class="small">{{ t.why }}</span></div>
+      <div class="chips">{{ verdict(tc.verdict) }}{% if tc.undecided %}<span class="b" title="{{ UNDECIDED_TITLE.get(tc.undecided, '') }}">{{ tc.undecided }}</span>{% endif %}<span class="small">{{ t.why }}</span></div>
       {% if tc.verdict != '건너뜀' %}
       <details class="more">
         <summary>주장 · 기술 요소별 근거 {{ (t.elements or []) | length }}</summary>

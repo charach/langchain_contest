@@ -462,7 +462,7 @@ def test_chat_model_drops_thinking_bound_to_old_tools():
 
 # ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
 
-TC_FIELDS = {"claim", "claim_evidence", "elements", "verdict", "why", "hardest", "unverified"}
+TC_FIELDS = {"claim", "claim_evidence", "elements", "verdict", "undecided", "why", "hardest", "unverified"}
 
 
 def _tc(quote="measures AI spend and outcomes", verdict="가능", web=True):
@@ -470,7 +470,8 @@ def _tc(quote="measures AI spend and outcomes", verdict="가능", web=True):
     ev = [{"kind": "web", "ref_id": "https://example.com/a", "quote": "아무 문장"}] if web else []
     return {"claim": "AI 지출과 성과를 함께 잰다", "claim_evidence": [{"kind": "ledger", "ref_id": "10", "quote": quote}],
             "elements": [{"element": "청구서에서 AI 비용 모으기", "state": "공개 청구 API로 모을 수 있다", "evidence": ev}],
-            "verdict": verdict, "why": "비용 집계는 공개 API로 되지만 성과 연결은 회사마다 다르다",
+            "verdict": verdict, "undecided": "근거 부족" if verdict == "판단 불가" else "해당 없음",
+            "why": "비용 집계는 공개 API로 되지만 성과 연결은 회사마다 다르다",
             "hardest": "성과 지표와 비용을 잇는 것", "unverified": ["회사 내부 기술은 보지 못함"]}
 
 
@@ -526,7 +527,7 @@ def test_techcheck_queued_by_card_then_runs(setup):
     first = json.dumps(PAYLOADS[0]["messages"], ensure_ascii=False)
     assert "회사 기술 조사 이벤트" in first and "[get_company 1]" in first and "source_data" in first
     assert "KIPRIS 키 없음" in first
-    # 출력 스키마: 칸 7개, 전부 필수 (기술 메모 스키마와 따로)
+    # 출력 스키마: 칸 8개, 전부 필수 (기술 메모 스키마와 따로)
     fmt = PAYLOADS[0]["output_config"]["format"]
     assert fmt["type"] == "json_schema" and set(fmt["schema"]["properties"]) == TC_FIELDS
     assert set(fmt["schema"].get("required") or []) == TC_FIELDS
@@ -535,7 +536,7 @@ def test_techcheck_queued_by_card_then_runs(setup):
 def test_techcheck_skip_and_human_approval(setup):
     """건너뜀은 침묵으로 남는다. 사람 승인 모드면 승인 대기로 두고, 승인하면 (에이전트 재개 없이) 저장한다."""
     settings, inf, dsn = setup                     # 사람 승인 모드
-    skip = {"claim": "AI 지출 대시보드", "claim_evidence": [], "elements": [], "verdict": "건너뜀",
+    skip = {"claim": "AI 지출 대시보드", "claim_evidence": [], "elements": [], "verdict": "건너뜀", "undecided": "해당 없음",
             "why": "흔한 집계·보고서 웹 앱", "hardest": "", "unverified": []}
     SCRIPT[:] = [_msg([{"type": "text", "text": json.dumps(skip, ensure_ascii=False)}])]
     runner = Runner(settings, inf)

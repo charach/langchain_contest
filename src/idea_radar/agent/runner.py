@@ -134,6 +134,10 @@ class Runner:
         name = _q(self.inf, "SELECT display_name FROM companies WHERE id = %s", (company_id,))
         if not name:
             raise ValueError(f"company_id {company_id} 없음")
+        from .. import events
+        with self.inf.app_pool.connection() as c:
+            if not events.has_kept_article(c, company_id):   # 주장 인용할 기사가 없다 (2026-12-14). 회차는 그 전에 취소한다
+                raise ValueError(f"company_id {company_id}: 남은 기사(판정 통과 언급)가 없어 회사 기술 조사를 하지 않는다")
         event_id = self._event("techcheck", event_id, company_id=company_id)
         run_id, thread_id = self._new_run("techcheck", event_id)
         tc = self.s["agent"].get("techcheck") or {}

@@ -137,7 +137,7 @@ def make_templates() -> Jinja2Templates:
     env.filters.update(country=countries.name, kst=_kst, usd=_usd, num=_num, amount=fmt.amount, brief_md=fmt.brief_markdown, safe_url=_safe_url, host=_host, pretty=_pretty,
                        elapsed=_elapsed, kfmt=_kfmt)
     env.globals.update(ACTION_LABEL=data.ACTION_LABEL, TASK_LABEL=data.TASK_LABEL, QUIET_ACTIONS=data.QUIET_ACTIONS,
-                       VERDICT_CLASS=data.VERDICT_CLASS, memo_verdict_text=judge.memo_verdict,
+                       VERDICT_CLASS=data.VERDICT_CLASS, UNDECIDED_TITLE=data.UNDECIDED_TITLE, memo_verdict_text=judge.memo_verdict,
                        memo_core_feasible=judge.core_feasible,
                        ACTION_KIND_LABEL=data.ACTION_KIND_LABEL, STATUS_LABEL=data.STATUS_LABEL,
                        IDEA_FIELDS=data.IDEA_FIELDS, REACTIONS=REACTIONS, PROFILE_LABELS=PROFILE_LABELS,

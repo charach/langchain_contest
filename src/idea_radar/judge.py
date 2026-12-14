@@ -557,6 +557,7 @@ def check_brief(b: BuildBrief, memo: dict) -> JudgeResult:
 # ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
 
 TECH_SKIP = "건너뜀"
+TECH_UNDECIDED_VERDICT = "판단 불가"
 TECH_NEEDS_EVIDENCE = ("가능", "과장 가능성")   # 이 판정이면 기술 요소 근거가 하나 이상 있어야 한다
 
 
@@ -568,6 +569,11 @@ def judge_techcheck(conn: psycopg.Connection, out: TechcheckOutput, company_id: 
         res.fail(f"이벤트 회사 {company_id} 없음")
         return res
     skipped = out.verdict == TECH_SKIP
+    if out.verdict == TECH_UNDECIDED_VERDICT:
+        if out.undecided not in schemas.TECH_UNDECIDED:
+            res.fail("판정이 판단 불가인데 그 종류(undecided)가 주장 모호·근거 부족 중 하나가 아님")
+    elif out.undecided != schemas.TECH_NA:
+        res.fail(f"판정이 {out.verdict}인데 판단 불가의 종류(undecided)가 해당 없음이 아님")
     if not out.why.strip():
         res.fail("건너뛴 이유(why)가 비어 있음" if skipped else "판정 이유(why)가 비어 있음")
 

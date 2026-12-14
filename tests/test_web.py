@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from langchain_anthropic import ChatAnthropic
 from psycopg.types.json import Jsonb
 
-from idea_radar import config, db
+from idea_radar import config, db, events
 from idea_radar.agent import build
 from idea_radar.agent.runner import Runner
 from idea_radar.web.app import create_app
@@ -629,10 +629,29 @@ def test_techcheck_shown_on_card_ledger_and_run(web):
     assert "회사 기술 조사" in run and "청구서 읽기" in run and "measures AI spend" in run
 
 
+def test_techcheck_undecided_kind_and_no_article(web):
+    """판단 불가면 종류(주장 모호·근거 부족)를 배지 옆에 보이고, 기사가 없어 취소된 조사는 그렇게 보인다 (2026-12-14)."""
+    client, _, dsn, _ = web
+    tc = {"claim": "c", "claim_evidence": [], "elements": [], "verdict": "판단 불가", "undecided": "근거 부족",
+          "why": "상용 제품 성능을 찾지 못했다", "hardest": "h", "unverified": [], "run_id": 31}
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (31, 'techcheck', 1, 'done')")
+        c.execute("UPDATE companies SET data = data || %s WHERE id = 1", (Jsonb({"techcheck": tc}),))
+    card = client.get("/?run=1").text
+    assert "기술 주장 · 판단 불가" in card and "근거 부족" in card
+    assert "근거 부족" in client.get("/companies").text
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("UPDATE companies SET data = data - 'techcheck' WHERE id = 1")
+        c.execute("UPDATE events SET data = jsonb_build_object('cancelled', %s::text) WHERE id = 31",
+                  (events.NO_ARTICLE_NOTE,))
+    assert "기술 주장 조사 안 함 · 기사 없음" in client.get("/?run=1").text
+
+
 def test_techcheck_pending_in_human_mode(web):
     client, _, dsn, _ = web
     tc = {"claim": "c", "claim_evidence": [{"kind": "ledger", "ref_id": "10", "quote": "measures AI spend"}],
-          "elements": [], "verdict": "판단 불가", "why": "기사에 수치가 없다", "hardest": "h", "unverified": []}
+          "elements": [], "verdict": "판단 불가", "undecided": "주장 모호", "why": "기사에 수치가 없다", "hardest": "h",
+          "unverified": []}
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute("INSERT INTO events (id, kind, company_id, status) VALUES (40, 'techcheck', 1, 'done')")
         c.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (40, 40, 'proposal', %s)",

@@ -146,7 +146,8 @@ def cmd_run_events(settings: config.Settings, args: argparse.Namespace) -> int:
     with ctx as inf, db.connect(settings.dsn, autocommit=True) as conn:
         st = events.run_pending(Runner(settings, inf), conn, limit=args.limit, kinds=("explore", "validate", "techcheck"),
                                 retries=int(settings["agent"].get("event_retries", 1)))
-    print(f"처리 {len(st.done)}건, 실패 {len(st.failed)}건" + (f", 미룸: {st.deferred}" if st.deferred else ""))
+    print(f"처리 {len(st.done)}건, 실패 {len(st.failed)}건" + (f", 취소(기사 없음) {len(st.cancelled)}건" if st.cancelled else "")
+          + (f", 미룸: {st.deferred}" if st.deferred else ""))
     for eid, err in st.failed:
         print(f"  event {eid}: {err}")
     return 0

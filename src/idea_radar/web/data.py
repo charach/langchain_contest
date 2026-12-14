@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from .. import countries, fmt, judge, ledger
+from .. import countries, fmt, judge, ledger, schemas
 
 ACTION_LABEL = {
     "card": "카드", "silent": "침묵", "held": "보류", "proposal": "제안", "memo": "메모",
@@ -35,6 +35,8 @@ VERDICT_CLASS = {**GRADE_CLASS, **{judge.SKIP_PREFIX + g: k for g, k in GRADE_CL
                  "해볼 만함": "go", "조건부": "cond", "접기 권장": "stop",
                  # 회사 기술 조사 판정 (DESIGN §2 ③-1, 2026-12-13). 건너뜀은 위와 같은 none
                  "가능": "go", "과장 가능성": "cond", "판단 불가": "none"}
+# 판단 불가의 종류 (회사 기술 조사, 2026-12-14) → 배지 설명
+UNDECIDED_TITLE = {"주장 모호": "기사에 견줄 성능 수치·방식이 없다", "근거 부족": "주장은 있는데 지금 수준의 근거를 찾지 못했다"}
 # 내 아이디어 목록의 묶음 (기간 등급 순, 그다음 등급 없는 예전 메모·조사 전, 보관한 것은 맨 아래)
 IDEA_GROUPS = (*judge.GRADES, "예전 메모 (등급 없음)", "조사 전", "보관")
 
@@ -149,15 +151,19 @@ def techchecks(conn: psycopg.Connection, company_ids) -> dict[int, dict]:
         return {}
     out: dict[int, dict] = {}
     for r in _cur(conn).execute(
-            """SELECT c.id, c.data->'techcheck' AS result, e.status AS state, r.id AS run_id, r.action AS run_action
+            """SELECT c.id, c.data->'techcheck' AS result, e.status AS state, e.cancelled, r.id AS run_id,
+                      r.action AS run_action
                FROM companies c
-               LEFT JOIN LATERAL (SELECT id, status FROM events WHERE kind = 'techcheck' AND company_id = c.id
+               LEFT JOIN LATERAL (SELECT id, status, data->>'cancelled' AS cancelled FROM events
+                                  WHERE kind = 'techcheck' AND company_id = c.id
                                   ORDER BY id DESC LIMIT 1) e ON true
                LEFT JOIN LATERAL (SELECT id, action FROM agent_runs WHERE event_id = e.id
                                   ORDER BY id DESC LIMIT 1) r ON true
                WHERE c.id = ANY(%s) AND (c.data ? 'techcheck' OR e.id IS NOT NULL)""", (ids,)):
         res = r["result"]
+        und = (res or {}).get("undecided")   # 판단 불가의 종류 (2026-12-14, 그 전 결과에는 없다)
         out[r["id"]] = {**r, "verdict": judge.techcheck_verdict(res),
+                        "undecided": und if und in schemas.TECH_UNDECIDED else None,
                         "run_id": (res or {}).get("run_id") or r["run_id"]}
     return out
 
