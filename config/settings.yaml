@@ -33,6 +33,11 @@ sources:
 collect_often:               # 회차(06:00) 사이에 수집만 더 하는 소스 (DESIGN §4 "자주 받는 소스", 2026-12-14). collect --often
   sources: [prtimes-rss, pandaily]   # 피드 창(최근 200건·20건)이 하루 글 수보다 작다. Mac mini launchd가 02·10·14·18·22시에 돌린다
 
+schedule:                    # idea-radar scheduler (DESIGN §9, 2026-12-16). Docker·launchd(make install-launchd)에서 쓴다
+  tz: Asia/Seoul
+  cycle_at: "06:00"          # 매일 회차 (수집 → 배치 → … → 에이전트 이벤트 → 작업 지시서)
+  collect_often_hours: [2, 10, 14, 18, 22]   # 회차 사이 수집 (collect_often.sources만, LLM 비용 없음). 빈 목록이면 안 한다
+
 enrich_body:                 # A단계 전 원문 보강 (Go 레이더 llm.enrich_body). LLM 호출은 늘지 않는다
   enabled: true
   min_chars: 400             # 요약·본문이 이보다 짧은 피드 기사(rss·뉴스 사이트맵, scope=full)만 원문을 한 번 읽는다

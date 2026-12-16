@@ -21,6 +21,8 @@ KNOWN_SECRETS = (
     "LANGSMITH_API_KEY",
     "KIPRIS_SERVICE_KEY",
     "OPENALEX_API_KEY",
+    "TELEGRAM_BOT_TOKEN",   # 2026-12-16: 텔레그램 키도 환경 변수로 받는다 (Docker)
+    "TELEGRAM_CHAT_ID",
 )
 
 

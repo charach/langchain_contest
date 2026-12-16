@@ -451,6 +451,20 @@ def cmd_cycle(settings: config.Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scheduler(settings: config.Settings, args: argparse.Namespace) -> int:
+    """settings.yaml schedule의 시각에 회차(cycle)와 회차 사이 수집(collect --often)을 돌린다 (DESIGN §9).
+    launchd·cron 없이 Docker 등에서 상시 돌릴 때 쓴다. 멈출 때까지 돈다."""
+    import logging
+
+    from . import schedule
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    try:
+        schedule.run_forever(settings.raw.get("schedule"), run_now=args.run_now)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def cmd_export_runs(settings: config.Settings, args: argparse.Namespace) -> int:
     from . import records
     out = Path(args.out) if args.out else config.ROOT / "data" / "runs" / "runs.json"
@@ -546,6 +560,7 @@ COMMANDS = {
     "digest": (cmd_digest, "주간 소식(새 아이디어) 글을 보인다. --send면 텔레그램으로 보낸다"),
     "telegram-chat-id": (cmd_telegram_chat_id, "봇에게 말을 건 채팅의 id를 보인다 (TELEGRAM_CHAT_ID 찾기)"),
     "serve": (cmd_serve, "웹 화면을 띄운다 (카드·내 아이디어·승인 대기·기록·프로필)"),
+    "scheduler": (cmd_scheduler, "정해 둔 시각(settings.yaml schedule)에 회차와 회차 사이 수집을 돌린다 (멈출 때까지)"),
     "export-runs": (cmd_export_runs, "실행 기록 JSON (DB 기록 + LangSmith trace 사본, 기사 원문 없이)"),
     "export-examples": (cmd_export_examples, "공개용 예제 장부(examples/ledger.json)를 만든다 (기사 원문 없이)"),
     "load-examples": (cmd_load_examples, "예제 장부를 빈 DB에 넣는다"),
@@ -618,6 +633,8 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("decision", choices=["approve", "edit", "reject"])
             p.add_argument("--message", help="거절 사유")
             p.add_argument("--args-file", help="edit: 고친 도구 인자 JSON 파일")
+        if name == "scheduler":
+            p.add_argument("--run-now", action="store_true", help="시작하자마자 회차를 한 번 돌린다")
         if name == "serve":
             p.add_argument("--host", help="기본: settings.yaml web.host")
             p.add_argument("--port", type=int, help="기본: settings.yaml web.port")

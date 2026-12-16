@@ -1,4 +1,23 @@
-# 심사·재현용: postgres:18 + 앱. ANTHROPIC_API_KEY를 담은 secrets.env 경로를 IDEA_RADAR_SECRETS_FILE로 준다.
+# 아이디어 레이더: postgres:18 + 웹 화면(app) + 매일 회차(scheduler). README "빠른 시작", docs/DEPLOY.md.
+# 키는 레포 루트의 .env에 둔다 (cp config/secrets.example.env .env). docker compose가 .env를 읽어 아래 ${...}를 채운다.
+# 키 파일을 따로 쓰려면 IDEA_RADAR_SECRETS_FILE=<경로>를 주면 된다 (환경 변수가 키 파일보다 먼저다).
+x-app: &app
+  build: .
+  environment:
+    IDEA_RADAR_DSN: postgresql://radar:radar@db:5432/idea_radar
+    IDEA_RADAR_SECRETS_FILE: /run/secrets.env
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+    KIPRIS_SERVICE_KEY: ${KIPRIS_SERVICE_KEY:-}
+    OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+    TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    TZ: Asia/Seoul
+  volumes:
+    - ${IDEA_RADAR_SECRETS_FILE:-./config/no-secrets.env}:/run/secrets.env:ro
+    - ./data:/app/data
+  restart: unless-stopped
+
 services:
   db:
     image: postgres:18
@@ -12,20 +31,26 @@ services:
       retries: 30
     volumes:
       - pgdata:/var/lib/postgresql
+    restart: unless-stopped
+
+  # 웹 화면 (http://localhost:8000). 텔레그램 키가 있으면 봇 받기와 월요일 09:00 주간 소식도 한다. 시작할 때 마이그레이션
   app:
-    build: .
+    <<: *app
     depends_on:
       db: {condition: service_healthy}
-    environment:
-      IDEA_RADAR_DSN: postgresql://radar:radar@db:5432/idea_radar
-      IDEA_RADAR_SECRETS_FILE: /run/secrets.env
-      # 키는 환경 변수로 줘도 된다 (키 파일보다 먼저). 비어 있으면 무시한다
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
-    volumes:
-      - ${IDEA_RADAR_SECRETS_FILE:-./config/no-secrets.env}:/run/secrets.env:ro
-      - ./data:/app/data
     ports:
-      - "8000:8000"
+      - "${IDEA_RADAR_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)"]
+      interval: 10s
+      retries: 30
+
+  # 매일 06:00 회차와 회차 사이 수집 (settings.yaml schedule). app이 마이그레이션을 끝낸 뒤 뜬다
+  scheduler:
+    <<: *app
+    command: ["idea-radar", "scheduler"]
+    depends_on:
+      app: {condition: service_healthy}
+
 volumes:
   pgdata:

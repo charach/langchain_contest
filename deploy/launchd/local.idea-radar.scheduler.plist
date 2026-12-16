@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 아이디어 레이더 매일 회차와 회차 사이 수집 (settings.yaml schedule). scripts/install-launchd.sh가 __ROOT__·__PATH__·__HOST__를 채워 ~/Library/LaunchAgents에 넣는다 -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.idea-radar.scheduler</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__ROOT__/.venv/bin/idea-radar</string>
+    <string>scheduler</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__ROOT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__PATH__</string>
+    <key>TZ</key>
+    <string>Asia/Seoul</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__ROOT__/data/logs/scheduler.log</string>
+  <key>StandardErrorPath</key>
+  <string>__ROOT__/data/logs/scheduler.log</string>
+</dict>
+</plist>
