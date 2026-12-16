@@ -130,3 +130,7 @@ Python 3.12 + uv, PostgreSQL 18, Deep Agents(LangGraph), Claude API(Message Batc
 - [docs/SERVICE.md](docs/SERVICE.md): 무엇을 왜 만드나, 지금 상태, 평가 결과
 - [docs/EXPLAINER.html](docs/EXPLAINER.html): 다른 개발자를 위한 그림 설명
 - [docs/CONTEST.md](docs/CONTEST.md) · [docs/PLAN.md](docs/PLAN.md): 대회 요건, 결정·일정
+
+## 라이선스
+
+코드는 [MIT](LICENSE). 예제 장부([examples/ledger.json](examples/ledger.json))의 기사 제목·링크·짧은 인용은 각 매체의 것이고, 원문은 넣지 않았다. 수집은 [config/sources.csv](config/sources.csv)에 근거를 적은 허가 소스만 하고, 각 매체의 이용약관을 따른다.

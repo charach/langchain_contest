@@ -3,6 +3,8 @@ name = "idea-radar"
 version = "0.1.0"
 description = "갓 투자받은 해외 스타트업에서 내 창업 아이템을 찾아 주는 개인 에이전트"
 requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
 # 의존성은 docs/PLAN.md §2 "의존성 목록"만 쓴다. 버전은 고정한다.
 dependencies = [
     # 에이전트
