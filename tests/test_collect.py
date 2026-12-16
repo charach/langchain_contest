@@ -112,6 +112,38 @@ def items(conn) -> dict[str, tuple]:
     return {r[0]: r[1:] for r in rows}
 
 
+HN = {"hits": [
+    {"objectID": "101", "title": "Launch HN: FlowDesk (YC F26) \u2013 Invoices for plumbers", "url": "https://flowdesk.example",
+     "created_at": (NOW - timedelta(days=3)).isoformat(), "author": "someone",
+     "story_text": "Hi, we built <a href=\"https://flowdesk.example\">FlowDesk</a>.<p>It writes invoices for plumbers."},
+    {"objectID": "102", "title": "Launch HN posts are getting longer", "created_at": NOW.isoformat(), "story_text": ""},
+]}
+
+
+def test_hn_launch(conn):
+    import json
+
+    def h(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        assert req.url.host == "hn.algolia.com"   # news.ycombinator.com은 열지 않는다 (원문 보강도)
+        return httpx.Response(200, text=json.dumps(HN))
+    rows = [row("hn", fetch_type="crawl", signal="launch", country="GLOBAL", adapter="hn_search")]
+    opts = {"hn": {"url": "https://hn.algolia.com/api/v1/search_by_date?tags=launch_hn", "title_re": r"^Launch HN:.*\(YC",
+                   "detail_re": r"\(YC ([A-Z]+\d+)\)", "detail_prefix": "Y Combinator "}}
+    settings = Settings(raw=RAW, secrets={})
+    for _ in range(2):   # 두 번째 수집은 같은 글을 다시 넣지 않는다
+        with Egress(settings, transport=httpx.MockTransport(h), sleep=lambda s: None) as eg:
+            run_collect(conn, settings, eg, now=NOW, csv_rows=rows, adapters=opts)
+    it = items(conn)
+    status, _, _, _, signal, data = it.pop("https://news.ycombinator.com/item?id=101")
+    assert status == "new" and signal == "launch"   # 투자 낱말이 없어도 A단계로 간다
+    assert data["signal_detail"] == "Y Combinator F26" and "writes invoices" in data["body"]
+    assert data["event_at"].startswith((NOW - timedelta(days=3)).date().isoformat())
+    assert "someone" not in str(data)
+    assert not it   # 회사 출시 글이 아닌 것은 담지 않는다
+
+
 def test_collect_cycle(conn):
     rep = collect(conn)
     by = {s.source_id: s for s in rep.sources}

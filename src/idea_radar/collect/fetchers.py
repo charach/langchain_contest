@@ -3,12 +3,15 @@
 - rss: 피드(조건부 GET). 본문은 피드가 주는 content:encoded만 쓴다 (원문 보강은 cycle.enrich_bodies).
 - crawl + news_sitemap: Google 뉴스 사이트맵 (제목·게시일·URL만).
 - crawl + annual_winners_page: 연도별 결과 페이지를 월 1회 보고, 글이 바뀌면 페이지 글을 항목 1건으로 (수상 기업 추출은 LLM).
+- crawl + hn_search: Hacker News 검색 API(JSON). Launch HN 글의 제목·본문·기수 (2026-12-16).
 소스·옵션은 config/sources.csv와 config/adapters.yaml로만 정한다. 바깥 요청은 egress로만 한다.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -18,7 +21,7 @@ from typing import Any, Callable
 import feedparser
 
 from ..egress import Egress
-from ..normalize import truncate
+from ..normalize import collapse, truncate
 from .text import page_text, strip_html
 
 KST = timezone(timedelta(hours=9))
@@ -268,12 +271,44 @@ def fetch_annual(eg: Egress, src: Source) -> FetchResult:
     return res
 
 
+# ── hn_search (Hacker News 검색 API: Launch HN 같은 회사 출시 글) ──
+
+def fetch_hn_search(eg: Egress, src: Source) -> FetchResult:
+    """공개 검색 API(JSON) 한 번으로 글 목록과 본문을 받는다. 댓글과 글쓴이는 담지 않는다."""
+    url = src.options.get("url")
+    if not url:
+        raise SkipSource("adapters.yaml url 없음")
+    title_re = re.compile(src.options.get("title_re") or ".")
+    detail_re = re.compile(src.options["detail_re"]) if src.options.get("detail_re") else None
+    resp = eg.get(url, crawl=True)
+    res = FetchResult(http_status=resp.status, requests=1)
+    try:
+        hits = json.loads(resp.text)["hits"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ParseError(f"검색 결과 JSON이 아님: {e}") from e
+    for h in hits:
+        title = collapse(h.get("title") or "")
+        if not h.get("objectID") or not title_re.search(title):
+            continue
+        body = strip_html(h.get("story_text") or "")
+        if h.get("url"):
+            body = f"{body}\nLink: {h['url']}".strip()
+        m = detail_re.search(title) if detail_re else None
+        res.items.append(Item(
+            url=f"https://news.ycombinator.com/item?id={h['objectID']}", external_id=str(h["objectID"]), title=title,
+            summary=truncate(body, SUMMARY_MAX), body=truncate(body, BODY_MAX),
+            published_at=parse_time(h.get("created_at")),
+            signal_detail=(src.options.get("detail_prefix") or "") + m.group(1) if m else ""))
+    return res
+
+
 # ── 등록부 ──
 
 FETCH_TYPES: dict[str, Callable[[Egress, Source], FetchResult]] = {"rss": fetch_rss}
 ADAPTERS: dict[str, Callable[[Egress, Source], FetchResult]] = {
     "news_sitemap": fetch_news_sitemap,
     "annual_winners_page": fetch_annual,
+    "hn_search": fetch_hn_search,
 }
 
 

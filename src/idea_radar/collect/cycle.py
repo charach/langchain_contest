@@ -113,7 +113,7 @@ def insert_item(conn: psycopg.Connection, row: dict[str, str], it: Item, now: da
     """항목 1건을 new로 넣는다. 이미 있으면(같은 url_hash, 같은 소스·external_id) None."""
     event = now
     # 뉴스는 게시일, 목록·수상작처럼 날짜가 없거나 늦게 발표되는 항목은 처음 본 날
-    if it.published_at and not (row["fetch_type"] == "crawl" and row["signal"] != "funding_news"):
+    if it.published_at and not (row["fetch_type"] == "crawl" and row["signal"] not in ("funding_news", "launch")):
         event = it.published_at
     if event > now + timedelta(days=1):
         event = now  # 미래 날짜는 처음 본 날로

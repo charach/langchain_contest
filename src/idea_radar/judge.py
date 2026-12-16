@@ -821,7 +821,7 @@ def judge_mention(m: dict, *, signal: str, title: str, text: str, is_funding_eve
         # 7. 실제로 수상하지 않았다
         if m.get("is_winner") is not True:
             return DISCARDED, "not_winner"
-    # 8. 그 밖
+    # 8. 그 밖 (launch: 회사가 직접 쓴 출시 글이라 투자·수상 정보를 요구하지 않는다)
     return KEPT, None
 
 

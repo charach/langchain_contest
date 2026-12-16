@@ -181,6 +181,12 @@ technode:   # TechNode (CN) — 2026-11-05 RSS가 5MB를 넘어 뉴스 사이트
 yc-companies:   # Y Combinator Companies (adapter: yc_companies, tier 1)
   {}
 
+hn-launch:   # Launch HN (adapter: hn_search) — YC 회사가 Hacker News에 쓴 출시 글. 요청 1번에 최근 글과 본문이 온다 (2026-12-16)
+  url: "https://hn.algolia.com/api/v1/search_by_date?tags=launch_hn&hitsPerPage=20"
+  title_re: "^Launch HN:.*\\(YC [A-Z]+\\d+\\)"
+  detail_re: "\\(YC ([A-Z]+\\d+)\\)"
+  detail_prefix: "Y Combinator "
+
 yc-launches:   # Y Combinator Launches (adapter: yc_launches, tier 1)
   {}
 

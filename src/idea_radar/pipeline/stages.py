@@ -26,7 +26,10 @@ from ..config import Settings
 from . import schemas
 from .llm import Req, Result, annual_system, fill, load_prompt
 
-STAGE_A_SIGNALS = ("funding_news", "pitch_winner")
+STAGE_A_SIGNALS = ("funding_news", "pitch_winner", "launch")
+# 출시 글에만 붙는 안내. A단계 시스템 프롬프트는 투자 기사 기준이라 그대로면 회사를 비워 두는 일이 있다 (2026-12-16 시험: 6건 중 3건)
+LAUNCH_NOTE = ("launch (회사가 직접 쓴 출시 글. 투자 사실이 없어도 글을 쓴 회사 1곳을 mentions에 넣고, "
+               "evidence_quote는 title을 그대로 복사한다)")
 ARTICLES = 3              # C·B단계에 넣는 최근 보존 기사 수
 ARTICLE_CHARS = 1500      # 기사 한 건 본문 최대 글자 (C·B)
 A_TEXT_CHARS = 20000      # A단계 원문 최대 글자
@@ -118,7 +121,7 @@ def build_a(conn: psycopg.Connection, settings: Settings, limit: int) -> Work:
                               cfg.get("effort")))
         else:
             user = fill(pa.user, {
-                "signal": it["signal"], "source_name": src_name,
+                "signal": LAUNCH_NOTE if it["signal"] == "launch" else it["signal"], "source_name": src_name,
                 "source_country": d.get("country") or src.get("country") or "",
                 "signal_detail": d.get("signal_detail") or "", "title": it["title"],
                 "published_at": it["published_at"].date().isoformat() if it["published_at"] else "",

@@ -301,9 +301,10 @@ Go 레이더에서 검증된 규칙을 그대로 옮긴다. 세부 근거는 `..
 
 ### 소스
 - 소스 목록과 옵션은 설정 파일(`config/sources.csv`, `config/adapters.yaml`)에 둔다. 소스를 추가하거나 빼는 데 코드 수정이 필요하면 안 된다.
-- **수집 허가 기준(아래)을 통과한 23곳**만 쓴다 (12-13부터 켜 둔 것은 22곳) (2026-12-10 확인). Go 레이더가 요청하던 34곳 중 17곳이 남았고, 빈 곳(미국·독일·일본)을 채우려고 후보 22곳을 확인해 6곳을 더했다.
+- **수집 허가 기준(아래)을 통과한 23곳**만 쓴다 (12-13부터 켜 둔 것은 22곳, 12-16부터 Launch HN을 더해 23곳) (2026-12-10 확인). Go 레이더가 요청하던 34곳 중 17곳이 남았고, 빈 곳(미국·독일·일본)을 채우려고 후보 22곳을 확인해 6곳을 더했다.
   - 해외 투자 뉴스 15곳: 일본 BRIDGE·Coral Capital·PR TIMES(공식 RSS), 중국 TechNode·Pandaily, 싱가포르 e27·Vulcan Post, 미국 AlleyWatch·SiliconANGLE, 독일·오스트리아 Trending Topics·Munich Startup, 프랑스 Maddyness, 네덜란드 Silicon Canals, 중동 Wamda, 중남미 LatamList
   - 피칭 대회 4곳(Startup World Cup, Hult Prize, Sushi Tech Tokyo, IVS LAUNCHPAD), 한국 비교 인덱스 3곳(플래텀, 벤처스퀘어, 스타트업레시피)
+  - **Launch HN (YC)** (2026-12-16 사용자 요청으로 추가): YC 회사가 Hacker News에 직접 쓰는 출시 글을 공개 검색 API(`hn.algolia.com/api`, 한도 IP당 시간 1만 회) 요청 1번으로 받는다 (어댑터 `hn_search`). YC 사이트와 `news.ycombinator.com`은 약관이 로봇·스크래핑을 금지해 열지 않고 링크로만 남긴다. 댓글과 글쓴이는 담지 않는다. 신호는 `launch`이고, 투자·수상 정보를 요구하지 않는 것만 빼면 판정 규칙은 같다 (대기업 사전·단계 상한·이름과 인용 대조). 12-13의 "신규 런칭 뉴스는 범위 밖"에서 이 소스 하나만 예외다.
   - 해커톤(lablab)은 2026-12-13 사용자 결정으로 껐다: 갓 태동한 **회사**를 보려는 것인데 해커톤 작품은 회사가 아닌 경우가 많다. 해커톤 소스 6곳(lablab·Devpost·Devfolio·ETHGlobal·DoraHacks·Mashup Awards)의 목록·어댑터 설정·lablab 수집기·대회 규모 기준·프로젝트 단위 회사 묶기는 지웠다. 신규 런칭 뉴스 소스는 이번 대회 범위 밖이다 (SERVICE §8).
   - 빠진 곳과 이유는 `config/sources.csv`의 `permission_note`에 있다. 인도·영국·이스라엘은 허가한 소스를 찾지 못했다.
 - **유료 소스, SNS, Reddit, 검색어 트렌드는 넣지 않는다.**
@@ -369,7 +370,7 @@ companies: kept → C단계 추천 ─┬─ 추천·혁신 → B단계 → expl
 | 4b | 회사 유형이 대기업·상장사·투자사·공공기관이다 | `not_startup` |
 | 4c | 라운드가 시리즈 A보다 뒤이거나, 금액이 $20M을 넘거나, 인수다 (2026-12-13 낮춤, 전에는 시리즈 B·$50M) | `too_late_stage` |
 | 4d | 받지 않는 신호다 (`exclude_signals`. 해커톤 수집은 지웠고, 예전에 들어온 해커톤 언급을 정리하려고 `hackathon_winner`를 둔다) | `signal_off` |
-| 5–7 | 투자 사건이 아니다 / 투자 정보가 모두 없다 / 실제로 수상하지 않았다 | 각 사유 |
+| 5–7 | 투자 사건이 아니다 / 투자 정보가 모두 없다 / 실제로 수상하지 않았다 (출시 글 `launch`에는 적용하지 않는다) | 각 사유 |
 | 8 | 그 밖 | `kept` |
 
 - 4c·4d는 설정(`config/exclude.yaml`)만 보는 규칙이다. 설정을 바꾸면 `idea-radar rejudge`로 이미 남긴 언급에도 다시 적용한다 (LLM 없음, 이전 판정은 `mentions.data.rejudged`에 남기고, 남은 언급이 없어진 회사의 대기 중 탐색 이벤트는 끝낸다).

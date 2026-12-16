@@ -52,6 +52,10 @@ def test_judge_mention_rules():
     assert j({"round": None, "amount": None}) == ("discarded", "no_funding_detail")
     assert j({"is_winner": False}, signal="pitch_winner") == ("discarded", "not_winner")
     assert j({"is_winner": True}, signal="pitch_winner") == ("kept", None)
+    # 출시 글(launch)은 투자·수상 정보가 없어도 남긴다. 나머지 규칙은 같다
+    assert j({"round": None, "amount": None}, signal="launch", funding=False) == ("kept", None)
+    assert j({"round": "series_c"}, signal="launch", funding=False) == ("discarded", "too_late_stage")
+    assert j({"evidence_quote": "Lumora launched on Mars"}, signal="launch", funding=False)[1] == "evidence_mismatch"
     assert judge.to_usd(1.7e8, "JPY") == pytest.approx(1.7e8 * 0.0066)
 
 
