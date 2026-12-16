@@ -165,7 +165,9 @@ def _predict_runs(inf, run_id: int) -> dict:
         props = c.execute("SELECT kind, data->'args' FROM agent_actions WHERE run_id = %s AND "
                           "coalesce(data->'auto_decision'->>'type', 'approve') = 'approve' ORDER BY id",
                           (run_id,)).fetchall()
+    output = data.get("output") or {}
     return {"action": action, "run_id": run_id, "proposal": props[-1][1] if props else None,
+            "reason": output.get("reason"), "card_kind": output.get("card_kind"),
             "cost_usd": sum(i.get("cost_usd", 0) for i in data.get("invocations") or []),
             "judge": data.get("judge")}
 
@@ -256,6 +258,8 @@ def run(settings: config.Settings, kind: str, limit: int | None = None) -> dict:
     common = dict(data=None, evaluators=[correct], summary_evaluators=[precision_recall_for(kind)],
                   experiment_prefix=f"{kind}", client=client, upload_runs=traced)
     with eval_settings(settings) as es, _charged(main_dsn, es, len(rows), task, f"평가 {kind} {len(rows)}건"):
+        if kind == "explore":
+            scrub_history(es.dsn, [int(r["company_id"]) for r in rows])
         common["data"] = dataset_or_examples(kind, rows, client)
         if kind == "overlap":
             res = evaluate(watch_target(es), metadata={"model": es["watch"]["model"]}, **common)
@@ -265,7 +269,46 @@ def run(settings: config.Settings, kind: str, limit: int | None = None) -> dict:
                                **common)
         summary = _summarize(res, kind)
     summary["experiment"] = getattr(res, "experiment_name", None) if traced else None
+    if kind == "explore":
+        summary["rows_file"] = str(_save_rows(res, summary))
     return summary
+
+
+def scrub_history(dsn: str, company_ids: list[int]) -> int:
+    """평가용 사본에서만: 라벨 회사의 예전 탐색 실행을 지운다 (2026-12-16). 12-13에 라벨 회사를 탐색하고 [카드로 강제]해
+    두어서, 그대로 두면 get_history의 이전 카드·침묵에 정답이 보인다. 딸린 제안·웹 근거·반응과 회사 기술 조사 이벤트도 지운다.
+    원본 DB에는 쓰지 않는다 (eval_settings가 준 사본의 dsn만 받는다). 지운 실행 수."""
+    if not dsn or "_eval" not in (conninfo_to_dict(dsn).get("dbname") or ""):
+        raise ValueError("scrub_history는 평가용 사본(<db>_eval)에만 쓴다")
+    with psycopg.connect(dsn) as c, c.transaction():
+        runs = [r for (r,) in c.execute(
+            "SELECT r.id FROM agent_runs r JOIN events e ON e.id = r.event_id "
+            "WHERE e.company_id = ANY(%s) AND e.kind IN ('explore', 'techcheck')", (company_ids,))]
+        c.execute("DELETE FROM decisions WHERE target = 'card' AND target_id = ANY(%s)", (runs,))
+        c.execute("DELETE FROM agent_actions WHERE run_id = ANY(%s)", (runs,))
+        c.execute("DELETE FROM web_evidence WHERE run_id = ANY(%s)", (runs,))
+        c.execute("DELETE FROM agent_runs WHERE id = ANY(%s)", (runs,))
+        c.execute("DELETE FROM events WHERE company_id = ANY(%s) AND kind IN ('explore', 'techcheck')", (company_ids,))
+        c.execute("UPDATE companies SET data = data - 'techcheck' WHERE id = ANY(%s)", (company_ids,))
+    return len(runs)
+
+
+def _save_rows(res, summary: dict) -> Path:
+    """건별 결과 (설명서·오답 살피기용). 기사 원문은 넣지 않는다."""
+    from datetime import datetime
+    out = []
+    for r in res:
+        o, ex = r["run"].outputs or {}, r["example"]
+        prop = o.get("proposal") or {}
+        out.append({"company_id": ex.inputs.get("company_id"), "name": ex.inputs.get("name"),
+                    "label": (ex.outputs or {}).get("label"), "prediction": o.get("prediction"), "action": o.get("action"),
+                    "card_kind": prop.get("card_kind") or o.get("card_kind"),
+                    "reason": prop.get("reason") or o.get("reason"), "run_id": o.get("run_id"),
+                    "cost_usd": o.get("cost_usd")})
+    path = EVAL_DIR / f"explore-result-{datetime.now():%Y%m%d-%H%M}.json"
+    path.write_text(json.dumps({"summary": summary, "rows": out}, ensure_ascii=False, indent=1, default=str),
+                    encoding="utf-8")
+    return path
 
 
 def _summarize(res, kind: str) -> dict:
