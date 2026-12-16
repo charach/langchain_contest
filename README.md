@@ -38,7 +38,7 @@ make up                                 # = docker compose up -d --build : db ·
    ```
 3. 카드함에 카드가 쌓인다. 카드를 보고 [넘기기]·[이미 앎]·[북마크], 떠오른 것은 **내 아이디어 → 직접 등록**. 등록한 아이디어는 다음 회차에 기술 조사를 받는다.
 
-예제 데이터로 먼저 보고 싶으면 빈 DB에서 `make docker-replay`를 돌린다 (회사 185곳 예제 장부로 탐색·기술 조사 시나리오를 실제 API로 실행, 약 $1~2).
+예제 데이터로 먼저 보고 싶으면 빈 DB에서 `make docker-replay`를 돌린다 (회사 185곳 예제 장부로 탐색·기술 조사 시나리오를 실제 API로 실행, 약 $1).
 
 macOS에서 Docker 없이 돌리거나 Linux 서버에 두려면 [docs/DEPLOY.md](docs/DEPLOY.md).
 
@@ -90,7 +90,7 @@ Claude API 사용료가 든다 (Mac mini 실측, 2026-12). 주간 예산 장치�
 | 아이디어 기술 조사 | 약 $0.25 (건너뛰면 약 $0.02) |
 | 작업 지시서 | 약 $0.03 |
 
-새 카드가 하루 몇 장인 평소 운영은 주 $5~15 안팎이다. 예제 재생(`make replay`)은 약 $1~2.
+새 카드가 하루 몇 장인 평소 운영은 주 $5~15 안팎이다. 예제 재생(`make replay`)은 약 $1.
 
 ## 안전장치
 
@@ -104,7 +104,7 @@ Claude API 사용료가 든다 (Mac mini 실측, 2026-12). 주간 예산 장치�
 
 ```sh
 export ANTHROPIC_API_KEY=sk-ant-...    # 또는 .env
-make replay           # 로컬: 새 DB(<db>_replay)에 예제를 넣고 시나리오를 실제 API로 (약 $1~2)
+make replay           # 로컬: 새 DB(<db>_replay)에 예제를 넣고 시나리오를 실제 API로 (약 $1)
 # 또는
 make up && make docker-replay          # 컨테이너 DB에서 같은 시나리오. 끝나면 http://localhost:8000
 ```
