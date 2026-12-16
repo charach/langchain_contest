@@ -27,6 +27,7 @@ def _settings(**tg):
 class FakeApi:
     def __init__(self, updates=None, fail=None):
         self.sent: list[dict] = []
+        self.other: list[tuple[str, dict]] = []
         self.updates = updates or []
         self.fail = fail
         self.calls: list[httpx.Request] = []
@@ -39,6 +40,9 @@ class FakeApi:
         if method == "sendMessage":
             self.sent.append(json.loads(req.content))
             return httpx.Response(200, json={"ok": True, "result": {"message_id": len(self.sent)}})
+        if method in ("answerCallbackQuery", "editMessageReplyMarkup"):
+            self.other.append((method, json.loads(req.content)))
+            return httpx.Response(200, json={"ok": True, "result": True})
         if method == "getUpdates":
             off = int(req.url.params.get("offset", 0))
             return httpx.Response(200, json={"ok": True, "result": [u for u in self.updates if u["update_id"] >= off]})
@@ -168,9 +172,16 @@ def test_digest_one_message_per_company_card(conn):
     assert "[혁신]" in deep and "<b>왜 카드</b> 혁신: 새 공정" in deep and "→" not in deep
     assert "<b>한국 비슷한 곳</b> 찾지 못함" in deep and "기술 조사" not in deep and "한국 차별점" not in deep
     assert all(len(m) <= telegram.MAX_TEXT for m in d["messages"])
+    assert d["buttons"] == [None, 1, 2]
+    conn.execute("INSERT INTO decisions (target, target_id, kind) VALUES ('card', 2, 'bookmark')")
     api = FakeApi()
     telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
     assert len(api.sent) == 3 and all(m["parse_mode"] == "HTML" for m in api.sent)
+    assert "reply_markup" not in api.sent[0]                     # 요약에는 버튼이 없다
+    row = api.sent[1]["reply_markup"]["inline_keyboard"][0]
+    assert [b["text"] for b in row] == ["넘기기", "이미 앎", "북마크"]
+    assert [b["callback_data"] for b in row] == ["react:skip:1", "react:known:1", "react:bookmark:1"]
+    assert [b["text"] for b in api.sent[2]["reply_markup"]["inline_keyboard"][0]][2] == "✓ 북마크"
 
 
 def test_digest_idea_shows_memo_lines(conn):
@@ -266,3 +277,80 @@ def test_digest_resumes_after_partial_send_without_resending(conn):
                                                               "<b>둘</b>\n[내 아이디어] 조사 대기"]
     assert not telegram.digest_due(conn, _settings(), now + timedelta(minutes=2))
     assert not telegram.send_digest(conn, _settings(), _bot(api), CHAT, now + timedelta(minutes=2))["sent"]
+
+
+def _card_run(conn, run_id=7, name="Acme"):
+    conn.execute("INSERT INTO companies (id, name_key, display_name) VALUES (%s, %s, %s)", (run_id, name.lower(), name))
+    conn.execute("INSERT INTO events (id, kind, company_id, status) VALUES (%s, 'explore', %s, 'done')", (run_id, run_id))
+    conn.execute("INSERT INTO agent_runs (id, event_id, action, data) VALUES (%s, %s, 'card', %s)",
+                 (run_id, run_id, Jsonb({"output": {"action": "카드"}})))
+
+
+def _press(uid, data, chat=CHAT, mid=500):
+    return {"update_id": uid, "callback_query": {"id": f"cb{uid}", "data": data,
+                                                 "message": {"message_id": mid, "chat": {"id": chat}}}}
+
+
+def _connect(temp_dsn):
+    @contextmanager
+    def connect():
+        with psycopg.connect(temp_dsn, autocommit=True) as c:
+            yield c
+    return connect
+
+
+def test_buttons_toggle_card_reactions_and_ask_skip_reason(conn, temp_dsn):
+    """카드 반응 버튼 (DESIGN §2 ⑤, 2026-12-16): 웹과 같은 decisions를 켜고 끄고, 넘기기는 이유를 답장으로 받는다."""
+    _card_run(conn)
+    api = FakeApi(updates=[_press(1, "react:bookmark:7"), _press(2, "react:skip:7")])
+    connect, bot = _connect(temp_dsn), _bot(api)
+    assert telegram.poll_once(connect, bot, CHAT, 0, lambda i: None) == 2
+    rows = dict(conn.execute("SELECT kind, data FROM decisions WHERE target = 'card' AND target_id = 7").fetchall())
+    assert set(rows) == {"bookmark", "skip"} and rows["skip"]["via"] == "telegram"
+    answers = [d for m, d in api.other if m == "answerCallbackQuery"]
+    assert [a["text"] for a in answers] == ["북마크 표시함", "넘기기 표시함"]
+    edits = [d for m, d in api.other if m == "editMessageReplyMarkup"]
+    assert edits[-1]["message_id"] == 500 and edits[-1]["chat_id"] == CHAT
+    assert [b["text"] for b in edits[-1]["reply_markup"]["inline_keyboard"][0]] == ["✓ 넘기기", "이미 앎", "✓ 북마크"]
+    # 넘기기를 켜면 이유를 묻는다 (답장 칸이 열리는 질문). 그 질문의 id를 넘기기에 적어 둔다
+    ask = api.sent[-1]
+    assert ask["text"].startswith(telegram.PROMPT_HEAD) and "Acme" in ask["text"] and ask["reply_markup"]["force_reply"]
+    assert rows["skip"]["tg_prompt"] == "1"                       # FakeApi의 message_id
+    # 질문에 답장 → 그 넘기기의 이유. 아이디어로 등록하지 않는다
+    api.updates.append({"update_id": 3, "message": {"chat": {"id": CHAT}, "text": "의료는 관심 밖이다",
+                                                    "reply_to_message": {"message_id": 1, "from": {"is_bot": True},
+                                                                         "text": ask["text"]}}})
+    telegram.poll_once(connect, bot, CHAT, 0, lambda i: None)
+    note = conn.execute("SELECT data->>'note' FROM decisions WHERE kind = 'skip'").fetchone()[0]
+    assert note == "의료는 관심 밖이다" and api.sent[-1]["text"].startswith("넘기는 이유를 적었다")
+    assert conn.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0
+    # 다시 누르면 지운다. 그 뒤 질문에 답장하면 적지 않는다
+    api.updates += [_press(4, "react:skip:7"),
+                    {"update_id": 5, "message": {"chat": {"id": CHAT}, "text": "늦은 이유",
+                                                 "reply_to_message": {"message_id": 1, "from": {"is_bot": True},
+                                                                      "text": ask["text"]}}}]
+    telegram.poll_once(connect, bot, CHAT, 0, lambda i: None)
+    assert conn.execute("SELECT kind FROM decisions").fetchall() == [("bookmark",)]
+    assert api.sent[-1]["text"].startswith("그 카드의 넘기기 표시를 지워서")
+    assert conn.execute("SELECT count(*) FROM ideas").fetchone()[0] == 0
+
+
+def test_buttons_from_other_chat_or_bad_data_change_nothing(conn, temp_dsn):
+    _card_run(conn)
+    api = FakeApi(updates=[_press(1, "react:skip:7", chat=999), _press(2, "react:skip:12345"),
+                           _press(3, "drop table")])
+    telegram.poll_once(_connect(temp_dsn), _bot(api), CHAT, 0, lambda i: None)
+    assert conn.execute("SELECT count(*) FROM decisions").fetchone()[0] == 0
+    answers = [d for m, d in api.other if m == "answerCallbackQuery"]
+    assert [a["callback_query_id"] for a in answers] == ["cb2", "cb3"]   # 다른 채팅에는 답하지 않는다
+    assert all(a["text"] == "알 수 없는 버튼" for a in answers) and not api.sent
+    assert "callback_query" in str(api.calls[0].url.params.get("allowed_updates"))
+
+
+def test_web_react_and_telegram_share_decisions(conn):
+    _card_run(conn)
+    from idea_radar import events
+    assert events.toggle_card_reaction(conn, 7, "skip", note="  너무   큼  ")[0]
+    assert conn.execute("SELECT data->>'note' FROM decisions").fetchone()[0] == "너무 큼"
+    assert events.card_reactions(conn, 7) == {"skip"}
+    assert events.toggle_card_reaction(conn, 7, "skip") == (False, None) and events.card_reactions(conn, 7) == set()

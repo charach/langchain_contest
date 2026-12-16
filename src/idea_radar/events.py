@@ -34,6 +34,49 @@ def register_manual_idea(conn: psycopg.Connection, fields: dict, via: str | None
     return idea_id
 
 
+REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
+NOTE_MAX = 200
+
+
+def _note(text: str | None) -> str | None:
+    return " ".join((text or "").split())[:NOTE_MAX] or None
+
+
+def is_card_run(conn: psycopg.Connection, run_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM agent_runs r JOIN events e ON e.id = r.event_id "
+                        "WHERE r.id = %s AND e.kind = 'explore'", (run_id,)).fetchone() is not None
+
+
+def toggle_card_reaction(conn: psycopg.Connection, run_id: int, kind: str, note: str | None = None,
+                         via: str | None = None) -> tuple[bool, int | None]:
+    """카드 반응(넘기기·이미 앎·북마크)을 켜고 끈다 (웹 카드함·텔레그램 버튼, DESIGN §2 ⑤·⑥). 사람이 쓰는 경로다.
+    (켰는가, 켰으면 decisions.id). 이미 켜져 있으면 지운다."""
+    if kind not in REACTIONS:
+        raise ValueError(kind)
+    with conn.transaction():
+        gone = conn.execute("DELETE FROM decisions WHERE target = 'card' AND target_id = %s AND kind = %s",
+                            (run_id, kind)).rowcount
+        if gone:
+            return False, None
+        data: dict = {"note": _note(note)}
+        if via:
+            data["via"] = via
+        row = conn.execute("INSERT INTO decisions (target, target_id, kind, data) VALUES ('card', %s, %s, %s) "
+                           "ON CONFLICT DO NOTHING RETURNING id", (run_id, kind, Jsonb(data))).fetchone()
+    return True, (row[0] if row else None)
+
+
+def card_reactions(conn: psycopg.Connection, run_id: int) -> set[str]:
+    return {k for (k,) in conn.execute("SELECT kind FROM decisions WHERE target = 'card' AND target_id = %s",
+                                       (run_id,))}
+
+
+def set_decision_note(conn: psycopg.Connection, decision_id: int, note: str) -> bool:
+    """넘기기 이유를 나중에 적는다 (텔레그램 이유 답장). 그 사이 넘기기를 지웠으면 False."""
+    return conn.execute("UPDATE decisions SET data = data || jsonb_build_object('note', %s::text) WHERE id = %s",
+                        (_note(note), decision_id)).rowcount > 0
+
+
 RETIRED_NOTE = "에이전트 초안 아이디어 폐지 (2026-12-13 사용자 결정)"
 
 

@@ -1,8 +1,9 @@
-"""텔레그램 봇 (DESIGN §2 ⑤): 월요일 09:00 주간 소식(새 아이디어)과, 봇에게 보낸 글로 아이디어 등록.
+"""텔레그램 봇 (DESIGN §2 ⑤): 월요일 09:00 주간 소식(새 아이디어)과, 봇에게 보낸 글로 아이디어 등록,
+카드 메시지의 반응 버튼(넘기기·이미 앎·북마크, 2026-12-16)과 넘기기 이유 답장.
 
 - 요청은 egress로만 한다. Bot API는 봇 토큰으로 인증하는 공식 API다 (official_api=True).
 - 토큰은 URL 경로에 들어가므로 오류 메시지·로그에서 가린다 (httpx 요청 로그도 끈다).
-- 받는 쪽은 TELEGRAM_CHAT_ID 하나뿐이다. 다른 채팅의 글은 기록만 하고 버린다.
+- 받는 쪽은 TELEGRAM_CHAT_ID 하나뿐이다. 다른 채팅의 글·버튼은 기록만 하고 버린다.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ API = "https://api.telegram.org"
 MAX_TEXT = 3900            # 텔레그램 한 메시지 4096자, 여유를 둔다
 TITLE_MAX = 80
 MIN_IDEA_CHARS = 6        # 공백 뺀 글자 수가 이보다 적으면 ("하이" 같은 인사) 아이디어로 등록하지 않는다
+PROMPT_HEAD = "넘기는 이유를"   # 넘기기 이유 요청 메시지의 첫머리 (답장이 이 요청에 대한 것인지 알아본다)
+REACT_RE = re.compile(r"react:(skip|known|bookmark):(\d+)")
 HELP = ("아이디어를 보내면 내 아이디어로 등록하고, 다음 회차에 기술 조사를 돌린다 (결과는 웹에서 본다).\n"
         "첫 줄은 제목, 나머지는 문제 설명이다.\n"
         "매주 월요일 오전 9시에 새 카드와 아이디어 조사 결과를 보낸다.")
@@ -86,22 +89,40 @@ class Bot:
             raise TelegramError(self._hide(f"{e}{why}")) from None
 
     def updates(self, offset: int | None, timeout: int) -> list[dict]:
-        params = {"timeout": timeout, "allowed_updates": '["message"]'}
+        params = {"timeout": timeout, "allowed_updates": '["message","callback_query"]'}
         if offset is not None:
             params["offset"] = offset
         return self.call("getUpdates", params) or []
 
-    def send(self, chat_id: int, text: str, html_mode: bool = False) -> int:
+    def send(self, chat_id: int, text: str, html_mode: bool = False, reply_markup: dict | None = None) -> int:
         """긴 글은 줄 단위로 나눠 보낸다. 보낸 메시지 수.
-        html_mode면 parse_mode=HTML (굵게 <b> 등). 글은 부른 쪽이 html.escape 해 둔다."""
-        n = 0
-        for chunk in split(text):
+        html_mode면 parse_mode=HTML (굵게 <b> 등). 글은 부른 쪽이 html.escape 해 둔다.
+        reply_markup(버튼)은 마지막 조각에 단다."""
+        chunks = split(text)
+        for i, chunk in enumerate(chunks):
             post = {"chat_id": chat_id, "text": chunk, "link_preview_options": {"is_disabled": True}}
             if html_mode:
                 post["parse_mode"] = "HTML"
+            if reply_markup and i == len(chunks) - 1:
+                post["reply_markup"] = reply_markup
             self.call("sendMessage", post=post)
-            n += 1
-        return n
+        return len(chunks)
+
+    def answer(self, callback_id: str, text: str = "") -> None:
+        """버튼 누름에 답한다 (누른 쪽 화면의 기다림 표시를 끝내고 짧은 알림을 띄운다)."""
+        self.call("answerCallbackQuery", post={"callback_query_id": callback_id, "text": text})
+
+    def edit_markup(self, chat_id: int, message_id: int, reply_markup: dict) -> None:
+        self.call("editMessageReplyMarkup", post={"chat_id": chat_id, "message_id": message_id,
+                                                  "reply_markup": reply_markup})
+
+    def ask(self, chat_id: int, text: str, placeholder: str = "") -> int:
+        """답장 칸을 바로 여는 질문 메시지 (force_reply). 보낸 메시지의 id."""
+        markup: dict = {"force_reply": True}
+        if placeholder:
+            markup["input_field_placeholder"] = placeholder
+        res = self.call("sendMessage", post={"chat_id": chat_id, "text": text, "reply_markup": markup})
+        return int(res["message_id"])
 
 
 def split(text: str, limit: int = MAX_TEXT) -> list[str]:
@@ -150,6 +171,12 @@ def _unsent(data: dict) -> int:
 
 
 CARD_KINDS = ("사업", "아이디어", "혁신")
+
+
+def keyboard(run_id: int, on: set[str] | frozenset[str] = frozenset()) -> dict:
+    """카드 메시지 아래 반응 버튼 (웹 카드함의 버튼과 같다). 켜진 것에 ✓."""
+    return {"inline_keyboard": [[{"text": ("✓ " if k in on else "") + label, "callback_data": f"react:{k}:{run_id}"}
+                                 for k, label in events.REACTIONS.items()]]}
 
 
 def _e(text: Any) -> str:
@@ -287,7 +314,7 @@ def _idea_message(idea: dict, base: str) -> str:
 def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     """지난 소식 이후(없으면 7일)의 카드와 새 아이디어. 요약 1통 + 회사(카드)마다 1통 + 카드 없는 아이디어마다 1통.
     카드는 웹 카드함과 같은 기준이다 (넘기기·이미 앎으로 치운 카드는 빠진다).
-    {"messages": [HTML 글], "text": 평문 미리보기, "idea_ids", "since"}."""
+    {"messages": [HTML 글], "buttons": [카드 실행 id 또는 None], "text": 평문 미리보기, "idea_ids", "since"}."""
     from .web import data as webdata
 
     last = conn.execute("SELECT max(sent_at) FROM digests").fetchone()[0]
@@ -323,8 +350,11 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     messages = ["\n".join(head)]
     messages += [_card_message(c, companies.get(c["company_id"]) or {}, ideas.get(c["idea_id"]), base,
                                tcs.get(c["company_id"])) for c in cards]
-    messages += [_idea_message(i, base) for i in new_ideas if i["run_id"] not in run_ids]
-    return {"messages": messages, "text": "\n\n────────\n\n".join(_plain(m) for m in messages),
+    loose = [_idea_message(i, base) for i in new_ideas if i["run_id"] not in run_ids]
+    messages += loose
+    # 메시지마다 버튼을 달 카드의 실행 id (요약·아이디어 메시지는 None)
+    buttons = [None] + [c["run_id"] for c in cards] + [None] * len(loose)
+    return {"messages": messages, "buttons": buttons, "text": "\n\n────────\n\n".join(_plain(m) for m in messages),
             "idea_ids": [i["id"] for i in new_ideas], "since": since}
 
 
@@ -339,11 +369,12 @@ def send_digest(conn: psycopg.Connection, settings: Settings, bot: Bot, chat_id:
         with conn.transaction():
             claimed = conn.execute(
                 "INSERT INTO digests (week, data) VALUES (%s, %s) ON CONFLICT (week) DO NOTHING RETURNING id",
-                (week, Jsonb({"idea_ids": d["idea_ids"], "text": d["text"], "messages": d["messages"], "sent": 0}))
+                (week, Jsonb({"idea_ids": d["idea_ids"], "text": d["text"], "messages": d["messages"],
+                              "buttons": d["buttons"], "sent": 0}))
             ).fetchone()
         if not claimed:
             return {**d, "sent": False}
-        data = {"messages": d["messages"], "sent": 0}
+        data = {"messages": d["messages"], "buttons": d["buttons"], "sent": 0}
     else:
         data = row[0]
         d = {"messages": data.get("messages") or [], "text": data.get("text", ""),
@@ -351,8 +382,11 @@ def send_digest(conn: psycopg.Connection, settings: Settings, bot: Bot, chat_id:
         if _unsent(data) <= 0:
             return {**d, "sent": False}
     msgs = data["messages"]
+    btns = data.get("buttons") or []    # 2026-12-16 전 기록에는 없다 (버튼 없이 보낸다)
     for k in range(int(data.get("sent", 0)), len(msgs)):
-        bot.send(chat_id, msgs[k], html_mode=True)
+        run_id = btns[k] if k < len(btns) else None
+        markup = keyboard(run_id, events.card_reactions(conn, run_id)) if run_id else None
+        bot.send(chat_id, msgs[k], html_mode=True, reply_markup=markup)
         with conn.transaction():
             conn.execute("UPDATE digests SET data = jsonb_set(data, '{sent}', to_jsonb(%s::int)) WHERE week = %s",
                          (k + 1, week))
@@ -374,35 +408,73 @@ def register_idea(conn: psycopg.Connection, text: str) -> int:
     return events.register_manual_idea(conn, idea_fields(text), via="telegram")
 
 
-def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int,
-                  base_url: str = "") -> tuple[int | None, str | None]:
-    """업데이트 1건을 처리한다. (등록한 idea_id, 답장 글). 이미 처리했거나 다른 채팅이면 (None, None)."""
-    msg = upd.get("message") or {}
+def handle_update(conn: psycopg.Connection, upd: dict, chat_id: int, base_url: str = "") -> dict:
+    """업데이트 1건을 처리한다 (DB만, 보내기는 poll_once가 한다). 이미 처리했거나 다른 채팅이면 빈 dict.
+    돌려주는 것: idea_id(등록한 아이디어), reply(답장 글), answer(버튼 누름 id, 알림 글),
+    edit(버튼을 바꿀 message_id, 새 버튼), ask(넘기기 이유를 물을 decisions.id, 회사 이름)."""
+    cq = upd.get("callback_query")
+    msg = (cq or {}).get("message") or upd.get("message") or {}
     from_chat = (msg.get("chat") or {}).get("id")
-    text = (msg.get("text") or "").strip()
     with conn.transaction():
         fresh = conn.execute("INSERT INTO telegram_updates (update_id, chat_id) VALUES (%s, %s) "
                              "ON CONFLICT DO NOTHING RETURNING update_id", (upd["update_id"], from_chat)).fetchone()
     if not fresh:
-        return None, None
-    note, idea_id, reply = None, None, None
+        return {}
+    out: dict = {}
+    note = None
     if from_chat != chat_id:
         note = "다른 채팅"
-    elif not text:
-        note, reply = "글 아님", "글로 보내 주면 아이디어로 등록한다.\n\n" + HELP
-    elif text.startswith("/"):
-        note, reply = "명령", HELP
-    elif len("".join(text.split())) < MIN_IDEA_CHARS:
-        note, reply = "짧은 글", "아이디어로 보기엔 짧아서 등록하지 않았다.\n\n" + HELP
+    elif cq:
+        note = "버튼"
+        out = _handle_button(conn, cq, msg)
     else:
-        idea_id = register_idea(conn, text)
-        # 등록 확인 + 링크만 보낸다 (2026-12-13: 분석 줄글 답장을 지웠다). 기술 조사는 다음 회차에 돈다
-        reply = f"등록함: {idea_fields(text)['title']}\n기술 조사 대기에 넣었다. 결과는 웹에서 본다."
-        if base_url:
-            reply += f"\n{base_url.rstrip('/')}/ideas/{idea_id}"
+        note, out = _handle_message(conn, msg, base_url)
     conn.execute("UPDATE telegram_updates SET idea_id = %s, data = %s WHERE update_id = %s",
-                 (idea_id, Jsonb({"note": note} if note else {}), upd["update_id"]))
-    return idea_id, reply
+                 (out.get("idea_id"), Jsonb({"note": note} if note else {}), upd["update_id"]))
+    return out
+
+
+def _handle_button(conn: psycopg.Connection, cq: dict, msg: dict) -> dict:
+    """카드 반응 버튼: 웹 카드함과 같은 decisions를 켜고 끈다. 넘기기를 켜면 이유를 묻는다."""
+    m = REACT_RE.fullmatch(str(cq.get("data") or ""))
+    run_id = int(m.group(2)) if m else None
+    if not m or not events.is_card_run(conn, run_id):
+        return {"answer": (cq["id"], "알 수 없는 버튼")}
+    kind = m.group(1)
+    on, decision_id = events.toggle_card_reaction(conn, run_id, kind, via="telegram")
+    label = events.REACTIONS[kind]
+    out: dict = {"answer": (cq["id"], f"{label} 표시함" if on else f"{label} 표시를 지움"),
+                 "edit": (msg.get("message_id"), keyboard(run_id, events.card_reactions(conn, run_id)))}
+    if kind == "skip" and on and decision_id:
+        name = conn.execute("SELECT c.display_name FROM agent_runs r JOIN events e ON e.id = r.event_id "
+                            "LEFT JOIN companies c ON c.id = e.company_id WHERE r.id = %s", (run_id,)).fetchone()
+        out["ask"] = (decision_id, (name[0] if name else None) or f"카드 {run_id}")
+    return out
+
+
+def _handle_message(conn: psycopg.Connection, msg: dict, base_url: str) -> tuple[str | None, dict]:
+    text = (msg.get("text") or "").strip()
+    rt = msg.get("reply_to_message") or {}
+    if rt and text:
+        # 넘기기 이유 요청에 단 답장이면 그 넘기기의 이유로 적는다 (아이디어로 등록하지 않는다)
+        row = conn.execute("SELECT id FROM decisions WHERE data->>'tg_prompt' = %s", (str(rt.get("message_id")),)
+                           ).fetchone()
+        if row and events.set_decision_note(conn, row[0], text):
+            return "넘기기 이유", {"reply": "넘기는 이유를 적었다. 다음 취향 정리에 쓴다."}
+        if (rt.get("from") or {}).get("is_bot") and str(rt.get("text") or "").startswith(PROMPT_HEAD):
+            return "넘기기 이유 (넘기기 없음)", {"reply": "그 카드의 넘기기 표시를 지워서 이유를 적지 않았다."}
+    if not text:
+        return "글 아님", {"reply": "글로 보내 주면 아이디어로 등록한다.\n\n" + HELP}
+    if text.startswith("/"):
+        return "명령", {"reply": HELP}
+    if len("".join(text.split())) < MIN_IDEA_CHARS:
+        return "짧은 글", {"reply": "아이디어로 보기엔 짧아서 등록하지 않았다.\n\n" + HELP}
+    idea_id = register_idea(conn, text)
+    # 등록 확인 + 링크만 보낸다 (2026-12-13: 분석 줄글 답장을 지웠다). 기술 조사는 다음 회차에 돈다
+    reply = f"등록함: {idea_fields(text)['title']}\n기술 조사 대기에 넣었다. 결과는 웹에서 본다."
+    if base_url:
+        reply += f"\n{base_url.rstrip('/')}/ideas/{idea_id}"
+    return None, {"idea_id": idea_id, "reply": reply}
 
 
 def next_offset(conn: psycopg.Connection) -> int | None:
@@ -412,19 +484,30 @@ def next_offset(conn: psycopg.Connection) -> int | None:
 
 def poll_once(connect: Callable[[], Any], bot: Bot, chat_id: int, timeout: int,
               on_idea: Callable[[int], None], base_url: str = "") -> int:
-    """getUpdates 1번 → 처리 → 답장. 처리한 업데이트 수. 롱 폴링 동안은 DB 연결을 잡지 않는다.
+    """getUpdates 1번 → 처리 → 답장·버튼 답. 처리한 업데이트 수. 롱 폴링 동안은 DB 연결을 잡지 않는다.
     connect(): DB 연결을 주는 컨텍스트 매니저 (풀의 connection)."""
     with connect() as conn:
         offset = next_offset(conn)
     ups = bot.updates(offset, timeout)
     for u in sorted(ups, key=lambda x: x["update_id"]):
         with connect() as conn:
-            idea_id, reply = handle_update(conn, u, chat_id, base_url)
-        if reply:
-            try:
-                bot.send(chat_id, reply)
-            except TelegramError as e:
-                log.warning("텔레그램 답장 실패: %s", e)
-        if idea_id:
-            on_idea(idea_id)
+            out = handle_update(conn, u, chat_id, base_url)
+        try:
+            if "answer" in out:         # 누른 쪽 기다림 표시부터 끝낸다
+                bot.answer(*out["answer"])
+            if out.get("edit") and out["edit"][0]:
+                bot.edit_markup(chat_id, *out["edit"])
+            if out.get("reply"):
+                bot.send(chat_id, out["reply"])
+            if out.get("ask"):
+                decision_id, name = out["ask"]
+                mid = bot.ask(chat_id, f"{PROMPT_HEAD} 이 메시지에 답장으로 보내면 취향 정리에 쓴다 (안 보내도 된다).\n"
+                                       f"카드: {name}", placeholder="넘기는 이유")
+                with connect() as conn:
+                    conn.execute("UPDATE decisions SET data = data || jsonb_build_object('tg_prompt', %s::text) "
+                                 "WHERE id = %s", (str(mid), decision_id))
+        except TelegramError as e:
+            log.warning("텔레그램 답장 실패: %s", e)
+        if out.get("idea_id"):
+            on_idea(out["idea_id"])
     return len(ups)

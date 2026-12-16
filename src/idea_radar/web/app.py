@@ -44,7 +44,7 @@ KST = ZoneInfo("Asia/Seoul")
 PROFILE_LABELS = {"interests": "관심 분야", "customers": "고객 유형", "not_interested": "관심 없음",
                   "skills": "기술", "directions": "후보 방향",
                   "how_i_build": "만드는 방식"}
-REACTIONS = {"skip": "넘기기", "known": "이미 앎", "bookmark": "북마크"}
+REACTIONS = events.REACTIONS
 DECISIONS = ("approve", "edit", "reject")
 STEPS_CACHE_MAX = 32   # 기억해 두는 실행 수 (판단 단계)
 LIST_PAGE = 40         # 길게 쌓이는 목록의 한 쪽 (카드함·기록·분석 회사). 나머지는 스크롤하면 붙는다
@@ -385,17 +385,9 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
 
         def work():
             with conn() as c:
-                ok = c.execute("SELECT 1 FROM agent_runs r JOIN events e ON e.id = r.event_id "
-                               "WHERE r.id = %s AND e.kind = 'explore'", (run_id,)).fetchone()
-                if not ok:
+                if not events.is_card_run(c, run_id):
                     raise HTTPException(404, "탐색 카드 없음")
-                gone = c.execute("DELETE FROM decisions WHERE target = 'card' AND target_id = %s AND kind = %s",
-                                 (run_id, kind)).rowcount
-                if not gone:
-                    c.execute("INSERT INTO decisions (target, target_id, kind, data) VALUES ('card', %s, %s, %s) "
-                              "ON CONFLICT DO NOTHING",
-                              (run_id, kind, Jsonb({"note": " ".join((form.get("note") or "").split())[:200] or None})))
-                return not gone
+                return events.toggle_card_reaction(c, run_id, kind, form.get("note"))[0]
         added = await run_in_threadpool(work)
         label = REACTIONS[kind]
         return _redirect(safe_next(form.get("next"), f"/?run={run_id}"),
