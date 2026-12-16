@@ -155,6 +155,9 @@ def get_company(conn: psycopg.Connection, company_id: int) -> dict:
     articles = []
     for a in arts:
         m = a["m"] or {}
+        # 피드 요약에 전문이 든 소스(Wamda 등)는 본문을 따로 받지 않는다 (요약이 enrich_body.min_chars보다 길다).
+        # 그때는 요약을 본문 발췌로 보인다. 300자로만 잘라 보이면 에이전트가 "본문이 비었다"며 보류했다 (2026-12-16 평가)
+        body = a["body"] or (a["summary"] if len(a["summary"] or "") > SUMMARY_CHARS else None)
         articles.append({
             "item_id": a["item_id"],
             "source": a["source_id"],
@@ -163,7 +166,7 @@ def get_company(conn: psycopg.Connection, company_id: int) -> dict:
             "lang": a["lang"],
             "title": a["title"],
             "summary": _clip(a["summary"], SUMMARY_CHARS),
-            "body_excerpt": _clip(a["body"], BODY_CHARS),
+            "body_excerpt": _clip(body, BODY_CHARS),
             "extracted": {k: m.get(k) for k in (
                 "one_liner_ko", "category", "keywords_ko", "target_customer_ko", "customer_type", "round",
                 "amount", "currency", "amount_usd", "investors", "is_winner", "award_prize", "website",
