@@ -121,22 +121,35 @@ def test_digest_shows_grade(conn):
 
 
 def test_digest_one_message_per_company_card(conn):
-    # 카드 1장 = 회사 1곳 = 메시지 1통. 카드에서 나온 아이디어는 그 회사 메시지에 붙고 따로 보내지 않는다
+    # 카드 1장 = 회사 1곳 = 메시지 1통. 카드에서 나온 아이디어는 그 회사 메시지에 붙고 따로 보내지 않는다.
+    # 2026-12-16: 한 통만 보고 회사를 파악하게 무엇·고객·투자자·카드 이유·인사이트·한국 비교·회사 기술 조사를 싣는다
     now = datetime.now(timezone.utc)
-    conn.execute("INSERT INTO companies (id, name_key, display_name, country) VALUES "
-                 "(1, 'acme', 'Acme <Labs>', 'DE'), (2, 'deep', 'DeepFab', 'US')")
+    conn.execute("INSERT INTO companies (id, name_key, display_name, country, data) VALUES "
+                 "(1, 'acme', 'Acme <Labs>', 'DE', %s), (2, 'deep', 'DeepFab', 'US', '{}')",
+                 (Jsonb({"profile": {"product": {"text": "치과 보험 청구서를 자동으로 써 주는 SaaS"}},
+                         "techcheck": {"verdict": "판단 불가", "undecided": "주장 모호", "why": "정확도 수치가 없다",
+                                       "claim": "c", "claim_evidence": [], "elements": [], "hardest": "",
+                                       "unverified": []}}),))
     conn.execute("INSERT INTO items (id, source_id, signal, url, url_hash, title) VALUES "
                  "(10, 's', 'funding_news', 'https://x/1', 'h1', 't')")
     conn.execute("INSERT INTO mentions (item_id, idx, company_id, decision, data) VALUES (10, 0, 1, 'kept', %s)",
-                 (Jsonb({"one_liner_ko": "치과 청구 자동화", "round": "seed", "amount_usd": 3500000}),))
+                 (Jsonb({"one_liner_ko": "치과 청구 자동화", "round": "seed", "amount_usd": 3500000,
+                         "target_customer_ko": "중소 치과", "investors": ["A", "B", "C", "D"]}),))
     conn.execute("INSERT INTO events (id, kind, company_id, status) VALUES (1, 'explore', 1, 'done'), "
                  "(2, 'explore', 2, 'done')")
-    card = {"action": "카드", "card_kind": "사업", "reason": "사업: 한국 치과로 옮길 수 있다"}
+    card = {"action": "카드", "card_kind": "사업", "reason": "사업: 한국 치과로 옮길 수 있다",
+            "insights": [{"kind": "옮기기", "text": "청구 반려 사유를 먼저 걸러 준다", "item_id": 10,
+                          "evidence_quote": "원문 인용 비밀"}],
+            "novelty": {"similar_in_ledger": [], "kr_diff": "한국은 심평원 청구라 서식이 다르다", "note": "검색 기록",
+                        "kr_similar": [{"name": "덴탈봇", "what": "예약만 한다", "item_id": 10,
+                                        "evidence_quote": "q"}]}}
     conn.execute("INSERT INTO agent_runs (id, event_id, action, ended_at, data) VALUES "
                  "(1, 1, 'card', %s, %s), (2, 2, 'card', %s, %s)",
                  (now - timedelta(hours=2), Jsonb({"output": card}),
                   now - timedelta(hours=1), Jsonb({"output": {"action": "카드", "card_kind": "혁신",
-                                                              "reason": "혁신: 새 공정"}})))
+                                                              "reason": "혁신: 새 공정",
+                                                              "novelty": {"similar_in_ledger": [], "kr_similar": [],
+                                                                          "kr_diff": "", "note": ""}}})))
     conn.execute("INSERT INTO ideas (id, source, data, created_at) VALUES (5, 'agent', %s, %s)",
                  (Jsonb({"title": "치과 청구 대행", "from_run_id": 1, "memo": {"action": "조사", "scope_3m": {"core_feasible": True}}}),
                   now - timedelta(hours=2)))
@@ -144,11 +157,36 @@ def test_digest_one_message_per_company_card(conn):
     head, acme, deep = d["messages"]
     assert "카드 2 (사업 1 · 혁신 1) · 새 아이디어 1" in head
     assert "<b>Acme &lt;Labs&gt;</b>" in acme and "시드 $3.5M" in acme and "[사업] 치과 청구 자동화" in acme
-    assert "→ 치과 청구 대행 · 3개월 가능" in acme and "옮길 수 있다" not in acme   # 카드 이유는 보내지 않는다
-    assert "[혁신]" in deep and "새 공정" not in deep and "→" not in deep
+    assert "<b>무엇</b> 치과 보험 청구서를" in acme and "<b>고객</b> 중소 치과" in acme
+    assert "<b>투자자</b> A, B, C 외 1" in acme
+    assert "<b>왜 카드</b> 사업: 한국 치과로 옮길 수 있다" in acme
+    assert "• 옮기기: 청구 반려 사유를 먼저 걸러 준다" in acme
+    assert "덴탈봇(예약만 한다)" in acme and "<b>한국 차별점</b> 한국은 심평원" in acme
+    assert "<b>기술 조사</b> 판단 불가(주장 모호) — 정확도 수치가 없다" in acme
+    assert "→ <b>내 아이디어</b> 치과 청구 대행 · 3개월 가능" in acme
+    assert "원문 인용 비밀" not in acme and "검색 기록" not in acme    # 인용 원문·검색 기록은 웹에서 본다
+    assert "[혁신]" in deep and "<b>왜 카드</b> 혁신: 새 공정" in deep and "→" not in deep
+    assert "<b>한국 비슷한 곳</b> 찾지 못함" in deep and "기술 조사" not in deep and "한국 차별점" not in deep
+    assert all(len(m) <= telegram.MAX_TEXT for m in d["messages"])
     api = FakeApi()
     telegram.send_digest(conn, _settings(), _bot(api), CHAT, now)
     assert len(api.sent) == 3 and all(m["parse_mode"] == "HTML" for m in api.sent)
+
+
+def test_digest_idea_shows_memo_lines(conn):
+    now = datetime.now(timezone.utc)
+    memo = {"action": "조사", "scope_3m": {"in_scope": []}, "hardest": {"part": "손동작 구간 나누기", "why": "가림이 잦다",
+                                                                     "data_needed": "d"},
+            "period": {"grade": "3개월", "driver": "데이터 확보", "why": "현장 영상 200개가 필요하다"}}
+    conn.execute("INSERT INTO ideas (source, data, created_at) VALUES ('manual', %s, %s), ('manual', %s, %s)",
+                 (Jsonb({"title": "동작 분석", "memo": memo}), now - timedelta(days=1),
+                  Jsonb({"title": "예약 앱", "memo": {"action": "건너뜀", "skip_reason": "흔한 웹 앱",
+                                                    "period": {"grade": "2주 이내", "driver": "코드", "why": "w"}}}),
+                  now - timedelta(hours=1)))
+    _, a, b = telegram.digest(conn, _settings(), now)["messages"]
+    assert "[내 아이디어] 기간 3개월" in a and "<b>기간 근거</b> [데이터 확보] 현장 영상 200개" in a
+    assert "<b>가장 어려운 부분</b> 손동작 구간 나누기 — 가림이 잦다" in a
+    assert "건너뜀 · 기간 2주 이내" in b and "<b>건너뛴 이유</b> 흔한 웹 앱" in b and "기간 근거" not in b
 
 
 def test_send_failure_keeps_week_unsent_and_hides_token(conn):

@@ -175,28 +175,110 @@ def _verdict(v: str | None) -> str:
     return v
 
 
-def _card_message(card: dict, company: dict, idea: dict | None, base: str) -> str:
-    """카드 1장 = 회사 1곳 = 메시지 1통. 핵심만: 회사·나라·투자, 종류·한 줄 소개, 나온 아이디어와 기술 조사 결과, 링크.
-    card는 웹 카드함과 같은 것(web.data.explore_cards), company는 web.data.companies_by_id의 한 줄."""
-    kind = (card["card"] or {}).get("card_kind")
+# 칸마다 자르는 글자 수 (2026-12-16: 한 통만 보고 회사를 파악하게 늘렸다. 한 통이 화면 한두 장을 넘지 않게)
+CLIP = {"one_liner": 120, "product": 220, "customer": 120, "reason": 260, "insight": 170,
+        "kr_what": 90, "kr_diff": 200, "tech_why": 180, "idea_title": 70, "memo": 160}
+MAX_INSIGHTS, MAX_KR, MAX_INVESTORS = 3, 2, 3
+
+
+def _field(label: str, text: Any, n: int) -> str | None:
+    t = _clip(text, n)
+    return f"<b>{label}</b> {_e(t)}" if t else None
+
+
+def _korea_lines(card: dict) -> list[str]:
+    """한국 비교 (card_korea와 같은 모양): 비슷한 곳 이름과 한 문장, 차별점."""
+    from .web import data as webdata
+    kr = webdata.card_korea(card)
+    if kr["legacy"]:
+        head = f"<b>한국</b> {_e(kr['label'])}"
+    elif kr["similar"]:
+        names = [f"{_e(k.get('name') or '?')}" + (f"({_e(_clip(k.get('what'), CLIP['kr_what']))})" if k.get("what") else "")
+                 for k in kr["similar"][:MAX_KR]]
+        more = len(kr["similar"]) - MAX_KR
+        head = "<b>한국 비슷한 곳</b> " + " · ".join(names) + (f" 외 {more}" if more > 0 else "")
+    else:
+        head = f"<b>한국 비슷한 곳</b> {_e(judge.KR_NOT_FOUND)}"
+    return [x for x in (head, _field("한국 차별점", kr["diff"], CLIP["kr_diff"])) if x]
+
+
+def _techcheck_line(tc: dict | None) -> str | None:
+    """회사 기술 조사(③-1) 판정과 이유. 결과가 없으면 (아직 안 돌았거나 실패) 줄을 내지 않는다."""
+    res = (tc or {}).get("result") or {}
+    v = (tc or {}).get("verdict")
+    if not v:
+        return None
+    label = f"{v}({tc['undecided']})" if v == "판단 불가" and tc.get("undecided") else v
+    why = _clip(res.get("why"), CLIP["tech_why"])
+    return f"<b>기술 조사</b> {_e(label)}" + (f" — {_e(why)}" if why else "")
+
+
+def _card_message(card: dict, company: dict, idea: dict | None, base: str, tc: dict | None = None) -> str:
+    """카드 1장 = 회사 1곳 = 메시지 1통 (DESIGN §2 ⑤, 2026-12-16에 늘림). 한 통만 보고 회사를 파악하게:
+    머리(회사·나라·투자·수상, [종류] 한 줄 소개) → 무엇·고객·투자자 → 왜 카드·인사이트 → 한국 비교 → 회사 기술 조사
+    → 옮긴 내 아이디어 → 링크. 인용 원문·근거 목록·검색 기록은 보내지 않는다 (웹에서 본다).
+    card는 웹 카드함과 같은 것(web.data.explore_cards), company는 web.data.companies_by_id의 한 줄,
+    tc는 web.data.techchecks의 한 줄."""
+    out = card["card"] or {}
+    kind = out.get("card_kind")
     money = " ".join(x for x in (company.get("round") or "", fmt.amount(company.get("amount_usd"))) if x)
     country = countries.name(company["country"]) if company.get("country") else ""
-    meta = " · ".join(x for x in (country, money) if x)
-    lines = [f"<b>{_e(company.get('display_name') or '(이름 없음)')}</b>" + (f" · {_e(meta)}" if meta else "")]
-    one = _e(_clip(company.get("one_liner"), 100))
+    award = f"수상 {_clip(company['award'], 40)}" if company.get("award") else ""
+    meta = " · ".join(x for x in (country, money, award) if x)
+    head = [f"<b>{_e(company.get('display_name') or '(이름 없음)')}</b>" + (f" · {_e(meta)}" if meta else "")]
+    one = _e(_clip(company.get("one_liner"), CLIP["one_liner"]))
     if kind or one:
-        lines.append(" ".join(x for x in (f"[{_e(kind)}]" if kind else "", one) if x))
+        head.append(" ".join(x for x in (f"[{_e(kind)}]" if kind else "", one) if x))
+
+    about = [_field("무엇", company.get("product") or company.get("business"), CLIP["product"]),
+             _field("고객", company.get("customer"), CLIP["customer"])]
+    inv = [str(x) for x in company.get("investors") or [] if x]
+    if inv:
+        more = len(inv) - MAX_INVESTORS
+        about.append(f"<b>투자자</b> {_e(', '.join(inv[:MAX_INVESTORS]))}" + (f" 외 {more}" if more > 0 else ""))
+
+    why = [_field("왜 카드", out.get("reason"), CLIP["reason"])]
+    ins = [i for i in out.get("insights") or [] if isinstance(i, dict) and i.get("text")][:MAX_INSIGHTS]
+    if ins:
+        why.append("<b>인사이트</b>")
+        why += [f"• {_e(i.get('kind') or '')}: {_e(_clip(i['text'], CLIP['insight']))}" if i.get("kind")
+                else f"• {_e(_clip(i['text'], CLIP['insight']))}" for i in ins]
+
+    blocks = [head, [x for x in about if x], [x for x in why if x],
+              _korea_lines(out) + [x for x in (_techcheck_line(tc),) if x]]
+    tail = []
     if idea:
-        lines.append(f"→ {_e(_clip(idea['title'], 60))} · {_e(_verdict(idea['verdict']))}")
+        tail.append(f"→ <b>내 아이디어</b> {_e(_clip(idea['title'], CLIP['idea_title']))} · {_e(_verdict(idea['verdict']))}")
     if base:
-        lines.append(f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}")
-    return "\n".join(lines)
+        tail.append(f"{base}/ideas/{idea['id']}" if idea else f"{base}/?run={card['run_id']}")
+    blocks.append(tail)
+    return "\n\n".join("\n".join(b) for b in blocks if b)
+
+
+def _memo_lines(memo: dict | None) -> list[str]:
+    """기술 조사 메모(③)에서 두어 줄: 기간을 좌우하는 것과 이유, 가장 어려운 부분. 건너뛰었으면 그 이유."""
+    m = memo or {}
+    if not m:
+        return []
+    if m.get("action") == "건너뜀":
+        return [x for x in (_field("건너뛴 이유", m.get("skip_reason"), CLIP["memo"]),) if x]
+    lines = []
+    p = m.get("period") or {}
+    if p.get("why"):
+        lines.append(f"<b>기간 근거</b> " + (f"[{_e(p['driver'])}] " if p.get("driver") else "")
+                     + _e(_clip(p["why"], CLIP["memo"])))
+    h = m.get("hardest") or {}
+    if h.get("part"):
+        lines.append(f"<b>가장 어려운 부분</b> {_e(_clip(h['part'], 80))}"
+                     + (f" — {_e(_clip(h.get('why'), CLIP['memo']))}" if h.get("why") else ""))
+    return lines
 
 
 def _idea_message(idea: dict, base: str) -> str:
     """카드 없이 들어온 아이디어 (직접 등록·텔레그램) 1개 = 메시지 1통."""
     lines = [f"<b>{_e(_clip(idea['title'] or '(제목 없음)', 60))}</b>",
              f"[내 아이디어] {_e(_verdict(idea['verdict']))}"]
+    lines += _memo_lines(idea.get("memo"))
     if base:
         lines.append(f"{base}/ideas/{idea['id']}")
     return "\n".join(lines)
@@ -218,12 +300,14 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
 
     def row(r) -> dict:   # verdict = 기술 메모의 한 줄 결론 (기간 등급, 건너뛰면 "건너뜀 · 등급", 예전 메모는 3개월 가능·어려움·건너뜀)
         d = dict(zip(cols, r))
-        return {**d, "verdict": judge.memo_verdict(d["verdict"])}
+        memo = d["verdict"] if isinstance(d["verdict"], dict) else None
+        return {**d, "memo": memo, "verdict": judge.memo_verdict(memo)}
     new_ideas = [row(r) for r in conn.execute(
         idea_sql + "i.created_at > %s AND i.created_at <= %s ORDER BY i.created_at", (since, now)).fetchall()]
     cards = sorted((c for c in webdata.explore_cards(conn)["cards"]
                     if c["ended_at"] and since < c["ended_at"] <= now), key=lambda c: c["ended_at"])
     companies = webdata.companies_by_id(conn, [c["company_id"] for c in cards])
+    tcs = webdata.techchecks(conn, [c["company_id"] for c in cards])
     idea_ids = [c["idea_id"] for c in cards if c["idea_id"]]
     ideas = {i["id"]: i for i in (row(r) for r in conn.execute(
         idea_sql + "i.id = ANY(%s)", (idea_ids,)).fetchall())} if idea_ids else {}
@@ -237,8 +321,8 @@ def digest(conn: psycopg.Connection, settings: Settings, now: datetime) -> dict:
     else:
         head.append("새 카드·아이디어 없음")
     messages = ["\n".join(head)]
-    messages += [_card_message(c, companies.get(c["company_id"]) or {}, ideas.get(c["idea_id"]), base)
-                 for c in cards]
+    messages += [_card_message(c, companies.get(c["company_id"]) or {}, ideas.get(c["idea_id"]), base,
+                               tcs.get(c["company_id"])) for c in cards]
     messages += [_idea_message(i, base) for i in new_ideas if i["run_id"] not in run_ids]
     return {"messages": messages, "text": "\n\n────────\n\n".join(_plain(m) for m in messages),
             "idea_ids": [i["id"] for i in new_ideas], "since": since}
