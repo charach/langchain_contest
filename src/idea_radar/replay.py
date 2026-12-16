@@ -172,5 +172,5 @@ def run(settings: config.Settings, scenario: Path | None = None, log: Callable[[
     with db.connect(settings.dsn) as conn:
         left = [r[0] for r in conn.execute("SELECT id FROM agent_actions WHERE status = 'proposed'").fetchall()]
     if left:
-        log(f"결정하지 않은 제안이 남았다: {left} (시나리오에 approve·reject 단계를 더한다)")
+        log(f"승인을 기다리는 제안이 남았다: {left} (웹 화면의 승인 대기에서 결정한다)")
     return out
