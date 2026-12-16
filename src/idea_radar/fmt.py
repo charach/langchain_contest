@@ -9,7 +9,7 @@ from typing import Any
 
 ROUND_KO = {"pre-seed": "프리시드", "seed": "시드", "series_a": "시리즈 A", "series_b": "시리즈 B",
             "series_c": "시리즈 C", "series_d": "시리즈 D", "series_e_plus": "시리즈 E+", "bridge": "브리지",
-            "growth": "그로스", "grant": "보조금", "debt": "대출"}
+            "growth": "그로스", "grant": "보조금", "debt": "대출", "acquisition": "인수", "other": "기타"}
 
 
 def round_ko(key: Any) -> str:
