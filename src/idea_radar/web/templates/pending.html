@@ -197,8 +197,8 @@
         <td class="mono xs muted nowrap">{{ (a.decided_at or a.created_at) | kst('%m.%d %H:%M') }}</td>
         <td>{{ ACTION_KIND_LABEL.get(a.kind, a.kind) }} <span class="mono xs muted">{{ a.id }}</span></td>
         <th scope="row">{% if a.idea_title %}<a href="/ideas/{{ a.idea_id }}">{{ a.idea_title | truncate(50) }}</a>{% elif a.company %}{{ a.company }}{% else %}—{% endif %}{% if a.company and a.idea_title %}<div class="muted small" style="font-weight: 400">{{ a.company }}</div>{% endif %}</th>
-        <td>{{ ui.status_badge(a.status, auto=(a.data.auto_decision is mapping)) }}</td>
-        <td>{% if a.data.auto_decision %}<span class="err-text">서버 검증: {{ a.data.auto_decision.message }}</span>{% elif dec.message %}“{{ dec.message }}”{% endif %}
+        <td>{{ ui.status_badge(a.status, auto=((a.data.auto_decision or {}).type == 'reject')) }}</td>
+        <td>{% if (a.data.auto_decision or {}).type == 'reject' %}<span class="err-text">서버 검증: {{ a.data.auto_decision.message }}</span>{% elif dec.message %}“{{ dec.message }}”{% endif %}
           <div class="small"><a href="/runs/{{ a.run_id }}">실행 #{{ a.run_id }}</a> {{ ui.action_badge(a.run_action) }} {{ ui.verdict(a.run_verdict) }}</div></td>
       </tr>
     {% endfor %}

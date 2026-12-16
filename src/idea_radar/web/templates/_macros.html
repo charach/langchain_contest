@@ -526,10 +526,10 @@
     <h3 class="sec-hl">제안 · 결정 이력</h3>
     <ol class="hist">
       {% for a in actions %}
-        <li>{{ status_badge(a.status, auto=(a.data.auto_decision is mapping)) }}
+        <li>{{ status_badge(a.status, auto=((a.data.auto_decision or {}).type == 'reject')) }}
           <div><span>{{ ACTION_KIND_LABEL.get(a.kind, a.kind) }} {{ a.id }} · <span class="mono small">{{ a.created_at | kst('%H:%M:%S') }}</span>
             {% if a.status == 'proposed' %} · <a href="/pending?action={{ a.id }}">결정하러 가기</a>{% endif %}</span>
-          {% if a.data.auto_decision %}<span class="small err-text">서버 검증: {{ a.data.auto_decision.message }}</span>
+          {% if (a.data.auto_decision or {}).type == 'reject' %}<span class="small err-text">서버 검증: {{ a.data.auto_decision.message }}</span>
           {% elif a.data.decision %}<span class="small">{{ {'approve': '내가 승인', 'edit': '내가 고쳐서 승인', 'reject': '내가 거절'}.get(a.data.decision.type) }}{% if a.data.decision.message %}: {{ a.data.decision.message }}{% endif %}</span>{% endif %}</div></li>
       {% endfor %}
       {% if d.judge %}

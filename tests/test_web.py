@@ -662,3 +662,26 @@ def test_techcheck_pending_in_human_mode(web):
                           "judge": {"passed": True, "errors": [], "warnings": []}}),))
     page = client.get("/pending?action=40").text
     assert "회사 기술 조사 판단 불가 · Larridin" in page and "기사에 수치가 없다" in page
+
+
+def test_auto_approve_is_not_shown_as_auto_reject(web):
+    """서버가 자동 승인한 제안은 '자동 거절'로 세지도 보이지도 않는다 (12-16: auto_decision이 있기만 하면 거절로 셌다)."""
+    client, _, dsn, _ = web
+    entry = {"tool": "propose_card", "index": 0, "args": {"card": _card()}, "judge": {"passed": True, "errors": [], "warnings": []}}
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("DELETE FROM agent_actions WHERE run_id = 1")
+        c.execute("UPDATE agent_runs SET action = 'card', data = data || %s WHERE id = 1", (Jsonb({"output": _card()}),))
+        c.execute("INSERT INTO agent_actions (run_id, kind, thread_id, status, data, decided_at) VALUES "
+                  "(1, 'card', 'explore-1', 'approved', %s, now())",
+                  (Jsonb(entry | {"auto_approved": True, "auto_decision": {"type": "approve"}}),))
+    for url in ("/?run=1", "/runs", "/runs/1", "/pending"):
+        assert "자동 거절" not in client.get(url).text, url
+    assert "자동 승인" in client.get("/runs/1").text
+
+    with psycopg.connect(dsn, autocommit=True) as c:
+        c.execute("INSERT INTO agent_actions (run_id, kind, thread_id, status, data, decided_at) VALUES "
+                  "(1, 'card', 'explore-1', 'rejected', %s, now())",
+                  (Jsonb(entry | {"auto_decision": {"type": "reject", "message": "검증 실패: 인용이 원문에 없음"}}),))
+    assert "자동 거절 1회" in client.get("/runs").text
+    for url in ("/?run=1", "/runs/1", "/pending"):
+        assert "인용이 원문에 없음" in client.get(url).text, url

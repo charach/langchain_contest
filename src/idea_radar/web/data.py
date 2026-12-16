@@ -207,7 +207,7 @@ def explore_cards(conn: psycopg.Connection) -> dict:
         output = data.get("output") or {}
         acts = actions.get(r["id"], [])
         human = [a for a in acts if not (a["data"] or {}).get("auto_decision")]
-        auto_rejected = [a for a in acts if (a["data"] or {}).get("auto_decision")]
+        auto_rejected = [a for a in acts if ((a["data"] or {}).get("auto_decision") or {}).get("type") == "reject"]
         last = human[-1] if human else None
         card = output if output.get("action") == "카드" else (_decided_card(last) if last else None)
         judge = (last["data"].get("judge") if last else None) or data.get("judge") or {}
@@ -544,7 +544,7 @@ def runs_list(conn: psycopg.Connection, task: str = "", q: str = "", offset: int
                jsonb_array_length(coalesce(r.data->'tool_calls', '[]'::jsonb)) AS n_tools,
                e.kind AS task, e.company_id, e.idea_id, c.display_name AS company, i.data->>'title' AS idea_title,
                (SELECT count(*) FROM agent_actions a WHERE a.run_id = r.id
-                  AND a.data->>'auto_decision' IS NOT NULL) AS auto_rejects
+                  AND a.data->'auto_decision'->>'type' = 'reject') AS auto_rejects
         FROM agent_runs r JOIN events e ON e.id = r.event_id
         LEFT JOIN companies c ON c.id = e.company_id LEFT JOIN ideas i ON i.id = e.idea_id
         WHERE (%s = '' OR e.kind = %s)
