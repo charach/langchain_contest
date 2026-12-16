@@ -27,7 +27,8 @@ def permitted_ids(rows: list[dict[str, str]]) -> set[str]:
 
 
 def sync(conn: psycopg.Connection, rows: list[dict[str, str]]) -> int:
-    """CSV 행을 sources 표에 맞춘다. 수집 상태(feed_status·실패 횟수)는 건드리지 않는다."""
+    """CSV 행을 sources 표에 맞춘다. 수집 상태(feed_status·실패 횟수)는 건드리지 않는다.
+    CSV에서 뺀 소스는 꺼짐으로 바꾼다 (지우지 않는다: 예전 기사가 가리킨다)."""
     with conn.transaction():
         for r in rows:
             conn.execute(
@@ -49,4 +50,6 @@ def sync(conn: psycopg.Connection, rows: list[dict[str, str]]) -> int:
                     Jsonb({"csv": r}),
                 ),
             )
+        conn.execute("UPDATE sources SET active = false, updated_at = now() WHERE active AND NOT (source_id = ANY(%s))",
+                     ([r["source_id"] for r in rows],))
     return len(rows)

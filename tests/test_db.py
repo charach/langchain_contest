@@ -37,3 +37,15 @@ def test_company_identity_rules(temp_dsn):
         conn.execute(ins, ("acme", None, "Acme"))  # 도메인 있는 같은 이름은 따로 둘 수 있다
         with pytest.raises(psycopg.errors.UniqueViolation):
             conn.execute(ins, ("other", "acme.com", "Other"))
+
+
+def test_sync_turns_off_sources_removed_from_csv(temp_dsn):
+    """CSV에서 줄을 지운 소스는 DB에서도 꺼진다 (12-16: 지운 lablab이 화면에 켜진 것으로 세어졌다)."""
+    from idea_radar import sources
+    rows = [{"source_id": s, "active": "y", "permission": "ok", "fetch_type": "rss", "signal": "funding_news"}
+            for s in ("a", "b")]
+    with psycopg.connect(temp_dsn) as conn:
+        db.migrate(conn)
+        sources.sync(conn, rows)
+        sources.sync(conn, rows[:1])
+        assert conn.execute("SELECT source_id, active FROM sources ORDER BY 1").fetchall() == [("a", True), ("b", False)]
