@@ -22,8 +22,15 @@ if [ "$(uname)" != "Darwin" ]; then
   exit 1
 fi
 
+# bootout은 바로 돌아오지만 작업은 조금 뒤에 내려간다. 다 내려가기 전에 bootstrap하면 "5: Input/output error"
+stop() {  # $1 = label
+  launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
+  i=0
+  while launchctl print "$DOMAIN/$1" >/dev/null 2>&1 && [ $i -lt 40 ]; do sleep 0.25; i=$((i + 1)); done
+}
+
 unload() {  # $1 = 이름
-  launchctl bootout "$DOMAIN/local.idea-radar.$1" 2>/dev/null || true
+  stop "local.idea-radar.$1"
   rm -f "$AGENTS/local.idea-radar.$1.plist"
 }
 
@@ -57,8 +64,9 @@ for n in $NAMES; do
   sed -e "s|__ROOT__|$ROOT|g" -e "s|__PATH__|$PATHV|g" -e "s|__HOST__|$HOST|g" \
     "$ROOT/deploy/launchd/$label.plist" > "$AGENTS/$label.plist"
   plutil -lint "$AGENTS/$label.plist" >/dev/null
-  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
-  launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
+  stop "$label"
+  launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist" 2>/dev/null \
+    || { sleep 2; launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"; }
   echo "올림: $label (로그 data/logs/$n.log)"
 done
 echo "웹 화면: http://$HOST:$("$ROOT/.venv/bin/python" -c 'from idea_radar import config; print(config.load()["web"]["port"])')"
