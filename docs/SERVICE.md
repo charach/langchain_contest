@@ -89,7 +89,7 @@
 (※ 12-13에 해커톤을 수집에서 뺐다(§8). 이 예시는 그 전 기록이다. 새 예제 시나리오는 Syn2core로 시작한다.)
 
 ### 4-1. 수집 (코드) — 그대로
-- 수집을 허가한 매체 22곳 (실제로 읽는 곳은 21곳: startup-world-cup은 읽을 페이지 설정이 없어 건너뛴다, 12-16 확인): 투자 뉴스 15곳(일본 BRIDGE·PR TIMES, 중국 TechNode, 싱가포르 e27, 미국 AlleyWatch, 독일 Trending Topics, 프랑스 Maddyness, 중동 Wamda 등, 시리즈 A·$20M까지), 피칭 대회 4곳, 한국 비교용 3곳(플래텀·벤처스퀘어·스타트업레시피). 해커톤은 12-13에 소스와 수집 코드를 모두 지웠다.
+- 수집을 허가한 매체 23곳 (실제로 읽는 곳은 22곳: startup-world-cup은 읽을 페이지 설정이 없어 건너뛴다, 12-16 확인): YC 회사 출시 글(Launch HN) 1곳, 투자 뉴스 15곳(일본 BRIDGE·PR TIMES, 중국 TechNode, 싱가포르 e27, 미국 AlleyWatch, 독일 Trending Topics, 프랑스 Maddyness, 중동 Wamda 등, 시리즈 A·$20M까지), 피칭 대회 4곳, 한국 비교용 3곳(플래텀·벤처스퀘어·스타트업레시피). 해커톤은 12-13에 소스와 수집 코드를 모두 지웠다.
 - 허가 기준: robots.txt 허용 + 이용약관에 자동 수집 금지 없음 + AI 이용 거부 표시 없음. 애매하면 끈다.
 - 예절: 같은 도메인 3초 간격, 정해진 User-Agent. 같은 기사는 URL·제목으로 걸러낸다.
 - 예: lablab 수상작 페이지에서 "Gilbreth: AI motion study from a workstation video …"가 들어왔다.
