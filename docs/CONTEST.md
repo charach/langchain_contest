@@ -1,7 +1,8 @@
 # 대회 요약 — 2026 LangChain Personal Agent Hackathon
 
 > 대회: https://aifactory.space/ko/competitions/9326 (주최 LangChain KR, 주관 AIFactory)
-> **마감 2026-12-21(월) 20:00 KST** · 결과 12/24 · 제출은 한 번뿐이다.
+> **마감 2026-12-22(화) 20:00 KST** (2026-12-20 공지로 12-21에서 하루 연장) · 결과 12/24 · 재제출(덮어쓰기) 가능 여부는 대회 페이지에 적혀 있지 않다.
+> 같은 공지로 수상 LangSmith 크레딧이 총 $6,000(1위 3,000·2위 2,000·3위 1,000)로 늘었고, 주최 측 예시(타이리)의 최종 제출물이 공개됐다: github.com/Agent-Native-Agent/personal-agent-ana `submissions/langchain-personal-agent-2026/`, 제작 스킬 `skills/submission-kit/`.
 > 참가 신청은 **aifactory와 Luma(https://luma.com/qh5j0yhv) 두 곳 모두** 해야 한다. 팀 병합은 12/14까지 (혼자 하므로 해당 없음).
 
 ## 주제

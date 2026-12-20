@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-이 레포는 2026 LangChain Personal Agent Hackathon 출품작 "아이디어 레이더"다 (마감 2026-12-21 20:00 KST). 사용자와는 한국어로 이야기한다. 혼자 개발한다.
+이 레포는 2026 LangChain Personal Agent Hackathon 출품작 "아이디어 레이더"다 (마감 2026-12-22 20:00 KST, 12-20 공지로 하루 연장). 사용자와는 한국어로 이야기한다. 혼자 개발한다.
 
 ## 기준 문서
 
