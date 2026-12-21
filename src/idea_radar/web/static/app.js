@@ -272,7 +272,7 @@
     var k = e.key;
     if (pendingG && Date.now() - pendingG < 1200) {
       pendingG = 0;
-      var go = { c: "/", i: "/ideas", p: "/pending", r: "/runs", n: "/analysis", o: "/companies" }[k];
+      var go = { c: "/", i: "/ideas", b: "/bookmarks", p: "/pending", r: "/runs", n: "/analysis", o: "/companies" }[k];
       if (go) { e.preventDefault(); location.href = go; }
       return;
     }

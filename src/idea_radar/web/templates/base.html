@@ -34,6 +34,9 @@
     <a href="/ideas"{% if page == 'ideas' %} aria-current="page"{% endif %}>
       <span>내 아이디어</span>{% if nav.ideas %}<span class="pill" title="내 아이디어 목록">{{ nav.ideas }}</span>{% endif %}<span class="hint">g i</span>
     </a>
+    <a href="/bookmarks"{% if page == 'bookmarks' %} aria-current="page"{% endif %}>
+      <span>북마크</span>{% if nav.bookmarks %}<span class="pill" title="북마크한 카드">{{ nav.bookmarks }}</span>{% endif %}<span class="hint">g b</span>
+    </a>
     {% if manual_approval or nav.pending %}
     <a href="/pending"{% if page == 'pending' %} aria-current="page"{% endif %}>
       <span>승인 대기</span>{% if nav.pending %}<span class="pill">{{ nav.pending }}</span>{% endif %}<span class="hint">g p</span>

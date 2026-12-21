@@ -122,12 +122,18 @@ LISTED_IDEA = f"{NOT_RETIRED} AND (i.active OR NOT coalesce((i.data->>'candidate
 
 
 def nav_counts(conn: psycopg.Connection) -> dict:
-    """사이드바 배지: 승인 대기 전체, 그중 카드 제안, 내 아이디어 목록의 줄 수."""
+    """사이드바 배지: 승인 대기 전체, 그중 카드 제안, 내 아이디어 목록의 줄 수, 북마크한 카드 수."""
     pending, cards = conn.execute(
         "SELECT count(*), count(*) FILTER (WHERE kind IN ('card', 'idea')) FROM agent_actions WHERE status = 'proposed'"
     ).fetchone()
     ideas = conn.execute(f"SELECT count(*) FROM ideas i WHERE {LISTED_IDEA}").fetchone()[0]
-    return {"pending": pending, "cards": cards, "ideas": ideas}
+    # 북마크 메뉴 배지: 카드가 된 탐색 실행 중 북마크한 것 (넘긴 카드 포함)
+    bookmarks = conn.execute(
+        """SELECT count(DISTINCT d.target_id) FROM decisions d JOIN agent_runs r ON r.id = d.target_id
+           JOIN events e ON e.id = r.event_id
+           WHERE d.target = 'card' AND d.kind = 'bookmark' AND e.kind = 'explore' AND r.action IN ('card', 'proposal')"""
+    ).fetchone()[0]
+    return {"pending": pending, "cards": cards, "ideas": ideas, "bookmarks": bookmarks}
 
 
 # ── 회사 기술 조사 (DESIGN §2 ③-1, 2026-12-13) ──
@@ -358,7 +364,7 @@ def card_kr(c: dict) -> str:
 
 
 def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str = "",
-                 bookmark: bool = False, ctype: str = "") -> list[dict]:
+                 ctype: str = "") -> list[dict]:
     """카드함 탭·필터 (화면 전용, 읽기만)."""
     out = []
     for c in cards:
@@ -371,10 +377,14 @@ def filter_cards(cards: list[dict], status: str = "all", kind: str = "", kr: str
             continue
         if ctype and card_type(c) != ctype:
             continue
-        if bookmark and "bookmark" not in c["reactions"]:
-            continue
         out.append(c)
     return out
+
+
+def bookmarked_cards(d: dict) -> list[dict]:
+    """북마크한 카드 (넘기기·이미 앎으로 치운 카드 포함), 최근 순."""
+    marked = [c for c in d["cards"] + d["skipped"] if "bookmark" in c["reactions"]]
+    return sorted(marked, key=lambda c: c["started_at"], reverse=True)
 
 
 def pre_validation(conn: psycopg.Connection, idea_ids: list[int]) -> dict[int, dict]:

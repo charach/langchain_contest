@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "_macros.html" as ui with context %}
 {% import "_rows.html" as rows with context %}
-{% block title %}카드함 · 아이디어 레이더{% endblock %}
+{% block title %}{{ '북마크' if page == 'bookmarks' else '카드함' }} · 아이디어 레이더{% endblock %}
 
 {% macro reactions(run, next) %}
   <div class="react">
@@ -45,10 +45,10 @@
       {% if r.run_id in forcing %}
         <p class="busy-note"><span class="spinner" aria-hidden="true"></span>카드로 만드는 중이다 — 끝나면 카드함에 뜬다 (새로 고침)</p>
       {% elif r.forced_by %}
-        <p class="small">카드로 강제해 다시 돌렸다 → <a href="/{{ qs(filters, run=r.forced_by) }}">실행 #{{ r.forced_by }}</a></p>
+        <p class="small">카드로 강제해 다시 돌렸다 → <a href="{{ base }}{{ qs(filters, run=r.forced_by) }}">실행 #{{ r.forced_by }}</a></p>
       {% else %}
         <form method="post" action="/runs/{{ r.run_id }}/force" class="row-form">
-          <input type="hidden" name="next" value="/{{ qs(filters, run=r.run_id) }}">
+          <input type="hidden" name="next" value="{{ base }}{{ qs(filters, run=r.run_id) }}">
           <button class="btn accent-o" type="submit">카드로 강제</button>
           <span class="small muted">같은 회사로 탐색을 다시 돌려 카드로 내게 한다. 근거 검사는 그대로다 (탐색 1회 비용).</span>
         </form>
@@ -64,13 +64,13 @@
 {% macro card_view(run) %}
   {% set c = run.card %}
   {% set co = companies.get(run.company_id) %}
-  {% set here = '/' ~ qs(filters, run=run.run_id) %}
+  {% set here = base ~ qs(filters, run=run.run_id) %}
   <article class="detail" id="run-{{ run.run_id }}" data-scope>
     <div class="dhead">
       {% if run.update_of or run.updated_by or run.pending or run.decision %}
       <div class="dtop">
-        {% if run.update_of %}<span class="b b-line ink">갱신됨</span><span><a href="/{{ qs(filters, run=run.update_of) }}">이전 카드 #{{ run.update_of }}</a>를 새 기사로 고친 카드다.</span>{% endif %}
-        {% if run.updated_by %}<span class="b b-line">지난 카드</span><span><a href="/{{ qs(filters, run=run.updated_by) }}">카드 #{{ run.updated_by }}</a>가 이 카드를 대신한다.</span>{% endif %}
+        {% if run.update_of %}<span class="b b-line ink">갱신됨</span><span><a href="{{ base }}{{ qs(filters, run=run.update_of) }}">이전 카드 #{{ run.update_of }}</a>를 새 기사로 고친 카드다.</span>{% endif %}
+        {% if run.updated_by %}<span class="b b-line">지난 카드</span><span><a href="{{ base }}{{ qs(filters, run=run.updated_by) }}">카드 #{{ run.updated_by }}</a>가 이 카드를 대신한다.</span>{% endif %}
         <span class="push">{% if run.pending %}{{ ui.status_badge('proposed') }}{% elif run.decision %}{{ ui.status_badge(run.decision.status) }}{% endif %}</span>
       </div>
       {% endif %}
@@ -180,7 +180,7 @@
     {{ ui.judge_note({'warnings': run.judge.warnings}) }}
 
     <footer class="dfoot">
-      <a href="/runs/{{ run.run_id }}">실행 #{{ run.run_id }}</a>{% if run.forced_from %}<span class="b b-line">강제</span><span>내가 <a href="/{{ qs(filters, run=run.forced_from) }}">실행 #{{ run.forced_from }}</a>을 카드로 강제했다</span>{% endif %}<span>비용 {{ run.cost | usd(4) }}</span>{{ ui.trace(run.trace_id) }}
+      <a href="/runs/{{ run.run_id }}">실행 #{{ run.run_id }}</a>{% if run.forced_from %}<span class="b b-line">강제</span><span>내가 <a href="{{ base }}{{ qs(filters, run=run.forced_from) }}">실행 #{{ run.forced_from }}</a>을 카드로 강제했다</span>{% endif %}<span>비용 {{ run.cost | usd(4) }}</span>{{ ui.trace(run.trace_id) }}
     </footer>
   </article>
 {% endmacro %}
@@ -188,8 +188,13 @@
 {% block content %}
 <header class="ph">
   <div class="ph-text">
+    {% if page == 'bookmarks' %}
+    <h1>북마크</h1>
+    <p class="sub">북마크한 카드 <strong>{{ shown | length }}</strong> · 넘긴 카드·이미 앎도 북마크면 여기 남는다</p>
+    {% else %}
     <h1>카드함</h1>
     <p class="sub">카드 <strong>{{ cards | length }}</strong> · 침묵·보류 <strong>{{ quiet | length }}</strong>{% if manual_approval %} · 승인 대기 <strong>{{ tab_counts.pending }}</strong>{% endif %}{% if skipped %} · 넘김 <strong>{{ skipped | length }}</strong>{% endif %}{% if running %} · 진행 중 <strong>{{ running }}</strong>{% endif %}</p>
+    {% endif %}
   </div>
   <label class="search">
     <span>검색</span>
@@ -198,6 +203,7 @@
   </label>
 </header>
 
+{% if page != 'bookmarks' %}
 <div class="toolbar ruled">
   <nav class="seg" aria-label="상태">
     {% for k, label in CARD_STATUS.items() if manual_approval or k == 'all' %}
@@ -227,17 +233,18 @@
         {% for v in KR_VALUES %}<a href="/{{ qs(filters, kr=v, run=None) }}"{% if kr == v %} aria-current="true"{% endif %}>{{ ui.kr(v) }}</a>{% endfor %}
       </div>
     </details>
-    <a class="btn sm filter" href="/{{ qs(filters, bm=('' if bookmark else '1'), run=None) }}" aria-pressed="{{ 'true' if bookmark else 'false' }}">북마크만</a>
-    {% if ck or kind or kr or bookmark %}<a class="btn sm ghost" href="/{{ qs(filters, ck='', kind='', kr='', bm='', run=None) }}">필터 지우기</a>{% endif %}
+    {% if ck or kind or kr %}<a class="btn sm ghost" href="/{{ qs(filters, ck='', kind='', kr='', run=None) }}">필터 지우기</a>{% endif %}
   </div>
 </div>
+{% endif %}
 
 <div class="split">
   <section class="list-col" aria-label="카드 목록">
     {% if shown %}
       <div class="list">{% for r in card_page %}{{ rows.card_row(r) }}{% endfor %}{{ rows.more(card_more) }}</div>
     {% else %}
-      {{ ui.empty('이 조건의 카드가 없다', '새 회차가 돌면 여기에 뜬다. 필터를 지워 본다.' if (kind or kr or bookmark) else '새 회차가 돌면 여기에 뜬다.') }}
+      {% if page == 'bookmarks' %}{{ ui.empty('북마크한 카드가 없다', '카드함에서 [북마크](b)를 누르면 여기에 모인다.') }}
+      {% else %}{{ ui.empty('이 조건의 카드가 없다', '새 회차가 돌면 여기에 뜬다. 필터를 지워 본다.' if (kind or kr or ck) else '새 회차가 돌면 여기에 뜬다.') }}{% endif %}
     {% endif %}
     <div class="empty" id="no-match" hidden><b>검색과 맞는 카드가 없다</b></div>
     {% if quiet %}

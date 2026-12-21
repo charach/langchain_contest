@@ -324,35 +324,50 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
     # ── 카드 ──
 
     @app.get("/", response_class=HTMLResponse)
-    def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", bm: str = "", ck: str = "",
+    def cards(request: Request, status: str = "all", kind: str = "", kr: str = "", ck: str = "",
               run: int | None = None, q: str = "", n: int = LIST_PAGE, qn: int = LIST_PAGE,
               part: str = "", offset: int = 0):
         status = status if status in data.CARD_STATUS or status == "skipped" else "all"
         kind = kind if kind in data.INSIGHT_KINDS else ""
         kr = kr if kr in data.KR_VALUES else ""
         ck = ck if ck in data.CARD_TYPES else ""
-        bookmark = bm == "1"
+        filters = {"status": "" if status == "all" else status, "ck": ck, "kind": kind, "kr": kr}
+
+        def pick(d: dict) -> tuple[list, list]:
+            pool = d["skipped"] if status == "skipped" else d["cards"]
+            return data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, ck), d["quiet"]
+        return card_list(request, "/", "cards", pick, filters, run, q, n, qn, part, offset,
+                         {"status": status, "ck": ck, "kind": kind, "kr": kr})
+
+    @app.get("/bookmarks", response_class=HTMLResponse)
+    def bookmarks(request: Request, run: int | None = None, q: str = "", n: int = LIST_PAGE,
+                  part: str = "", offset: int = 0):
+        """북마크한 카드 전부 (2026-12-21 사용자 요청): 넘기기·이미 앎으로 치운 카드도 북마크면 여기 남는다."""
+        def pick(d: dict) -> tuple[list, list]:
+            return data.bookmarked_cards(d), []
+        return card_list(request, "/bookmarks", "bookmarks", pick, {}, run, q, n, LIST_PAGE, part, offset, {})
+
+    def card_list(request: Request, path: str, page: str, pick, filters: dict, run: int | None, q: str,
+                  n: int, qn: int, part: str, offset: int, extra: dict):
+        """카드함·북마크 공통: 목록(+카드가 안 된 실행)과 고른 카드 상세. path는 줄·조각 링크의 앞부분."""
         q = q.strip()[:100]
         words = data.search_words(q)
+        filters = {**filters, "q": q}
         with conn() as c:
             d = data.explore_cards(c)
-            pool = d["skipped"] if status == "skipped" else d["cards"]
-            shown = data.filter_cards(pool, "all" if status == "skipped" else status, kind, kr, bookmark, ck)
-            quiet = d["quiet"]
+            shown, quiet = pick(d)
             if words:   # 서버 검색: 아직 화면에 안 붙은 줄까지 (회사 이름이 필요해 전체를 읽는다)
                 names = data.companies_by_id(c, {x["company_id"] for x in shown + quiet})
                 shown = [x for x in shown if data.card_matches(x, names, words)]
                 quiet = [x for x in quiet if data.card_matches(x, names, words)]
-            filters = {"status": "" if status == "all" else status, "ck": ck, "kind": kind, "kr": kr,
-                       "bm": "1" if bookmark else "", "q": q}
             if part in ("cards", "quiet"):   # 무한 스크롤 조각
                 rows_ = shown if part == "cards" else quiet
                 a, b = _window(len(rows_), 0, offset, True)
-                page = rows_[a:b]
+                page_rows = rows_[a:b]
                 return templates.TemplateResponse(request, "_more.html", {
-                    **data.card_lookups(c, page), "page_rows": page, "filters": filters, "sel": None,
-                    "row_macro": "card_row" if part == "cards" else "quiet_row",
-                    "more": _more("/", filters, part, b, len(rows_))})
+                    **data.card_lookups(c, page_rows), "page_rows": page_rows, "filters": filters, "sel": None,
+                    "base": path, "row_macro": "card_row" if part == "cards" else "quiet_row",
+                    "more": _more(path, filters, part, b, len(rows_))})
             everything = d["cards"] + d["skipped"] + d["quiet"]
             sel = next((x for x in everything if x["run_id"] == run), None) if run else None
             sel = sel or (shown[0] if shown else None)
@@ -366,11 +381,12 @@ def create_app(settings: config.Settings | None = None, open_infra: bool = True)
         tab_counts["skipped"] = len(d["skipped"])
         page_params = {**filters, "n": cb if cb > LIST_PAGE else None, "qn": qb if qb > LIST_PAGE else None}
         return render(request, "cards.html", {
-            **d, **looks, "shown": shown, "quiet": quiet, "card_page": card_page, "quiet_page": quiet_page,
-            "card_more": _more("/", {**filters, "qn": page_params["qn"]}, "cards", cb, len(shown)),
-            "quiet_more": _more("/", {**filters, "n": page_params["n"]}, "quiet", qb, len(quiet)),
-            "sel": sel, "status": status, "ck": ck, "kind": kind, "kr": kr, "bookmark": bookmark, "q": q,
-            "tab_counts": tab_counts, "filters": filters, "busy": app.state.jobs.active_for_runs(),
+            **d, **looks, **extra, "page": page, "base": path,
+            "shown": shown, "quiet": quiet, "card_page": card_page, "quiet_page": quiet_page,
+            "card_more": _more(path, {**filters, "qn": page_params["qn"]}, "cards", cb, len(shown)),
+            "quiet_more": _more(path, {**filters, "n": page_params["n"]}, "quiet", qb, len(quiet)),
+            "sel": sel, "q": q, "tab_counts": tab_counts, "filters": filters,
+            "busy": app.state.jobs.active_for_runs(),
             "quiet_sel": bool(sel) and any(x is sel for x in d["quiet"]),
             "forcing": set(forcing),
         })

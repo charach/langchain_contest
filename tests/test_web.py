@@ -173,7 +173,7 @@ def test_ideas_grouped_by_grade(web):
 
 def test_card_filters_and_selection(web):
     client, _, _, _ = web
-    for path in ["/?status=pending", "/?status=approved", "/?status=skipped", "/?kind=옮기기&kr=없음&bm=1",
+    for path in ["/?status=pending", "/?status=approved", "/?status=skipped", "/?kind=옮기기&kr=없음", "/bookmarks", "/bookmarks?run=1&q=x",
                  "/?run=2", "/?run=999", "/?status=nope", "/ideas", "/runs?task=explore"]:
         r = client.get(path)
         assert r.status_code == 200, path
@@ -306,6 +306,20 @@ def test_react_toggle_and_origin(web):
     r = client.post("/cards/1/react", data={"kind": "bookmark"}, headers={"origin": "http://evil.example"})
     assert r.status_code == 403
     assert client.post("/cards/1/react", data={"kind": "nope"}).status_code == 400
+
+
+def test_bookmarks_keep_skipped_cards(web):
+    # 북마크 메뉴 (2026-12-21): 북마크한 뒤 넘긴 카드도 북마크에 남는다
+    client, _, _, _ = web
+    assert "북마크한 카드가 없다" in client.get("/bookmarks").text
+    client.post("/cards/1/react", data={"kind": "bookmark"})
+    client.post("/cards/1/react", data={"kind": "skip", "next": "/bookmarks?run=1"})
+    page = client.get("/bookmarks").text
+    assert KR_DIFF in page and 'href="/bookmarks?run=1"' in page and "북마크됨" in page
+    assert 'href="/?run=1"' not in client.get("/").text            # 카드함 본 목록에서는 빠졌다
+    assert "북마크만" not in client.get("/").text
+    client.post("/cards/1/react", data={"kind": "bookmark"})
+    assert "북마크한 카드가 없다" in client.get("/bookmarks").text
 
 
 def test_manual_idea_and_edit(web):
